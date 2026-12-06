@@ -12,6 +12,10 @@
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
     },
+    "./shared": {
+      "types": "./dist/shared.d.ts",
+      "default": "./dist/shared.js"
+    },
     "./server/boundary": {
       "types": "./dist/server-boundary.d.ts",
       "default": "./dist/server-boundary.js"

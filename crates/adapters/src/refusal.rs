@@ -66,6 +66,12 @@ pub trait ConfigFeatureReport {
     /// rule.
     #[must_use]
     fn non_static_routes_present(&self) -> bool;
+
+    /// OG static prerender is enabled (`og.enabled && og.static_prerender`).
+    /// This is a build-time feature that produces static assets — Full on
+    /// all targets, never degrades.
+    #[must_use]
+    fn og_static_prerender_enabled(&self) -> bool;
 }
 
 /// The registry fix text for `AST-LIV-001` (Appendix V2.K).
@@ -91,9 +97,14 @@ const AST_FNT_001_FIX: &str = "Use `latin` or `unicode-range`, or make all route
 /// The fonts rule (C08) is target-*independent*: glyph-usage subsetting is
 /// refuted by the presence of any non-`static` route on every target.
 ///
+/// OG static prerender (`og_static_prerender_enabled`) is Full on all
+/// targets — build-time only, produces static assets. No degradation,
+/// no refusal.
+///
 /// Findings come back in a deterministic order (live, then rust fns, then
-/// search — capability declaration order — then the target-independent
-/// fonts rule), so callers print them the same way every run.
+/// search — capability declaration order — then OG static prerender, then
+/// the target-independent fonts rule), so callers print them the same way
+/// every run.
 ///
 /// This is pure and infallible: no I/O, no config read — the report is the
 /// input. Returns every finding (errors and warnings together, ordered);
@@ -188,6 +199,8 @@ pub fn check_config(report: &impl ConfigFeatureReport, target: Target) -> Vec<Di
         }
     }
 
+    check_og_static_prerender(report, target, &mut findings);
+
     // Fonts last: the C08 glyph-usage rule is target-independent —
     // `fonts.subset: 'used'` is only sound when every route is `static`.
     if report.font_subset_used() && report.non_static_routes_present() {
@@ -203,4 +216,29 @@ pub fn check_config(report: &impl ConfigFeatureReport, target: Target) -> Vec<Di
     }
 
     findings
+}
+
+fn check_og_static_prerender(
+    report: &impl ConfigFeatureReport,
+    target: Target,
+    findings: &mut Vec<Diagnostic>,
+) {
+    if !report.og_static_prerender_enabled() {
+        return;
+    }
+    match support(target, Capability::OgStaticPrerender) {
+        FeatureSupport::Full => {}
+        FeatureSupport::Degraded | FeatureSupport::Unsupported => {
+            findings.push(
+                Diagnostic::warning(
+                    "AST-OG-001",
+                    format!(
+                        "OG static prerender on target `{}` unexpectedly degraded",
+                        target.as_str()
+                    ),
+                )
+                .with_fix("Report this as a bug in the capability matrix"),
+            );
+        }
+    }
 }

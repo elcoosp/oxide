@@ -320,15 +320,19 @@ pub(crate) async fn start_server_inner_full(
         // `vue`, the Svelte output imports `svelte/internal/client`, the
         // Solid output imports `@solidjs/web`, and the `@oxide-fw/*`
         // adapter dist files import their framework runtime by bare name.
-        // The default list is React-shaped; extend it per framework without
-        // disturbing an explicit project override (already-present entries
-        // stay where the config put them).
-        let mut prebundle_list = cfg.dev.prebundle.clone();
-        for extra in framework_prebundle_extras(&esm_framework) {
-            if !prebundle_list.contains(&extra) {
-                prebundle_list.push(extra);
-            }
-        }
+        // The prebundle list is derived, not configured: the explicit
+        // `dev.prebundle` is an override/extra, the framework runtime
+        // extras ride along, and every bare import the project's own
+        // client sources use is collected from `src/` — a new dependency
+        // needs an `import`, never a config edit. (No project package
+        // name appears in the derivation; see
+        // `esm_dev::effective_prebundle_list`.)
+        let prebundle_list = crate::esm_dev::effective_prebundle_list(
+            &rootp,
+            &cfg.routes.dir,
+            &esm_framework,
+            &cfg.dev.prebundle,
+        );
         let _ = crate::esm_dev::prebundle_cjs_deps(&rootp, &prebundle_list);
         if let Err(e) = crate::esm_dev::build_esm_manifest(&rootp, &components) {
             tracing::warn!(error = %e, "esm dev: manifest write failed");
@@ -439,7 +443,7 @@ pub(crate) async fn start_server_inner_full(
     // S-09: the OG rasterization endpoint is opt-in (`og.enabled: true`) — it
     // is CPU-bound and, when reachable, unauthenticated.
     let og_endpoint = if cfg.og.enabled {
-        build_og_endpoint()
+        build_og_endpoint(&rootp, &cfg)
     } else {
         None
     };

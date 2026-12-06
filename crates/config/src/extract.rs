@@ -277,6 +277,13 @@ fn extract_minimal_framework(source: &str) -> Option<Value> {
         }
     }
 
+    // 5. S-09: `og: { ... }` — extract the OG config object for static
+    //    prerender. Best-effort scan; the full config parser is authoritative
+    //    when it succeeds.
+    if let Some(og) = scan_top_level_object(source, "og") {
+        obj.insert("og".into(), og);
+    }
+
     if obj.is_empty() {
         None
     } else {
@@ -324,6 +331,206 @@ fn scan_top_level_string(source: &str, key: &str) -> Option<String> {
         if let Some(end) = rest.find(quote) {
             return Some(rest[..end].to_string());
         }
+    }
+    None
+}
+
+/// Find the first `<key>: { ... }` object literal in the source.
+/// Key must appear as a word followed by optional whitespace, `:`,
+/// optional whitespace, then `{`. Parses a simple object literal with
+/// string/number/boolean/null values and nested objects/arrays.
+fn scan_top_level_object(source: &str, key: &str) -> Option<Value> {
+    let bytes = source.as_bytes();
+    let mut from = 0usize;
+    while let Some(rel) = source[from..].find(key) {
+        let abs = from + rel;
+        from = abs + key.len();
+        // Word-boundary check on both sides.
+        if abs > 0 {
+            let prev = bytes[abs - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'_' || prev == b'$' {
+                continue;
+            }
+        }
+        let next = bytes.get(abs + key.len()).copied();
+        if let Some(n) = next
+            && (n.is_ascii_alphanumeric() || n == b'_' || n == b'$')
+        {
+            continue;
+        }
+        let tail = &source[abs + key.len()..];
+        let after_ws = tail.trim_start();
+        let Some(after_colon) = after_ws.strip_prefix(':') else {
+            continue;
+        };
+        let after_colon_ws = after_colon.trim_start();
+        if !after_colon_ws.starts_with('{') {
+            continue;
+        }
+        // Parse the object literal starting at the `{`.
+        let obj_str = after_colon_ws;
+        let mut depth = 0i32;
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut in_template = false;
+        let mut prev_escape = false;
+        let mut end = None;
+        for (i, ch) in obj_str.char_indices() {
+            if prev_escape {
+                prev_escape = false;
+                continue;
+            }
+            match ch {
+                '\\' if in_single || in_double => prev_escape = true,
+                '\'' if !in_double && !in_template => in_single = !in_single,
+                '"' if !in_single && !in_template => in_double = !in_double,
+                '`' if !in_single && !in_double => in_template = !in_template,
+                '{' if !in_single && !in_double && !in_template => depth += 1,
+                '}' if !in_single && !in_double && !in_template => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end?;
+        let obj_body = &obj_str[1..end - 1]; // strip outer `{` and `}`
+        // Parse the object body into a serde_json::Value.
+        return parse_object_body(obj_body);
+    }
+    None
+}
+
+/// Parse a simple object body (without outer braces) into a Value.
+/// Supports string, number, boolean, null, array, and nested objects.
+fn parse_object_body(body: &str) -> Option<Value> {
+    let mut map = serde_json::Map::new();
+    let mut depth = 0i32;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_template = false;
+    let mut prev_escape = false;
+    let mut key_start = None;
+    let mut in_key = true;
+    let mut key = String::new();
+    let mut value_start = 0;
+
+    for (i, ch) in body.char_indices() {
+        if prev_escape {
+            prev_escape = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_single || in_double => prev_escape = true,
+            '\'' if !in_double && !in_template => in_single = !in_single,
+            '"' if !in_single && !in_template => in_double = !in_double,
+            '`' if !in_single && !in_double => in_template = !in_template,
+            '{' if !in_single && !in_double && !in_template => depth += 1,
+            '}' if !in_single && !in_double && !in_template => depth -= 1,
+            '[' if !in_single && !in_double && !in_template => depth += 1,
+            ']' if !in_single && !in_double && !in_template => depth -= 1,
+            ':' if depth == 0 && !in_single && !in_double && !in_template && in_key => {
+                key = body[key_start?..i].trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                in_key = false;
+                value_start = i + 1;
+            }
+            ',' if depth == 0 && !in_single && !in_double && !in_template => {
+                let value_str = body[value_start..i].trim();
+                let value = parse_value_str(value_str)?;
+                map.insert(key.clone(), value);
+                in_key = true;
+                key_start = Some(i + 1);
+            }
+            _ => {
+                if in_key && key_start.is_none() && !ch.is_whitespace() {
+                    key_start = Some(i);
+                }
+            }
+        }
+    }
+    // Handle last key-value pair
+    if !in_key {
+        let value_str = body[value_start..].trim();
+        let value = parse_value_str(value_str)?;
+        map.insert(key, value);
+    }
+    Some(Value::Object(map))
+}
+
+fn parse_value_str(s: &str) -> Option<Value> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    // String
+    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
+        return Some(Value::String(s[1..s.len() - 1].to_string()));
+    }
+    // Boolean
+    if s == "true" {
+        return Some(Value::Bool(true));
+    }
+    if s == "false" {
+        return Some(Value::Bool(false));
+    }
+    // Null
+    if s == "null" {
+        return Some(Value::Null);
+    }
+    // Number
+    if let Ok(n) = s.parse::<f64>() {
+        // Output as integer if it's a whole number, to match u32 deserialization
+        if n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
+            return Some(serde_json::json!(n as u64));
+        }
+        return Some(serde_json::json!(n));
+    }
+    // Array
+    if s.starts_with('[') && s.ends_with(']') {
+        let inner = &s[1..s.len() - 1];
+        let mut arr = Vec::new();
+        let mut depth = 0i32;
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut in_template = false;
+        let mut prev_escape = false;
+        let mut start = 0;
+        for (i, ch) in inner.char_indices() {
+            if prev_escape {
+                prev_escape = false;
+                continue;
+            }
+            match ch {
+                '\\' if in_single || in_double => prev_escape = true,
+                '\'' if !in_double && !in_template => in_single = !in_single,
+                '"' if !in_single && !in_template => in_double = !in_double,
+                '`' if !in_single && !in_double => in_template = !in_template,
+                '[' | '{' if !in_single && !in_double && !in_template => depth += 1,
+                ']' | '}' if !in_single && !in_double && !in_template => depth -= 1,
+                ',' if depth == 0 && !in_single && !in_double && !in_template => {
+                    let item = inner[start..i].trim();
+                    if let Some(v) = parse_value_str(item) {
+                        arr.push(v);
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        let item = inner[start..].trim();
+        if !item.is_empty() {
+            if let Some(v) = parse_value_str(item) {
+                arr.push(v);
+            }
+        }
+        return Some(Value::Array(arr));
+    }
+    // Nested object
+    if s.starts_with('{') && s.ends_with('}') {
+        return parse_object_body(&s[1..s.len() - 1]);
     }
     None
 }
@@ -865,7 +1072,33 @@ export default defineConfig({ adapter: 'binary', dynamicField: note })
         // fallback's *semantics*: it produces a value only when a factory
         // appears after `framework:`. The test documents current behavior;
         // over time a stricter scan should reject strings/comments too.
-        // For now, accept either None (stricter) or Some (current).
+// For now, accept either None (stricter) or Some (current).
         let _ = extract(src);
+    }
+
+    #[test]
+    fn minimal_fallback_extracts_og_object() {
+        let src = r#"
+export default defineConfig({
+  framework: react({ ssr: 'real' } as unknown as any),
+  og: {
+    enabled: true,
+    staticPrerender: true,
+    brandName: "RDM Studio",
+    width: 1200,
+    height: 630,
+    format: "png",
+  },
+})
+"#;
+        let v = extract(src).expect("fallback must produce a value");
+        assert_eq!(v["framework"]["name"], "react");
+        assert!(v["og"].is_object());
+        assert_eq!(v["og"]["enabled"], true);
+        assert_eq!(v["og"]["staticPrerender"], true);
+        assert_eq!(v["og"]["brandName"], "RDM Studio");
+        assert_eq!(v["og"]["width"].as_f64(), Some(1200.0));
+        assert_eq!(v["og"]["height"].as_f64(), Some(630.0));
+        assert_eq!(v["og"]["format"], "png");
     }
 }

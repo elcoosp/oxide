@@ -14,6 +14,15 @@
 
 export interface ReactClientLike {
   createElement(type: unknown, props: Record<string, unknown> | null): unknown
+  /**
+   * §10.3 hydration gate: the passive-effect hook of the loaded `react`
+   * module. `mountReactPageRoot` reads it to wrap the tree in a
+   * `makeHydrationGate` component whose effect fires only after the
+   * hydration commit — the signal `whenHydrated` waits on. Optional: a
+   * React build without hooks (never in practice) falls back to calling
+   * `onHydrated` right after `hydrateRoot`, i.e. the pre-gate behavior.
+   */
+  useEffect?(effect: () => void | (() => void), deps?: readonly unknown[]): void
   version?: string
 }
 
@@ -130,6 +139,63 @@ export function nestLayouts(
   return node
 }
 
+/**
+ * §10.3 hydration gate — the commit signal island mounts wait on.
+ *
+ * `makeHydrationGate` builds a component that renders ONLY its children
+ * (no DOM of its own, so the server tree and the client tree stay
+ * byte-identical) and calls `onCommitted` from a passive effect. React
+ * runs passive effects only after the render commits — so when the effect
+ * fires, the hydration has claimed the SSR markup and a separate island
+ * root may safely insert DOM inside `<ox-island>` hosts. That is the
+ * invariant the boot's island scan needs: before this gate, the scan
+ * started on a microtask after `adapter.hydrate()` returned, but the
+ * real-React path defers the `hydrateRoot` call itself behind async chunk
+ * loads (`componentFor` + `load()` in hydrate.ts) — on a warm module cache
+ * the island's `createRoot(host).render()` committed first, React's
+ * hydration then found island content inside the empty SSR host and threw
+ * "Hydration failed because the server rendered HTML didn't match the
+ * client". No microtask/timeout ordering can fix that; only a commit
+ * signal from React itself can.
+ *
+ * Returns `undefined` when the loaded React has no `useEffect` — the
+ * caller then falls back to calling `onCommitted` right after the root
+ * call (the pre-gate behavior, documented at `ReactClientLike.useEffect`).
+ *
+ * The gate is built ONCE per root and reused by `update()` re-renders: a
+ * new Gate identity per render would unmount/remount the whole tree on
+ * the first navigation.
+ *
+ * Exported for tests: the gate's mechanics (effect registered, children
+ * passed through, callback fired by the effect) are pinned at the unit
+ * level with a hand-made React lookalike — the real `hydrateRoot` needs
+ * a live DOM no node test has.
+ */
+export interface HydrationGate {
+  /** The gate component — render it with the page tree as children. */
+  Gate: (props: { children: unknown }) => unknown
+  /** Wrap `tree` in the gate. */
+  wrap(tree: unknown): unknown
+}
+
+export function makeHydrationGate(
+  react: ReactClientLike,
+  onCommitted: () => void,
+): HydrationGate | undefined {
+  const useEffect = react.useEffect
+  if (typeof useEffect !== 'function') return undefined
+  const Gate = (props: { children: unknown }): unknown => {
+    useEffect(() => {
+      onCommitted()
+    }, [])
+    return props.children
+  }
+  return {
+    Gate,
+    wrap: (tree: unknown): unknown => react.createElement(Gate, { children: tree }),
+  }
+}
+
 export async function mountReactPageRoot(
   container: Element,
   Component: unknown,
@@ -138,6 +204,16 @@ export async function mountReactPageRoot(
     hydrate?: boolean
     // §8.2: layout components to nest, OUTERMOST first. Empty ⇒ page only.
     layouts?: Array<{ id: string; Component: unknown }>
+    /**
+     * §10.3: called exactly once, from the hydration gate's passive
+     * effect — i.e. after the page root's render has COMMITTED. The boot
+     * awaits this (via the adapter's `whenHydrated`) before scanning
+     * islands, so no island mount can land inside `<ox-island>` while
+     * React is still hydrating the host. Without `useEffect` on the
+     * loaded React the callback fires right after the root call instead
+     * (degraded, pre-gate behavior). Omitted ⇒ no gate, no callback.
+     */
+    onHydrated?: () => void
   } = {},
 ): Promise<RealPageRoot | undefined> {
   const rt = await load()
@@ -148,16 +224,25 @@ export async function mountReactPageRoot(
   // adapter produces this exact tree; a bare page here throws React #418
   // on the layout markup.
 
+  // §10.3: one gate per root, built once and reused by `update()`.
+  const gate = opts.onHydrated ? makeHydrationGate(rt.react, opts.onHydrated) : undefined
+  const wrap = (node: unknown): unknown => (gate ? gate.wrap(node) : node)
+
   let root: ReactRootLike
   if (opts.hydrate) {
-    root = rt.client.hydrateRoot(container, nestLayouts(rt.react, Component, props, layouts))
+    root = rt.client.hydrateRoot(container, wrap(nestLayouts(rt.react, Component, props, layouts)))
   } else {
     root = rt.client.createRoot(container)
-    root.render(nestLayouts(rt.react, Component, props, layouts))
+    root.render(wrap(nestLayouts(rt.react, Component, props, layouts)))
   }
+  // No hooks on the loaded React: the gate could not be built, so the
+  // commit signal degrades to "root call returned" — the pre-gate
+  // behavior. (With hooks this branch never runs: the gate's effect is
+  // the only caller.)
+  if (opts.onHydrated && !gate) opts.onHydrated()
   return {
     update(C: unknown, next: Record<string, unknown>): void {
-      root.render(nestLayouts(rt.react, C, next, layouts))
+      root.render(wrap(nestLayouts(rt.react, C, next, layouts)))
     },
     dispose(): void {
       try {

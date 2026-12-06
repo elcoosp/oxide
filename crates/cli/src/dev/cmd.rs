@@ -581,6 +581,17 @@ pub(crate) async fn cmd_dev(
             }
         }
     }
+    // Watch the OG JSX component file if configured (for hot reload of custom OG images)
+    if cfg.og.use_jsx && cfg.og.jsx_component.is_some() {
+        if let Some(jsx_path) = &cfg.og.jsx_component {
+            let jsx_full_path = rootp.join(jsx_path);
+            if let Some(parent) = jsx_full_path.parent() {
+                if parent.is_dir() && !watch_roots.iter().any(|r| jsx_full_path.starts_with(r)) {
+                    watch_roots.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
     // V2-E12: the workspace links join the watch set — the linked packages
     // the app actually imports (by name, from its dependency manifest)
     // resolve to their REAL trees (`preserveSymlinks: false`), so an edit
@@ -946,14 +957,29 @@ pub(crate) async fn cmd_dev(
                 // skip below keeps every OTHER relink event silent, so this
                 // is at most ONE reload per real dependency change.
                 tracing::info!("§3.3: node_modules/*/package.json change — re-prebundling");
-                if let Err(e) = crate::esm_dev::prebundle_cjs_deps(&rootp, &cfg.dev.prebundle) {
+                // Same effective list as boot (config + framework extras +
+                // auto-derived src imports): a `pnpm add foo` + a new
+                // `import "foo"` would otherwise 404 until restart.
+                let esm_framework = cfg
+                    .framework
+                    .adapter
+                    .clone()
+                    .or_else(|| cfg.framework.name.clone())
+                    .unwrap_or_else(|| "react".to_string());
+                let prebundle_list = crate::esm_dev::effective_prebundle_list(
+                    &rootp,
+                    &cfg.routes.dir,
+                    &esm_framework,
+                    &cfg.dev.prebundle,
+                );
+                if let Err(e) = crate::esm_dev::prebundle_cjs_deps(&rootp, &prebundle_list) {
                     tracing::warn!(error = %e, "§3.3: prebundle invalidation failed");
                 } else {
                     // Rebuild the rewrite map even though consumers cache it
                     // at boot — the reload below triggers a fresh
                     // EsmDevState build on next request. (No in-memory swap
                     // needed: FullReload is the signal.)
-                    let _ = crate::esm_dev::build_rewrite_map(&rootp, &cfg.dev.prebundle);
+                    let _ = crate::esm_dev::build_rewrite_map(&rootp, &prebundle_list);
                     if let Some(hub) = started.hmr.as_ref() {
                         hub.publish(&oxide_fw_dev::HmrMessage::FullReload {
                             reason: format!(
@@ -981,8 +1007,21 @@ pub(crate) async fn cmd_dev(
                 // hoisted/re-linked without touching its own package.json.
                 // Treat a lockfile touch as a prebundle-invalidation trigger
                 // independent of the per-package check above.
+                // Same effective list as boot (see above).
+                let esm_framework = cfg
+                    .framework
+                    .adapter
+                    .clone()
+                    .or_else(|| cfg.framework.name.clone())
+                    .unwrap_or_else(|| "react".to_string());
+                let prebundle_list = crate::esm_dev::effective_prebundle_list(
+                    &rootp,
+                    &cfg.routes.dir,
+                    &esm_framework,
+                    &cfg.dev.prebundle,
+                );
                 if cfg.dev.esm
-                    && let Err(e) = crate::esm_dev::prebundle_cjs_deps(&rootp, &cfg.dev.prebundle)
+                    && let Err(e) = crate::esm_dev::prebundle_cjs_deps(&rootp, &prebundle_list)
                 {
                     tracing::warn!(error = %e, "§3.3: lockfile prebundle re-run failed");
                 }
@@ -1022,6 +1061,49 @@ pub(crate) async fn cmd_dev(
                 if let Some(hub) = started.hmr.as_ref() {
                     hub.publish(&oxide_fw_dev::HmrMessage::FullReload {
                         reason: ".env* change — import.meta.env values refreshed".to_string(),
+                    });
+                }
+            }
+            // §16.3 (S-09): OG JSX component change — clear the OG cache so
+            // the next build or runtime request regenerates with the updated
+            // component. The cache is stored in `.oxide/cache/og/`.
+            let og_jsx_changed = cfg.og.use_jsx
+                && cfg.og.jsx_component.is_some()
+                && events.iter().any(|ev| {
+                    let p = match ev {
+                        oxide_fw_dev::FileEvent::Modified(p)
+                        | oxide_fw_dev::FileEvent::Created(p)
+                        | oxide_fw_dev::FileEvent::Removed(p) => p,
+                    };
+                    if let Some(jsx_path) = &cfg.og.jsx_component {
+                        let jsx_full_path = rootp.join(jsx_path);
+                        p == &jsx_full_path
+                    } else {
+                        false
+                    }
+                });
+            if og_jsx_changed {
+                tracing::info!("§16.3: OG JSX component changed — clearing OG cache");
+                let og_cache_dir = rootp.join(".oxide").join("cache").join("og");
+                if og_cache_dir.is_dir() {
+                    if let Ok(entries) = std::fs::read_dir(&og_cache_dir) {
+                        for entry in entries.flatten() {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
+                // Also clear the output directory if it exists
+                let og_out_dir = rootp.join("dist").join("_oxide").join("og");
+                if og_out_dir.is_dir() {
+                    if let Ok(entries) = std::fs::read_dir(&og_out_dir) {
+                        for entry in entries.flatten() {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
+                if let Some(hub) = started.hmr.as_ref() {
+                    hub.publish(&oxide_fw_dev::HmrMessage::FullReload {
+                        reason: "OG JSX component changed — OG images will be regenerated".to_string(),
                     });
                 }
             }

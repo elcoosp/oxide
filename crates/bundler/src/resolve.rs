@@ -192,7 +192,7 @@ fn target_to_alias_value(root: &Path, target: &str) -> AliasValue {
     if target.contains('*') {
         AliasValue::from(target.replace('*', "$1"))
     } else {
-        AliasValue::Path(root.join(target).to_string_lossy().into_owned())
+        AliasValue::from(root.join(target).to_string_lossy().into_owned())
     }
 }
 

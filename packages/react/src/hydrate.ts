@@ -135,6 +135,51 @@ function bindAll(
  */
 let active: ClientHandle | undefined
 
+// ---------------------------------------------------------------------------
+// §10.3 hydration settlement — the signal the boot's island scan waits on.
+// ---------------------------------------------------------------------------
+
+/**
+ * §10.3: the page root's hydration has SETTLED when the initial render
+ * has committed (or the synchronous IR fallback has painted). The boot
+ * awaits this before scanning `<ox-island>` hosts: an island mount that
+ * lands inside a host while React is still hydrating it is the mismatch
+ * the gate in ./real-client.ts exists to prevent — the scan must not start
+ * on a timer, it must start on this signal.
+ *
+ * One tracker per `createClientRoot` call (the latest root wins); the
+ * promise resolves exactly once, via the gate's effect on the real path,
+ * via the explicit `settle()` calls on every fallback / superseded /
+ * disposed branch, and immediately on the synchronous IR path. A tracker
+ * that never resolved would hang the island scan forever (islands never
+ * hydrate), so every terminal branch of `tryRealRender` settles — see the
+ * `settle()` calls below.
+ */
+interface SettledTracker {
+  promise: Promise<void>
+  resolve: () => void
+}
+
+let currentSettled: SettledTracker | undefined
+
+function newSettledTracker(): SettledTracker {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+/**
+ * Resolves when the current page root's hydration has settled (see the
+ * module comment above). Resolves immediately when no root has been
+ * created yet (e.g. an adapter that never hydrates a root) — the caller
+ * then falls back to the pre-signal behavior instead of hanging.
+ */
+export function whenPageHydrated(): Promise<void> {
+  return currentSettled?.promise ?? Promise.resolve()
+}
+
 /**
  * §8.4 / §10.3: true when the registered client manifest resolves this route
  * to a client chunk — the real-render path owns the page then (the caller
@@ -165,6 +210,15 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
   let current = input
   let glue: DeferGlue | undefined
   let disposed = false
+  // §10.3: this root's settlement tracker — `tryRealRender` settles it on
+  // every terminal branch below; the synchronous IR fallback settles it at
+  // the end of this function. Replaces any previous root's tracker: the
+  // boot reads the CURRENT root's signal.
+  const settled = newSettledTracker()
+  currentSettled = settled
+  const settle = (): void => {
+    settled.resolve()
+  }
   // §8.4 manifest path: the live real React root + the navigation sequence
   // guard (async chunk imports can resolve out of order — an older render
   // must never paint over a newer one) + the serialized chain (two
@@ -254,14 +308,14 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
       console.warn?.('[oxide-diag] real-render skipped: route ' + JSON.stringify(inp.route) + ' not matched in manifest (routes: ' + Object.keys(src.manifest.routes).join(',') + ')')
       return false
     }
-    if (seq !== renderSeq) return true
+    if (seq !== renderSeq) { settle(); return true }
     // §7.1 / §9.2: wire deferred markers BEFORE the tree paints so the
     // components receive promise-likes, not `{__deferred: id}` placeholders.
     glue?.wire(current.data)
     realChain = realChain.then(async () => {
-      if (disposed || seq !== renderSeq) return
+      if (disposed || seq !== renderSeq) { settle(); return }
       const Component = await componentFor(inp.route)
-      if (disposed || seq !== renderSeq) return
+      if (disposed || seq !== renderSeq) { settle(); return }
       if (Component === undefined || Component === null) {
         console.warn?.('[oxide-diag] real-render: componentFor(' + JSON.stringify(inp.route) + ') returned undefined; falling back to IR. manifest key=' + JSON.stringify(key) + ' entry_chunk=' + JSON.stringify(src.manifest.routes[key]?.entry_chunk))
         renderIr()
@@ -307,6 +361,7 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
           if (newChainKey === currentLayoutChainKey) {
             // Same chain — safe to update in place
             realRoot.update(Component, realProps(inp))
+            settle()
             return
           }
           // Chain changed — dispose the old tree so the new mount composes
@@ -331,7 +386,7 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
             resolved: layoutComponents.map(l => l.id),
           }
         )
-        if (disposed || seq !== renderSeq) return
+        if (disposed || seq !== renderSeq) { settle(); return }
         // Whether we can `hydrateRoot` depends on whether we can rebuild the
         // EXACT server tree. That needs every layout's client component;
         // today only `routes/*/page` entries are in the client manifest, so
@@ -362,15 +417,20 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
           {
             hydrate: canHydrate,
             layouts: layoutComponents,
+            // §10.3: the gate's effect settles the root — the island scan
+            // starts only after the hydration COMMIT, never on a timer.
+            onHydrated: settle,
           },
         )
         if (disposed || seq !== renderSeq) {
           mounted?.dispose()
+          settle()
           return
         }
         if (!mounted) {
           // react / react-dom/client not installed → IR fallback.
           renderIr()
+          settle()
           return
         }
         realRoot = mounted
@@ -378,6 +438,9 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
       } catch (e) {
         console.warn?.('oxide: real page render failed; falling back to IR', e)
         if (!disposed && seq === renderSeq) renderIr()
+        // §10.3: the fallback painted (or the chain was superseded) — the
+        // root is settled either way; the gate never fires here.
+        settle()
       }
     })
     return true
@@ -414,6 +477,8 @@ function createClientRoot(root: OxElement, input: ClientInput, doc: OxDoc, opts:
     if (root.innerHTML === '') render(current)
     rebind()
     glue.wire(current.data)
+    // §10.3: the IR paint is synchronous — the root is settled now.
+    settle()
   }
 
   const handle: ClientHandle = {

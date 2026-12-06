@@ -191,6 +191,10 @@ pub enum Capability {
     /// in-toto provenance, ed25519 sign/verify. Emitted at build time and
     /// verified by the client toolchain: every target carries it.
     Attestation,
+    /// OG static prerender — generates OG images at build time and writes
+    /// them to the static output directory. Full on all targets (build-time
+    /// only, produces static assets served by any host).
+    OgStaticPrerender,
 }
 
 impl Capability {
@@ -217,6 +221,7 @@ impl Capability {
         Capability::Brownout,
         Capability::Permissions,
         Capability::Attestation,
+        Capability::OgStaticPrerender,
     ];
 
     /// The kebab-case id — the stable spelling the doctor column, the
@@ -244,6 +249,7 @@ impl Capability {
             Capability::Brownout => "brownout",
             Capability::Permissions => "permissions",
             Capability::Attestation => "attestation",
+            Capability::OgStaticPrerender => "og-static-prerender",
         }
     }
 }
@@ -381,6 +387,9 @@ pub fn support(t: Target, c: Capability) -> FeatureSupport {
             K::Static | K::Edge | K::Serverless => U,
         },
         Capability::Attestation => match class(t) {
+            K::Native | K::NodeLike | K::Static | K::Edge | K::Serverless => F,
+        },
+        Capability::OgStaticPrerender => match class(t) {
             K::Native | K::NodeLike | K::Static | K::Edge | K::Serverless => F,
         },
     }

@@ -23,10 +23,10 @@ pub(crate) fn stamp_i18n_locales(root: &Path, cfg: &oxide_fw_config::OxideConfig
     };
     let Some(obj) = v.as_object_mut() else { return };
     // The signal is "were catalogs emitted", not "what does config say":
-    // `i18n.locales` defaults to `["en"]` even for a project that defines no
-    // messages, so a config-driven check would claim catalogs exist and the
-    // client would 404 on every load. `dist/client/messages/` is the artifact
-    // that decides it.
+    // a project can declare locales without emitting any catalog, so a
+    // config-driven check would claim catalogs exist and the client would
+    // 404 on every load. `dist/client/messages/` is the artifact that
+    // decides it.
     let emitted = root.join("dist/client/messages");
     let has_catalogs = std::fs::read_dir(&emitted)
         .map(|rd| {

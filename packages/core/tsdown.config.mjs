@@ -9,6 +9,7 @@ import { defineConfig } from 'tsdown'
 export default defineConfig({
   entry: {
     "index": "./src/index.ts",
+    "shared": "./src/shared.ts",
     "server": "./src/server/index.ts",
     "server-boundary": "./src/server/boundary.ts",
     "server-deferred": "./src/server/deferred.ts",

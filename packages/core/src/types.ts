@@ -177,6 +177,20 @@ export interface FrameworkAdapter {
     props: unknown,
   ): Disposer | Promise<Disposer>
   /**
+   * §10.3 hydration settlement: resolves when the page root's hydration
+   * has SETTLED — the initial render has committed (or the synchronous
+   * fallback has painted). The boot awaits this before scanning
+   * `<ox-island>` hosts: an island mount that lands inside a host while
+   * the framework is still hydrating it is a hydration mismatch (React
+   * 19 throws "Hydration failed ..." when the island's content appears
+   * inside the empty SSR host mid-hydration). Adapters without async
+   * hydration omit it — the boot then keeps its previous microtask
+   * deferral. The promise must resolve on EVERY path (including render
+   * failure and disposal): a signal that never resolves hangs the island
+   * scan forever.
+   */
+  whenHydrated?: () => Promise<void>
+  /**
    * §8.4 "optimistic navigation with loading boundaries": render a route's
    * `loading.tsx` component into `overlay` while a client-side navigation's
    * `/__data` fetch is in flight. Called synchronously by the router's

@@ -304,6 +304,11 @@ ring = { workspace = true }
 sha2 = { workspace = true }
 # V2-F18: the perf-bisect error taxonomy (PERF-* diagnostics).
 thiserror = { workspace = true }
+# HTML parsing for OG metadata extraction
+regex = "1.10"
+# S-09: Takumi for OG image rendering (runtime endpoint)
+takumi = { workspace = true, features = ["from-html", "webp", "raster-backend", "woff2", "woff", "svg-source", "image-decoding", "rayon", "font-face"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

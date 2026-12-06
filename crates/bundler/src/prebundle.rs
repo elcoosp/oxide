@@ -130,22 +130,65 @@ pub fn prebundle_cjs_to_esm(
         }
     }
 
+    let lock_stamp = lockfile_stamp(root);
+    let cache_dir = out_dir.join(".cache");
+    let _ = std::fs::create_dir_all(&cache_dir);
+
+    let mut work: Vec<(String, PathBuf, Vec<String>, String)> = Vec::new();
     for (pkg, entry) in &resolved {
-        // The svelte family was already bundled together above.
         if svelte_family.iter().any(|(p, _)| p == pkg) {
             continue;
         }
-        // External = every OTHER prebundle package. This makes react-dom-client
-        // emit `import React from "react"` (bare, rewritten to
-        // `/@prebundle/react.js` by `rewrite_imports` downstream) rather than
-        // bundling its own React copy.
         let externals: Vec<String> = all_names.iter().filter(|p| *p != pkg).cloned().collect();
-
-        if let Err(e) = bundle_one(root, pkg, entry, out_dir, &externals) {
-            failures.push((pkg.clone(), e));
+        let digest = prebundle_cache_digest(pkg, entry, &externals, lock_stamp);
+        let stem = sanitized_stem(pkg);
+        let out_file = out_dir.join(format!("{stem}.js"));
+        let stamp_file = cache_dir.join(format!("{stem}.blake3"));
+        if out_file.is_file()
+            && std::fs::read_to_string(&stamp_file).ok().as_deref() == Some(digest.as_str())
+        {
+            bundled.push(pkg.clone());
             continue;
         }
-        bundled.push(pkg.clone());
+        work.push((pkg.clone(), entry.clone(), externals, digest));
+    }
+
+    if !work.is_empty() {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(4);
+        let chunk_size = work.len().div_ceil(workers);
+        let results: Vec<(String, Result<(), String>, String)> = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for chunk in work.chunks(chunk_size) {
+                let cache_dir_ref = &cache_dir;
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for (pkg, entry, externals, digest) in chunk {
+                        let res = bundle_one(root, pkg, entry, out_dir, externals);
+                        if res.is_ok() {
+                            let stem = sanitized_stem(pkg);
+                            let _ = std::fs::write(
+                                cache_dir_ref.join(format!("{stem}.blake3")),
+                                digest,
+                            );
+                        }
+                        out.push((pkg.clone(), res, digest.clone()));
+                    }
+                    out
+                }));
+            }
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        for (pkg, res, _) in results {
+            match res {
+                Ok(()) => bundled.push(pkg),
+                Err(e) => failures.push((pkg, e)),
+            }
+        }
     }
 
     Ok(PrebundleResult { bundled, failures })
@@ -597,4 +640,55 @@ mod tests {
 
     // The test above will not actually bundle (no node_modules in a tempdir);
     // the real bundling test is Playwright against a running dev server.
+}
+
+fn lockfile_stamp(root: &Path) -> u128 {
+    let mut hasher = blake3::Hasher::new();
+    for rel in [
+        "package.json",
+        "pnpm-lock.yaml",
+        "package-lock.json",
+        "yarn.lock",
+        "../pnpm-lock.yaml",
+        "../../pnpm-lock.yaml",
+    ] {
+        let p = root.join(rel);
+        if let Ok(meta) = std::fs::metadata(&p) {
+            hasher.update(rel.as_bytes());
+            hasher.update(&meta.len().to_le_bytes());
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH)
+            {
+                hasher.update(&dur.as_nanos().to_le_bytes());
+            }
+        }
+    }
+    let bytes = hasher.finalize();
+    u128::from_le_bytes(bytes.as_bytes()[..16].try_into().unwrap_or([0u8; 16]))
+}
+
+fn prebundle_cache_digest(
+    pkg: &str,
+    entry: &Path,
+    externals: &[String],
+    lock_stamp: u128,
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+    hasher.update(pkg.as_bytes());
+    hasher.update(entry.to_string_lossy().as_bytes());
+    hasher.update(&lock_stamp.to_le_bytes());
+    if let Ok(meta) = std::fs::metadata(entry) {
+        hasher.update(&meta.len().to_le_bytes());
+        if let Ok(mtime) = meta.modified()
+            && let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH)
+        {
+            hasher.update(&dur.as_nanos().to_le_bytes());
+        }
+    }
+    for ext in externals {
+        hasher.update(ext.as_bytes());
+        hasher.update(&[0u8]);
+    }
+    hasher.finalize().to_hex().to_string()
 }

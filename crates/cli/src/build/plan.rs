@@ -369,6 +369,7 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
     // content is the generated TSX, which the bundler reads from
     // `precompiled` rather than disk.
     let mut client_opts = client_opts;
+    deduplicate_host_node_modules(rootp, &mut client_opts.tsconfig_paths);
     // §V2-F01: the mixed-registry client bundle splits the per-framework
     // vendors (the rolldown `advancedChunks` groups) so each framework's
     // runtime loads once, on the first island of that framework. Derived
@@ -649,4 +650,50 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
     cx.transform_html_hook = transform_html_hook;
     Ok(())
     // <<< phase-wrapper
+}
+
+fn deduplicate_host_node_modules(
+    rootp: &std::path::Path,
+    paths: &mut std::collections::BTreeMap<String, Vec<String>>,
+) {
+    let Ok(entries) = std::fs::read_dir(rootp.join("node_modules")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_dir() && !ft.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        if name.starts_with('@') {
+            if let Ok(scoped) = std::fs::read_dir(entry.path()) {
+                for sub in scoped.flatten() {
+                    let sub_name = sub.file_name().to_string_lossy().into_owned();
+                    register_host_pkg(paths, &format!("{name}/{sub_name}"), &sub.path());
+                }
+            }
+        } else {
+            register_host_pkg(paths, &name, &entry.path());
+        }
+    }
+}
+
+fn register_host_pkg(
+    paths: &mut std::collections::BTreeMap<String, Vec<String>>,
+    pkg: &str,
+    dir: &std::path::Path,
+) {
+    let resolved = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let dir_str = resolved.to_string_lossy().into_owned();
+    paths
+        .entry(pkg.to_string())
+        .or_insert_with(|| vec![dir_str.clone()]);
+    paths
+        .entry(format!("{pkg}/*"))
+        .or_insert_with(|| vec![format!("{dir_str}/*")]);
 }

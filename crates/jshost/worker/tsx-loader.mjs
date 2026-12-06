@@ -16,11 +16,12 @@
 // install handles that). Absence of a given package degrades gracefully:
 // the loader falls through to `nextLoad` and Node's native .ts stripping.
 import { readFile } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync, statSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { join } from 'node:path'
+import { join, dirname, resolve as resolvePath } from 'node:path'
 import { createRequire } from 'node:module'
 import { loadSolidBabel, solidBabelTransform } from './solid-babel.mjs'
+import { injectDataOxSrc } from './data-ox-src.mjs'
 
 const require = createRequire(import.meta.url)
 
@@ -96,7 +97,109 @@ function isDevComponentUrl(url) {
   return url.startsWith(srcPrefix)
 }
 
+// Extensionless relative imports (bundler-style) — the dev render bug.
+//
+// Node's ESM resolver rejects `./lib/env`, `../components/interior`
+// (directory -> index.ts) and friends with ERR_MODULE_NOT_FOUND *before*
+// any loader hook can help: the old resolve() delegated to nextResolve()
+// first, so every extensionless relative import in a page failed the dev
+// render with `Cannot find module '<abs path without extension>'` even
+// though the file (lib/env.ts, components/interior/index.ts, ...) exists.
+// The loader path (oxide-worker.mjs `resolveRelative`) already knew how
+// to resolve these — the dev component path simply never did.
+//
+// Resolve relative specifiers against the filesystem here, mirroring that
+// helper: exact file, then .ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts/.css,
+// then <dir>/index.<ext>.
+//
+// Single-React dedup for linked @oxide-fw/* packages — the dev render bug #2.
+//
+// @oxide-fw/react (linked to <repo>/oxide/packages/react) imports
+// 'react'/'react-dom'; Node resolves those from the package's REAL path,
+// so they land in oxide/node_modules/.pnpm — a SECOND copy of React next
+// to the site's own (rdm-studio/node_modules/.pnpm). SSR then renders
+// with oxide's react-dom while components (lucide-react, ...) call hooks
+// from the site's react: the dispatcher is null for that copy and every
+// route dies with `Cannot read properties of null (reading 'useContext')`
+// (OX-500). The vendored layout never hit this: vendor/ lived inside the
+// workspace, so every import resolved to the site's single copy.
+//
+// Fix: bare 'react'/'react-dom' specifiers (and subpaths) resolve to the
+// PROJECT's node_modules (<OXIDE_ROOT>/node_modules/<pkg>), which the
+// site's own install already symlinks to its single React. Every import
+// in the worker — site code and framework dist alike — then shares one
+// copy, and the framework's transitive deps (scheduler, ...) resolve
+// from the same tree. Falls through to Node when the project has no such
+// install, so non-React projects are unaffected.
+const REACT_DEDUP_PKGS = ['react', 'react-dom']
+
+function tryResolveReactAlias(specifier) {
+  const slash = specifier.indexOf('/')
+  const pkg = slash === -1 ? specifier : specifier.slice(0, slash)
+  if (!REACT_DEDUP_PKGS.includes(pkg)) return null
+  if (!OXIDE_ROOT) return null
+  const sub = slash === -1 ? '' : specifier.slice(slash + 1)
+  const base = join(OXIDE_ROOT, 'node_modules', pkg, sub)
+  const candidates = [base]
+  for (const ext of ['.js', '.mjs', '.cjs']) candidates.push(base + ext)
+  candidates.push(join(base, 'index.js'))
+  for (const cand of candidates) {
+    try {
+      if (existsSync(cand) && statSync(cand).isFile()) return cand
+    } catch { /* next candidate */ }
+  }
+  return null
+}
+const RESOLVE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.css']
+const RESOLVE_INDEX_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.cts']
+
+function tryResolveRelative(specifier, parentURL) {
+  if (specifier.includes('?') || specifier.includes('#')) return null
+  let parentPath
+  try {
+    const bareParent = parentURL.split('?')[0].split('#')[0]
+    parentPath = fileURLToPath(bareParent)
+  } catch {
+    return null
+  }
+  const base = resolvePath(dirname(parentPath), specifier)
+  const candidates = [base]
+  for (const ext of RESOLVE_EXTENSIONS) candidates.push(base + ext)
+  for (const ext of RESOLVE_INDEX_EXTENSIONS) candidates.push(join(base, 'index' + ext))
+  for (const cand of candidates) {
+    try {
+      if (existsSync(cand) && statSync(cand).isFile()) return cand
+    } catch { /* next candidate */ }
+  }
+  return null
+}
+
+function versionDevComponentUrl(url) {
+  if (!OXIDE_DEV) return url
+  if (!isDevComponentUrl(url)) return url
+  const gen = currentGeneration()
+  const sep = url.includes('?') ? '&' : '?'
+  return url + sep + 'v=' + gen
+}
+
 export async function resolve(specifier, context, nextResolve) {
+  const reactAlias = tryResolveReactAlias(specifier)
+  if (reactAlias) {
+    return { url: pathToFileURL(reactAlias).href, shortCircuit: true }
+  }
+  if (
+    (specifier.startsWith('./') || specifier.startsWith('../')) &&
+    typeof context.parentURL === 'string' &&
+    context.parentURL.startsWith('file://')
+  ) {
+    const resolvedPath = tryResolveRelative(specifier, context.parentURL)
+    if (resolvedPath) {
+      const url = versionDevComponentUrl(pathToFileURL(resolvedPath).href)
+      return { url, shortCircuit: true }
+    }
+    // No filesystem hit — fall through to nextResolve so Node reports
+    // its usual ERR_MODULE_NOT_FOUND for a genuinely missing module.
+  }
   const result = await nextResolve(specifier, context)
   if (!OXIDE_DEV) return result
   if (!isDevComponentUrl(result.url)) return result
@@ -386,6 +489,32 @@ export async function load(url, context, nextLoad) {
     const srcPrefix = OXIDE_ROOT.replace(/\/+$/, '') + '/src/'
     if (path.startsWith(srcPrefix)) {
       source = await runPluginTransforms(source, path)
+    }
+  }
+  // §V2-F17 / hydration parity: the browser pipeline stamps
+  // `data-ox-src="src/<rel>:<decl-line>"` on every top-level component's
+  // first rendered element (Rust `inject_data_ox_src` in the dev-server
+  // transform); the SSR pipeline compiled with sucrase and never saw the
+  // stamp, so every stamped element hydrated against SSR HTML that lacked
+  // the attribute. Apply the same rule here, on the source the user
+  // authored (after plugin transforms, before the framework compile), so
+  // both pipelines emit byte-identical attributes.
+  //
+  // Dev-only (`OXIDE_DEV`), `<root>/src/` only, `.server.` modules
+  // excluded — the production lowering never stamps, so a stamped
+  // prerender would CREATE the mismatch; and a `.server.` module renders
+  // no JSX the browser would stamp. A missing parser, an unparseable
+  // source, or a module with no stampable element returns null and the
+  // source is served as-is (the no-vouch direction).
+  if (OXIDE_DEV && OXIDE_ROOT) {
+    const srcPrefix = OXIDE_ROOT.replace(/\/+$/, '') + '/src/'
+    if (path.startsWith(srcPrefix) && !path.includes('.server.')) {
+      const rel = 'src/' + path.slice(srcPrefix.length)
+      const lang = isTsx
+        ? (bareUrl.endsWith('.tsx') ? 'tsx' : 'jsx')
+        : (isVue ? 'vue' : 'svelte')
+      const stamped = injectDataOxSrc(source, lang, rel)
+      if (stamped !== null) source = stamped
     }
   }
   let code

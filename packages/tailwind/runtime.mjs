@@ -100,7 +100,13 @@ export async function build({ css, base, candidates }) {
  * `@import "tailwindcss/preflight"`, etc.) resolve to the `tailwindcss`
  * package's own install location — which is the `@oxide-fw/tailwind` package's
  * `node_modules/tailwindcss/` directory. User-land imports (`@import "./x.css"`)
- * resolve relative to `base`.
+ * resolve relative to `base`. Bare package imports (`@import
+ * "@scope/pkg/tokens.css"`) resolve through Node's module resolution from
+ * `base` — the same way JS bare imports resolve — honoring the target
+ * package's `exports` map (e.g. `@rdm-studio/ui/tokens.css` →
+ * `packages/ui/dist/style.css`). Without this, any workspace package's
+ * shared stylesheet was unresolvable and the build failed with ENOENT on a
+ * path that never exists (`<base>/@scope/pkg/...`).
  */
 function resolveStylesheet(id, base) {
   if (id === 'tailwindcss' || id.startsWith('tailwindcss/')) {
@@ -111,6 +117,17 @@ function resolveStylesheet(id, base) {
           ? id.slice('tailwindcss/'.length)
           : `${id.slice('tailwindcss/'.length)}.css`
     return _require.resolve(`tailwindcss/${relative}`)
+  }
+  // Bare package import (not relative, not absolute): resolve through
+  // node_modules from the importing file's directory, honoring `exports`.
+  // Falls back to the plain relative join so a missing package still
+  // surfaces as the familiar ENOENT on `<base>/<id>`.
+  if (!id.startsWith('.') && !id.startsWith('/') && !id.startsWith('file:')) {
+    try {
+      return _require.resolve(id, { paths: [base] })
+    } catch {
+      // fall through to the relative resolution below
+    }
   }
   return path.resolve(base, id)
 }

@@ -92,4 +92,11 @@ impl ConfigFeatureReport for FeatureReport<'_> {
         // route tree).
         self.facts.non_static_routes
     }
+
+    fn og_static_prerender_enabled(&self) -> bool {
+        // The S-09 config key: `og.enabled && og.static_prerender` — both
+        // must be true for static prerender to run. This is a build-time
+        // feature that produces static assets; Full on all targets.
+        self.config.og.enabled && self.config.og.static_prerender
+    }
 }

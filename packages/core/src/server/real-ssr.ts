@@ -81,6 +81,8 @@ export interface RealAdapterConfig {
   /** Client-side entries — re-used from the IR adapter (framework-neutral). */
   hydrate: FrameworkAdapter['hydrate']
   hydrateIsland?: FrameworkAdapter['hydrateIsland']
+  /** §10.3 hydration settlement (see FrameworkAdapter.whenHydrated). */
+  whenHydrated?: FrameworkAdapter['whenHydrated']
   mount: FrameworkAdapter['mount']
   update: FrameworkAdapter['update']
   opts: RealAdapterOptions
@@ -477,6 +479,7 @@ export function makeRealAdapter(cfg: RealAdapterConfig): FrameworkAdapter {
     },
     hydrate: cfg.hydrate,
     ...(cfg.hydrateIsland ? { hydrateIsland: cfg.hydrateIsland } : {}),
+    ...(cfg.whenHydrated ? { whenHydrated: cfg.whenHydrated } : {}),
     mount: cfg.mount,
     update: cfg.update,
   }

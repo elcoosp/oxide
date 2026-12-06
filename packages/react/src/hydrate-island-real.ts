@@ -23,6 +23,10 @@ export interface ReactDomClientLike {
     children: unknown,
     options?: { onRecoverableError?: (e: unknown) => void },
   ): { unmount(): void }
+  createRoot(
+    container: Element,
+    options?: { onRecoverableError?: (e: unknown) => void },
+  ): { render(children: unknown): void; unmount(): void }
 }
 
 // Keep the module types the dynamic import actually produces — no local
@@ -84,12 +88,39 @@ async function loadReact(): Promise<{
 }
 
 /**
+ * Whether an `<ox-island>` host carries SSR content to hydrate.
+ *
+ * The real React SSR path renders `<ox-island>` EMPTY — the site passes
+ * no children to `<Island>` and the IR's `ssrHtml` is only filled by the
+ * deterministic replay path, so a real-SSR island has no server markup
+ * inside its host. Any markup at all (an element, a text node, even a
+ * `<!-- -->` comment marker from an empty-fragment SSR) counts as content;
+ * formatting whitespace between tags does not. The check reads
+ * `innerHTML` rather than `textContent`: an island whose SSR content is
+ * markup with no text (`<canvas>`, `<div><img></div>`) must still
+ * hydrate, and a comment-only host must too.
+ */
+export function hostHasSsrContent(host: Element): boolean {
+  return host.innerHTML.trim() !== ''
+}
+
+/**
  * Hydrate a single `<ox-island>` host with React's own client runtime.
  *
  * `mod` is the dynamic-import result of the island chunk; its `default`
- * export is the React component the server rendered. React's hydration
- * preserves the SSR'd markup and only attaches event listeners, so the
- * initial state the server produced stays put until the user interacts.
+ * export is the React component the server rendered.
+ *
+ * Two mounts, chosen by what the server actually emitted:
+ * - the host carries SSR children → `hydrateRoot`: React's hydration
+ *   preserves the SSR'd markup and only attaches event listeners, so the
+ *   initial state the server produced stays put until the user interacts;
+ * - the host is empty → `createRoot` (client-only mount, Astro-style):
+ *   `hydrateRoot` on an empty host is a guaranteed mismatch — React
+ *   renders the island's full content against nothing and logs
+ *   "Hydration failed ... tree will be regenerated on the client".
+ *   The empty host is the normal real-SSR shape (see
+ *   `hostHasSsrContent`), not an error, so mount it instead of hydrating
+ *   it.
  *
  * Resolves to a disposer that unmounts the React root; `hydrateIslands`
  * stores it and calls it on page teardown.
@@ -115,8 +146,19 @@ export async function reactHydrateIsland(
     component,
     (props as Record<string, unknown>) ?? {},
   )
-  const root = client.hydrateRoot(host, element)
-  return () => root.unmount()
+  // Empty host → client-only mount; SSR children → hydration (see the
+  // doc comment above). Both roots expose the same `unmount`, so the
+  // disposer the caller stores is identical either way.
+  let unmount: () => void
+  if (hostHasSsrContent(host)) {
+    const root = client.hydrateRoot(host, element)
+    unmount = () => root.unmount()
+  } else {
+    const root = client.createRoot(host)
+    root.render(element)
+    unmount = () => root.unmount()
+  }
+  return unmount
 }
 
 export type { OxElement, ClientOptions }

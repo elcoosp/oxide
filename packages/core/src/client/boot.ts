@@ -8,7 +8,7 @@
 // where `window` and `document` do not exist. Everything touching the DOM
 // is behind a runtime guard; the module has no top-level side effects.
 
-import { hydrateIslands, type IslandsOptions, type MixedIslandRegistry } from './islands.ts'
+import { hydrateIslands, hydrateMixedIslands, type IslandsOptions, type MixedIslandRegistry } from './islands.ts'
 import { createRouter } from './router.ts'
 import { prefetchAdvertised, startLearnedPrefetch } from './prefetch.ts'
 import { connectLive } from './live.ts'
@@ -96,25 +96,48 @@ function ensureInstalled(w: BootWindow): void {
     if (!state?.adapter) return
     const doc = (globalThis as { document?: Document }).document
     if (!doc) return
+    // Narrowed once here: property narrowing does not survive into the
+    // `startIslands` closure below, so the adapter is captured in a
+    // local (otherwise `state.adapter` reverts to `FrameworkAdapter |
+    // undefined` inside the closure).
+    const adapter = state.adapter
     // §V2-F03: the capture must be live BEFORE any island hydrates — the
-    // island scan below runs synchronously. `interactionReplay: false`
-    // (hydration bootstrap / oxide.config.ts) opts out; startReplay is
+    // island scan below starts once the root hydration settles (§10.3).
+    // `interactionReplay: false` (hydration bootstrap / oxide.config.ts) opts out; startReplay is
     // idempotent per document, so a re-run never double-installs.
     if (w.__oxide?.interactionReplay !== false) startReplay(doc)
-    // §V2-F01: a mixed registry dispatches every island through its
-    // own framework's adapter; the single-adapter path is unchanged.
-    if (state.mixed) {
-      hydrateMixedIslands(state.mixed, { doc })
-    } else {
-      const opts: IslandsOptions = {
-        doc,
-        adapter: state.adapter,
-        loadChunk: state.loadChunk,
+    // §10.3: same settlement gate as `bootWithRouter` (b) — the scan
+    // starts only after the page root's hydration has committed, when
+    // the adapter provides the signal. A hand-written entry that calls
+    // `boot()` on an SSR page has the same race as the router path;
+    // pages with no hydrated root resolve the signal immediately (the
+    // adapter's `whenHydrated` falls back to a resolved promise), so
+    // the scan is not delayed there.
+    const startIslands = (): void => {
+      // §V2-F01: a mixed registry dispatches every island through its
+      // own framework's adapter; the single-adapter path is unchanged.
+      if (state.mixed) {
+        hydrateMixedIslands(state.mixed, { doc })
+      } else {
+        const opts: IslandsOptions = {
+          doc,
+          adapter,
+          loadChunk: state.loadChunk,
+        }
+        hydrateIslands(opts)
       }
-      hydrateIslands(opts)
+      // §16.6: schedule server-rendered `<Script>` placeholders by strategy.
+      loadScripts({ doc })
     }
-    // §16.6: schedule server-rendered `<Script>` placeholders by strategy.
-    loadScripts({ doc })
+    const when = adapter.whenHydrated
+    if (typeof when === 'function') {
+      when().then(startIslands, (e) => {
+        console.error?.('oxide: root hydration signal failed; starting islands anyway', e)
+        startIslands()
+      })
+    } else {
+      startIslands()
+    }
   }
 }
 
@@ -180,7 +203,7 @@ export function boot(): void {
  *  test fixtures only need the fields they actually exercise. */
 export type BootAdapter =
   & Pick<FrameworkAdapter, 'hydrate' | 'update'>
-  & Partial<Pick<FrameworkAdapter, 'hydrateIsland' | 'renderLoading'>>
+  & Partial<Pick<FrameworkAdapter, 'hydrateIsland' | 'renderLoading' | 'whenHydrated'>>
 
 export function bootWithRouter(
   adapter: BootAdapter,
@@ -438,15 +461,36 @@ export function bootWithRouter(
   //     `bootWithRouter` is a strict superset. A page with no `#root` /
   //     `window.__oxide` (pure SPA, or non-SSR HTML) still gets island
   //     hydration here.
+  //
+  // §10.3: the island scan starts ONLY after the page root's hydration
+  // has SETTLED (adapter.whenHydrated) — never on a timer. The old code
+  // deferred the scan by one microtask so `hydrateRoot()` would "run
+  // first", but the real-React path defers the `hydrateRoot` call itself
+  // behind async chunk loads (`componentFor` + `load()` in the React
+  // adapter's hydrate chain): on a warm module cache the island's
+  // `createRoot(host).render()` committed inside `<ox-island>` BEFORE
+  // hydration reached the host, and React 19 threw "Hydration failed
+  // because the server rendered HTML didn't match the client" on every
+  // fresh load. `hydrateIslands()` also injects `data-ox-hydrated` into
+  // the DOM, which alone breaks hydration if it lands first. The
+  // adapter's signal fires from a passive effect — i.e. after the
+  // hydration COMMIT — so the ordering no longer depends on chunk timing
+  // at all. Adapters without the signal keep the microtask deferral.
+  const startIslands = (): void => {
+    hydrateIslands({ doc, adapter, loadChunk })
+    loadScripts({ doc })
+  }
   try {
-    // Defer island hydration to the next microtask so React's hydrateRoot()
-    // runs first. hydrateIslands() injects `data-ox-hydrated="done"` into the
-    // DOM, which causes React to throw a hydration mismatch if it runs before
-    // the root has finished hydrating.
-    Promise.resolve().then(() => {
-      hydrateIslands({ doc, adapter, loadChunk })
-      loadScripts({ doc })
-    })
+    if (typeof adapter.whenHydrated === 'function') {
+      adapter.whenHydrated().then(startIslands, (e) => {
+        // A failed signal must never hang the scan: start anyway (the
+        // degraded pre-signal behavior) and say so.
+        console.error?.('oxide: root hydration signal failed; starting islands anyway', e)
+        startIslands()
+      })
+    } else {
+      Promise.resolve().then(startIslands)
+    }
   } catch (e) {
     console.error?.('oxide: island hydration failed', e)
   }

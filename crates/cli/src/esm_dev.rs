@@ -759,6 +759,182 @@ fn read_exports_at(pkg_json: &Path) -> Option<Vec<(String, String)>> {
     Some(out)
 }
 
+// --- Auto-derived prebundle ----------------------------------------------
+//
+// The explicit `dev.prebundle` list is an override/extra, never the
+// mechanism: a project that adds a dependency should only need an `import`,
+// never a config edit. At dev boot (and on the watcher re-prebundle) the
+// effective list is `configured + framework extras + auto-derived`, where
+// the auto part is collected from the project's own client sources —
+// exactly the bare specifiers the browser would otherwise fail to resolve.
+// No project package name appears anywhere here; the list comes from code.
+
+/// File extensions of source files the client graph can import.
+const CLIENT_SOURCE_EXTS: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte",
+];
+
+/// Specifier suffixes that are never JS modules to prebundle: stylesheets,
+/// assets and data files ride their own serving pipeline (`/@css/`, static
+/// assets), not the prebundle.
+const NON_MODULE_EXTS: &[&str] = &[
+    "css", "scss", "sass", "less", "styl", "png", "jpg", "jpeg", "gif", "svg", "webp", "avif",
+    "ico", "woff", "woff2", "ttf", "otf", "eot", "mp4", "webm", "ogg", "mp3", "wav", "pdf",
+    "txt", "md", "json", "wasm", "node", "map",
+];
+
+/// Server-only route files must never reach the browser — same rule as the
+/// boot-entry filter in `serve/start.rs` (an API route, websocket,
+/// middleware or `*.server.*` module imports server-only code the client
+/// cannot fetch). Keep in sync with that filter.
+fn is_server_only_file(file_name: &str) -> bool {
+    file_name.ends_with(".server.ts")
+        || file_name.ends_with(".server.tsx")
+        || file_name.ends_with(".server.js")
+        || file_name.ends_with(".server.jsx")
+        || file_name == "route.ts"
+        || file_name == "route.js"
+        || file_name == "socket.ts"
+        || file_name == "socket.js"
+        || file_name == "middleware.ts"
+        || file_name == "middleware.js"
+}
+
+/// Whether a bare specifier is a candidate for the client prebundle: a
+/// package (or package subpath) the browser cannot resolve on its own.
+/// Relative/absolute imports resolve naturally; Node builtins, URLs and
+/// `@oxide-fw/*` (resolved through the framework `exports` scan) are not
+/// prebundled; stylesheet/asset/data imports ride their own pipeline.
+fn is_prebundle_candidate(spec: &str) -> bool {
+    if spec.is_empty() {
+        return false;
+    }
+    if spec.starts_with('.') || spec.starts_with('/') || spec.starts_with('#') {
+        return false;
+    }
+    if spec.starts_with("node:")
+        || spec.starts_with("data:")
+        || spec.starts_with("blob:")
+        || spec.starts_with("http:")
+        || spec.starts_with("https:")
+    {
+        return false;
+    }
+    if spec.starts_with("@oxide-fw/") {
+        return false;
+    }
+    if let Some(last) = spec.rsplit('/').next()
+        && last.contains('.')
+        && let Some(ext) = last.rsplit('.').next()
+        && NON_MODULE_EXTS.contains(&ext)
+    {
+        return false;
+    }
+    true
+}
+
+fn collect_from_dir(dir: &Path, out: &mut BTreeSet<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_dir() {
+            // Hidden dirs (`.oxide`, `.git`) and linked dependency trees
+            // never hold client sources; symlinked dirs are skipped too so
+            // a workspace link cannot cycle the walk.
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            collect_from_dir(&path, out);
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        if is_server_only_file(&name.to_string_lossy()) {
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !CLIENT_SOURCE_EXTS.contains(&ext) {
+            continue;
+        }
+        let Ok(code) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for span in oxide_fw_compiler::scan_import_spans(&code) {
+            if is_prebundle_candidate(&span.specifier) {
+                out.insert(span.specifier);
+            }
+        }
+    }
+}
+
+/// Derive the client prebundle entries from the project's own source
+/// imports: walk `<root>/src` (plus the configured routes dir when it lives
+/// outside `src/`) and collect every bare specifier from static imports,
+/// re-exports and string-literal dynamic imports, with the same
+/// `scan_import_spans` tokenizer the import rewriter uses.
+///
+/// The result is a candidate set, not a guarantee: an entry that does not
+/// resolve from the project root is reported (not fatal) by
+/// `prebundle_cjs_deps`, exactly like an explicit entry for a missing
+/// package — a typo'd import warns at boot instead of 404ing silently at
+/// runtime. Transitive bare imports inside a prebundled file need no extra
+/// pass: Rolldown inlines them into that file (only the prebundle entries
+/// themselves are externalized, so shared runtimes stay singletons).
+#[must_use]
+pub fn collect_auto_prebundle(root: &Path, routes_dir: &str) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    collect_from_dir(&root.join("src"), &mut out);
+    let routes = root.join(routes_dir);
+    if routes.is_dir() && !routes.starts_with(root.join("src")) {
+        collect_from_dir(&routes, &mut out);
+    }
+    out.into_iter().collect()
+}
+
+/// The effective prebundle list for a dev boot (and for the watcher
+/// re-prebundle): the explicit `dev.prebundle` first, in the order the
+/// project wrote it, then the framework runtime extras, then the
+/// auto-derived imports from the project's own sources. Duplicates
+/// collapse. A project with no `dev.prebundle` at all still gets every
+/// bare import its client graph uses.
+#[must_use]
+pub fn effective_prebundle_list(
+    root: &Path,
+    routes_dir: &str,
+    framework: &str,
+    configured: &[String],
+) -> Vec<String> {
+    let mut list: Vec<String> = configured.to_vec();
+    for extra in crate::bundle_env::framework_prebundle_extras(framework) {
+        if !list.contains(&extra) {
+            list.push(extra);
+        }
+    }
+    let auto = collect_auto_prebundle(root, routes_dir);
+    if !auto.is_empty() {
+        tracing::info!(
+            count = auto.len(),
+            packages = ?auto,
+            "esm dev: auto-derived prebundle entries from src imports"
+        );
+    }
+    for entry in auto {
+        if !list.contains(&entry) {
+            list.push(entry);
+        }
+    }
+    list
+}
+
 // --- Prebundle -----------------------------------------------------------
 
 /// Populate `.oxide/esm-prebundle/`.
@@ -788,12 +964,25 @@ pub fn prebundle_cjs_deps(root: &Path, packages: &[String]) -> anyhow::Result<()
         // The dev loop is a tracing pipeline (the same class as the
         // rolldown-worker / Watcher fallback fixes): a per-package
         // prebundle failure is a warn, not a bare stderr print.
-        tracing::warn!(
-            package = %name,
-            error = %err,
-            "esm prebundle failed; /@prebundle/{} will 404",
-            sanitized_filename(&name)
-        );
+        // Exception: the optional HMR runtimes are a supported absence
+        // (`serve_prebundle` answers them with an empty module, never a
+        // 404), so a failed bundle there is an info, not a "will 404".
+        let file = sanitized_filename(&name);
+        if OPTIONAL_HMR_RUNTIME_STUBS.contains(&file.as_str()) {
+            tracing::info!(
+                package = %name,
+                error = %err,
+                "esm prebundle skipped; optional HMR runtime absent, empty stub served for /@prebundle/{}",
+                file
+            );
+        } else {
+            tracing::warn!(
+                package = %name,
+                error = %err,
+                "esm prebundle failed; /@prebundle/{} will 404",
+                file
+            );
+        }
     }
     for name in result.bundled {
         tracing::debug!(package = %name, "esm prebundle ok");
@@ -958,13 +1147,23 @@ fn is_js_specifier(spec: &str) -> bool {
         return false;
     }
     let lower = spec.to_ascii_lowercase();
-    lower.ends_with(".ts")
+    if lower.ends_with(".ts")
         || lower.ends_with(".tsx")
         || lower.ends_with(".js")
         || lower.ends_with(".jsx")
         || lower.ends_with(".mjs")
         || lower.ends_with(".vue")
         || lower.ends_with(".svelte")
+    {
+        return true;
+    }
+    // Extensionless relative import (`../components/interior`, `../lib/env`):
+    // bundler-style, the same shape the Node loader already resolves
+    // server-side. `resolve_js_url_with_mtime` probes the filesystem for the
+    // real file and returns `None` when nothing matches, so an unresolvable
+    // specifier stays verbatim exactly as before.
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    !base.contains('.')
 }
 
 /// §1.3: resolve a relative js specifier to `/src/<rel>?t=<mtime>`. The
@@ -972,6 +1171,64 @@ fn is_js_specifier(spec: &str) -> bool {
 /// file; when that importer is re-imported, the fresh bytes contain the
 /// new `?t=` here, so the browser re-evaluates the dep instead of serving
 /// its cached module. Together these close the stale-binding gap.
+/// Candidate extensions for extensionless source resolution, mirroring the
+/// Node loader (`tsx-loader.mjs::tryResolveRelative`): exact file, then
+/// `.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts`, then `<dir>/index.<ext>`.
+const SRC_RESOLVE_EXTENSIONS: [&str; 8] =
+    [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
+const SRC_RESOLVE_INDEX_EXTENSIONS: [&str; 7] =
+    [".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cts"];
+
+/// Canonicalize `joined` if it is a file, else probe extension/index
+/// candidates. Returns the canonical path of the first hit, or `None`.
+/// Collapse `.`/`..` lexically (no filesystem access) so a specifier that
+/// walks up (`../lib/env` from `islands/`) resolves even when the importing
+/// file's directory does not exist on disk yet (test fixtures, transient
+/// deletes). `canonicalize` below still resolves symlinks and requires the
+/// final file to exist.
+fn normalize_lexical(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn resolve_js_candidate(joined: &std::path::Path) -> Option<std::path::PathBuf> {
+    let joined = normalize_lexical(joined);
+    if let Ok(p) = std::fs::canonicalize(&joined) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for ext in SRC_RESOLVE_EXTENSIONS {
+        let cand = std::path::PathBuf::from(format!("{}{}", joined.display(), ext));
+        if let Ok(p) = std::fs::canonicalize(&cand) {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for ext in SRC_RESOLVE_INDEX_EXTENSIONS {
+        let cand = joined.join(format!("index{ext}"));
+        if let Ok(p) = std::fs::canonicalize(&cand) {
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 fn resolve_js_url_with_mtime(
     from_src_rel: &str,
     spec: &str,
@@ -982,7 +1239,8 @@ fn resolve_js_url_with_mtime(
     let base = std::path::Path::new(from_src_rel)
         .parent()
         .unwrap_or_else(|| std::path::Path::new(""));
-    let abs = std::fs::canonicalize(src_canon.join(base).join(spec)).ok()?;
+    let joined = src_canon.join(base).join(spec);
+    let abs = resolve_js_candidate(&joined)?;
     if !abs.starts_with(&src_canon) {
         return None;
     }
@@ -1113,6 +1371,11 @@ pub fn handle_esm_request(state: &EsmDevState, req: &OxideRequest) -> Option<Esm
     let path = path_of(&req.url);
     if let Some(rest) = path.strip_prefix("/src/") {
         let clean = rest.split('?').next().unwrap_or(rest);
+        // Extensionless request (`/src/components/HeroViewport3D`): resolve
+        // to the real file so the pool-compile check and the serve path see
+        // the extension; an unresolvable path keeps its spelling (404).
+        let resolved = resolve_src_rel(&state.root.join("src"), clean);
+        let clean = resolved.as_deref().unwrap_or(clean);
         if needs_pool_compile(state, clean) {
             return Some(EsmAction::PoolModule(clean.to_string()));
         }
@@ -1150,6 +1413,38 @@ pub fn handle_esm_request(state: &EsmDevState, req: &OxideRequest) -> Option<Esm
     None
 }
 
+/// Resolve a `/src/<rel>` request to the real file on disk, probing the same
+/// extension/index candidates as the loader. The browser asks for the
+/// literal specifier (`/src/components/HeroViewport3D`); without this the
+/// request 404s even though `HeroViewport3D.tsx` exists, and the island
+/// that imported it never mounts. Returns the src-relative path with its
+/// real extension, or `None` when nothing matches (caller keeps the
+/// original spelling and its usual 404).
+fn resolve_src_rel(src_root: &std::path::Path, rel_path: &str) -> Option<String> {
+    // Never let a `..` escape the src tree.
+    let rel = std::path::Path::new(rel_path);
+    if rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return None;
+    }
+    let base = src_root.join(rel);
+    if base.is_file() {
+        return Some(rel_path.to_string());
+    }
+    for ext in SRC_RESOLVE_EXTENSIONS {
+        let cand = format!("{rel_path}{ext}");
+        if src_root.join(&cand).is_file() {
+            return Some(cand);
+        }
+    }
+    for ext in SRC_RESOLVE_INDEX_EXTENSIONS {
+        let cand = format!("{rel_path}/index{ext}");
+        if src_root.join(&cand).is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
 fn path_of(url: &str) -> &str {
     let url = if let Some(rest) = url.strip_prefix("http://") {
         rest.find('/').map(|i| &rest[i..]).unwrap_or("/")
@@ -1163,6 +1458,14 @@ fn path_of(url: &str) -> &str {
 }
 
 fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
+    // Extensionless source (`lib/env`, `components/interior`): resolve to
+    // the real file (same candidates as the request handler) so a direct
+    // serve sees the extension. An unresolvable path keeps its spelling
+    // and its usual 404; the `.server.`/CSS guards below still see the
+    // resolved extension.
+    let rel_path = resolve_src_rel(&state.root.join("src"), rel_path)
+        .unwrap_or_else(|| rel_path.to_string());
+    let rel_path = rel_path.as_str();
     // Refuse `.server.*`: those import `node:*` builtins that cannot run in a
     // browser. Serving them would hand arbitrary code filesystem access.
     if rel_path.contains(".server.") {
@@ -1178,6 +1481,10 @@ fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
             .with_header("content-type", "text/plain; charset=utf-8")
             .with_header("cache-control", "no-cache");
     }
+    // Extensionless request (`/src/components/HeroViewport3D`): resolve to
+    // the real file; an unresolvable path keeps its spelling (404 below).
+    let resolved = resolve_src_rel(&state.root.join("src"), rel_path);
+    let rel_path = resolved.as_deref().unwrap_or(rel_path);
     let abs = state.root.join("src").join(rel_path);
     let src = match std::fs::read_to_string(&abs) {
         Ok(s) => s,
@@ -1474,6 +1781,21 @@ fn serve_css_module(state: &EsmDevState, rel_path: &str) -> OxideResponse {
         .with_header("cache-control", "no-cache")
 }
 
+/// Filenames under `/@prebundle/` the HMR client probes by literal URL
+/// (`packages/core/src/client/hot.ts` fetches them to learn whether the
+/// project installed the refresh runtimes). A missing runtime is a normal,
+/// supported state — the probe is how the client learns it — so a missing
+/// file must NOT 404: Chrome logs a `fetch()` 404 as "Failed to load
+/// resource" on every page load, even though the client handles the miss
+/// (the "PROBE-FIRST is a silent 404" comment in `hot.ts` is wrong for
+/// Chrome). Serve an empty ESM module instead; the client treats a runtime
+/// without `performReactRefresh`/`performSolidRefresh` as absent and keeps
+/// its designed fallbacks (full reload for React, boot replay for Solid).
+/// Scoped to these two URLs only: any other missing prebundle keeps its
+/// honest 404 so a typo'd import stays loud.
+const OPTIONAL_HMR_RUNTIME_STUBS: &[&str] =
+    &["react-refresh-runtime.js", "solid-refresh-runtime.js"];
+
 fn serve_prebundle(state: &EsmDevState, rel_path: &str) -> OxideResponse {
     let abs = state.root.join(PREBUNDLE_DIR).join(rel_path);
     match std::fs::read(&abs) {
@@ -1497,8 +1819,19 @@ fn serve_prebundle(state: &EsmDevState, rel_path: &str) -> OxideResponse {
                 .with_header("content-type", "text/javascript; charset=utf-8")
                 .with_header("cache-control", "no-cache")
         }
-        Err(_) => OxideResponse::new(404, format!("prebundle not found: {rel_path}"))
-            .with_header("content-type", "text/plain; charset=utf-8"),
+        Err(_) => {
+            if OPTIONAL_HMR_RUNTIME_STUBS.contains(&rel_path) {
+                // Optional HMR runtime, not installed: an empty module,
+                // never a 404 (see the constant above for why a 404 here
+                // is console noise, not a signal).
+                OxideResponse::new(200, "export default {};\n")
+                    .with_header("content-type", "text/javascript; charset=utf-8")
+                    .with_header("cache-control", "no-cache")
+            } else {
+                OxideResponse::new(404, format!("prebundle not found: {rel_path}"))
+                    .with_header("content-type", "text/plain; charset=utf-8")
+            }
+        }
     }
 }
 
@@ -1612,6 +1945,28 @@ mod tests {
     }
 
     #[test]
+    fn rewrite_relative_extensionless_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src/lib");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("env.ts"), "export const studioHref = (p: string) => p;\n").unwrap();
+        let map = BTreeMap::new();
+        let code = "import { studioHref } from '../lib/env';\nconsole.log(studioHref);\n";
+        let out = rewrite_imports(code, &map, Some("islands/hero-3d.tsx"), Some(&tmp.path().join("src")));
+        assert!(out.contains("/src/lib/env.ts?t="), "extensionless import not resolved: {out}");
+        assert!(!out.contains("'../lib/env'"), "extensionless import survived: {out}");
+    }
+
+    #[test]
+    fn rewrite_relative_extensionless_missing_stays_verbatim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let map = BTreeMap::new();
+        let code = "import { x } from '../lib/nope';\nconsole.log(x);\n";
+        let out = rewrite_imports(code, &map, Some("islands/hero-3d.tsx"), Some(&tmp.path().join("src")));
+        assert!(out.contains("'../lib/nope'"), "missing extensionless import was rewritten: {out}");
+    }
+
+    #[test]
     fn path_strips_query_and_fragment() {
         assert_eq!(path_of("/src/foo.tsx?v=1"), "/src/foo.tsx");
         assert_eq!(path_of("/src/foo.tsx#bar"), "/src/foo.tsx");
@@ -1626,6 +1981,7 @@ mod tests {
         assert_eq!(lang_for("a.ts"), "ts");
         assert_eq!(lang_for("a.mjs"), "js");
     }
+
 }
 
 #[cfg(test)]
@@ -1727,6 +2083,28 @@ mod integration_tests {
     }
 
     #[test]
+    fn extensionless_source_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src/lib");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("env.ts"), "export const studioHref = (p: string) => p;\n").unwrap();
+        let s = state(tmp.path());
+        let resp = serve_source_file(&s, "lib/env");
+        assert_eq!(resp.status, 200, "expected 200, got {}", resp.status);
+    }
+
+    #[test]
+    fn extensionless_directory_index_resolves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src/components/interior");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("index.tsx"), "export const SegmentedControl = () => null;\n").unwrap();
+        let s = state(tmp.path());
+        let resp = serve_source_file(&s, "components/interior");
+        assert_eq!(resp.status, 200, "expected 200, got {}", resp.status);
+    }
+
+    #[test]
     fn css_is_404() {
         let tmp = tempfile::tempdir().unwrap();
         let s = state(tmp.path());
@@ -1780,6 +2158,35 @@ mod integration_tests {
     }
 
     #[test]
+    fn prebundle_missing_optional_hmr_runtime_is_empty_module() {
+        // The HMR client probes both refresh runtimes by literal URL on
+        // every ESM-dev page load (hot.ts PROBE-FIRST); a missing runtime
+        // is a supported state, not an error, so the probe must answer
+        // 200 with an empty module instead of a console-logging 404.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = state(tmp.path());
+        for name in ["react-refresh-runtime.js", "solid-refresh-runtime.js"] {
+            let resp = serve_prebundle(&s, name);
+            assert_eq!(resp.status, 200, "{name} should stub, not 404");
+            let body = String::from_utf8_lossy(&resp.body[..]).into_owned();
+            assert!(
+                body.contains("export default"),
+                "stub must be a valid ESM module, got: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn prebundle_missing_other_is_still_404() {
+        // Only the two optional HMR runtimes stub: a genuinely missing
+        // dep keeps its honest 404 so a typo'd import stays loud.
+        let tmp = tempfile::tempdir().unwrap();
+        let s = state(tmp.path());
+        let resp = serve_prebundle(&s, "rangi.js");
+        assert_eq!(resp.status, 404);
+    }
+
+    #[test]
     fn esm_error_returns_throwing_module() {
         let resp = serve_esm_error("some%20failed%20module");
         assert_eq!(resp.status, 200);
@@ -1814,6 +2221,70 @@ mod integration_tests {
         let tmp = tempfile::tempdir().unwrap();
         prebundle_cjs_deps(tmp.path(), &[]).unwrap();
         assert!(tmp.path().join(PREBUNDLE_DIR).is_dir());
+    }
+
+    #[test]
+    fn auto_prebundle_collects_bare_src_imports_with_subpaths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let routes = root.join("src/routes");
+        let comp = root.join("src/components");
+        std::fs::create_dir_all(&routes).unwrap();
+        std::fs::create_dir_all(&comp).unwrap();
+        std::fs::write(
+            routes.join("page.tsx"),
+            "import { defineMeta } from '@oxide-fw/core/shared';\nimport { x } from '@rdm-studio/ui/icons';\nimport './local.css';\n",
+        )
+        .unwrap();
+        std::fs::write(
+            comp.join("NumberFlowValue.tsx"),
+            "import NumberFlow from '@number-flow/react';\nimport fs from 'node:fs';\n",
+        )
+        .unwrap();
+        std::fs::write(
+            routes.join("page.server.ts"),
+            "import { db } from 'some-server-only-pkg';\n",
+        )
+        .unwrap();
+        assert_eq!(
+            collect_auto_prebundle(root, "src/routes"),
+            vec![
+                "@number-flow/react".to_string(),
+                "@rdm-studio/ui/icons".to_string(),
+            ],
+        );
+    }
+
+    #[test]
+    fn effective_prebundle_list_merges_config_extras_and_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.ts"), "import 'three';\nimport 'react';\n").unwrap();
+        let list =
+            effective_prebundle_list(root, "src/routes", "vue", &["react".to_string()]);
+        assert_eq!(list.first().map(String::as_str), Some("react"));
+        assert!(list.contains(&"vue".to_string()));
+        assert!(list.contains(&"three".to_string()));
+        assert_eq!(list.iter().filter(|e| e.as_str() == "react").count(), 1);
+    }
+
+    #[test]
+    fn rewrite_map_maps_subpath_prebundle_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let map = build_rewrite_map(
+            tmp.path(),
+            &["@rdm-studio/ui/icons".to_string(), "react".to_string()],
+        );
+        assert_eq!(
+            map.get("@rdm-studio/ui/icons").map(String::as_str),
+            Some("/@prebundle/rdm-studio-ui-icons.js"),
+        );
+        assert_eq!(
+            map.get("react").map(String::as_str),
+            Some("/@prebundle/react.js"),
+        );
     }
 
     #[test]

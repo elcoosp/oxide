@@ -3,6 +3,9 @@
 // helper. Framework adapters live in @oxide/react|vue|svelte|solid.
 
 export * from './types.ts'
+// Isomorphic helpers (defineMeta, defineLoad, defineAction, defineSocket,
+// defer, error/redirect, cache()…) — also available as `@oxide-fw/core/shared`.
+export * from './shared.ts'
 export { defineConfig, type OxideUserConfig } from './config.ts'
 export { createTestApp, type TestApp, type TestAppRequest, type TestHandler } from './test.ts'
 export { decodeOdf, decodeOdfToJson, OdfError } from './client/odf-decode.ts'

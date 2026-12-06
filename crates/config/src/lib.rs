@@ -633,15 +633,78 @@ impl<'de> Deserialize<'de> for RecordConfig {
     }
 }
 
-/// S-09: opt-in toggle for the OG rasterization endpoint.
+/// S-09: the OG-image endpoint (`GET /_oxide/og`) and static prerender.
+/// **Off by default** — opt in with `og.enabled: true`.
+/// When `static_prerender` is true (default), `oxide build` pre-generates
+/// OG cards for every prerendered route and rewrites HTML meta tags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-#[derive(Default)]
 pub struct OgConfig {
+    /// Enable the OG image endpoint and/or static prerender.
     pub enabled: bool,
+    /// Pre-generate OG images at build time for all prerendered routes.
+    /// Rewrites `<meta property="og:image">` in emitted HTML.
+    /// Essential for `adapter: "static"` deployments (Vercel, Cloudflare, Netlify).
+    pub static_prerender: bool,
+    /// Optional brand name / eyebrow badge shown at top of card.
+    pub brand_name: Option<String>,
+    /// Accent color for UI elements (rule, button, links).
+    pub accent_color: String,
+    /// Card background color.
+    pub background: String,
+    /// Card foreground/text color.
+    pub foreground: String,
+    /// Font file paths relative to project root (.ttf, .otf, .woff, .woff2).
+    /// If empty, auto-discovers `public/fonts/` and `fonts/`.
+    pub font_paths: Vec<String>,
+    /// Optional HTML/CSS template with `{{title}}`, `{{description}}`,
+    /// `{{brand}}`, `{{locale}}`, `{{path}}` variables.
+    /// Rendered via `takumi::from_html` for full Flexbox/Grid layout.
+    pub template_html: Option<String>,
+    /// Output image width (default 1200).
+    pub width: u32,
+    /// Output image height (default 630).
+    pub height: u32,
+    /// Output format: "png" or "webp" (default "png").
+    pub format: String,
     /// A3: per-peer token-bucket limit applied before rasterization.
     /// Defaults to 10 renders / 60s.
     pub rate_limit: OgRateLimit,
+    /// Path to a TSX/JSX file exporting a default React component for custom OG cards.
+    /// Component receives: { title, description, brand, locale, path, width, height, config }.
+    /// Takes precedence over `template_html` when `use_jsx` is true.
+    pub jsx_component: Option<String>,
+    /// Whether to use the JSX component (defaults to true if `jsx_component` is set).
+    pub use_jsx: bool,
+    /// Optional Tailwind config path for custom theme (e.g., "tailwind.config.js").
+    /// If set, Tailwind classes in JSX are compiled via the user's config.
+    pub tailwind_config: Option<String>,
+    /// Additional font file paths specific to the JSX component.
+    /// Merged with `font_paths` and auto-discovery.
+    pub jsx_font_paths: Vec<String>,
+}
+
+impl Default for OgConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            static_prerender: true,
+            brand_name: None,
+            accent_color: "#1D4ED8".into(),
+            background: "#F8FAFC".into(),
+            foreground: "#0F172A".into(),
+            font_paths: Vec::new(),
+            template_html: None,
+            width: 1200,
+            height: 630,
+            format: "png".into(),
+            rate_limit: OgRateLimit::default(),
+            jsx_component: None,
+            use_jsx: false,
+            tailwind_config: None,
+            jsx_font_paths: Vec::new(),
+        }
+    }
 }
 
 /// A3: the `og.rateLimit` knob. `max` renders per `windowSecs` per peer.
@@ -1403,6 +1466,10 @@ pub struct FontFamilyConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct I18nConfig {
+    /// BCP-47 tags the site serves. Empty (the default) means i18n is NOT
+    /// configured: the pipeline applies no locale policy at all, so a
+    /// leading `/en` (or any other) segment is an ordinary route segment
+    /// and real `/en/*` filesystem routes match as-is.
     pub locales: Vec<String>,
     #[serde(rename = "default")]
     pub default_locale: String,
@@ -1412,7 +1479,18 @@ pub struct I18nConfig {
 impl Default for I18nConfig {
     fn default() -> Self {
         Self {
-            locales: vec!["en".into()],
+            // §16.4: the default is "not configured". A default of
+            // `["en"]` made locale routing active for EVERY project:
+            // the pipeline stripped a leading `/en` segment (assuming
+            // a locale-free route table) even when the project never
+            // configured i18n and its `/en/*` paths are real filesystem
+            // routes — rdm-studio: `/en/ipe-beam-calculator` became
+            // `/ipe-beam-calculator` → `_unmatched` → OX-500, and `/en`
+            // rendered the FR home. `default_locale`/`strategy` keep
+            // their values so a partial `{locales: [...]}` config still
+            // gets sane fallbacks from this impl (serde container
+            // `default` fills missing fields from here).
+            locales: vec![],
             default_locale: "en".into(),
             strategy: "none".into(),
         }
@@ -1598,14 +1676,21 @@ impl Default for DevConfig {
                 // `react-dom-client.js` externalizes `react` (resolved by
                 // the import map to `/@prebundle/react.js`) so the browser
                 // has exactly one React instance with one dispatcher.
+                // Framework-needed entries only: `react-refresh/runtime`
+                // is what the HMR client probes for in-place refresh
+                // (missing = full-reload fallback, not an error). App-level
+                // deps (icons, themes, …) are NOT listed here — the dev
+                // server auto-derives them from the project's own imports
+                // (`collect_auto_prebundle`), so a leftover entry for a
+                // package the project never installed would fail every
+                // boot with a "will 404" warn for nothing (that is how
+                // `lucide-react`, `rangi` and `rangi/themes` used to sit
+                // here — dead defaults from a reference project).
                 "react".into(),
                 "react-dom".into(),
                 "react-dom/client".into(),
                 "react/jsx-runtime".into(),
                 "react-refresh/runtime".into(),
-                "lucide-react".into(),
-                "rangi".into(),
-                "rangi/themes".into(),
             ],
         }
     }
@@ -1905,6 +1990,25 @@ mod tests {
         assert_eq!(b.ssr_externals, vec!["vue", "@vue/server-renderer"]);
         let out = serde_json::to_string(&b).unwrap();
         assert!(out.contains("ssrExternals"));
+    }
+
+    #[test]
+    fn i18n_default_is_unconfigured() {
+        // §16.4 / rdm-studio 2026-11-27: the default must NOT enable locale
+        // routing. A project with no `i18n` key gets an empty locale list,
+        // so the pipeline policy stays `None` and real `/en/*` filesystem
+        // routes match as-is instead of being stripped to `_unmatched`
+        // (OX-500). An explicit config still deserializes unchanged.
+        assert!(I18nConfig::default().locales.is_empty());
+        let cfg: OxideConfig = serde_json::from_str("{}").unwrap();
+        assert!(cfg.i18n.locales.is_empty());
+        let cfg: OxideConfig = serde_json::from_str(
+            r#"{"i18n":{"locales":["fr","en"],"default":"fr","strategy":"prefix-except-default"}}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.i18n.locales, vec!["fr", "en"]);
+        assert_eq!(cfg.i18n.default_locale, "fr");
+        assert_eq!(cfg.i18n.strategy, "prefix-except-default");
     }
 }
 

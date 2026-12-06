@@ -2941,6 +2941,10 @@ pub struct ImageEndpointResult {
 /// `oxide-fw-assets`.
 pub struct OgEndpoint {
     pub backend: Arc<dyn OgEndpointBackend>,
+    /// JSX component path for custom OG images (when `og.use_jsx` is enabled).
+    pub jsx_component: Option<String>,
+    /// Whether to use JSX component for OG rendering.
+    pub use_jsx: bool,
 }
 
 impl std::fmt::Debug for OgEndpoint {
@@ -2957,6 +2961,18 @@ pub trait OgEndpointBackend: Send + Sync {
         width: u32,
         height: u32,
     ) -> std::result::Result<Vec<u8>, String>;
+
+    /// Render a custom JSX component for OG images.
+    /// Returns None if the backend doesn't support JSX rendering.
+    fn render_jsx(
+        &self,
+        _component_path: &str,
+        _props: &serde_json::Value,
+        _width: u32,
+        _height: u32,
+    ) -> std::result::Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
 }
 
 /// Parse an `/_oxide/og?…` query into the element tree the backend renders.

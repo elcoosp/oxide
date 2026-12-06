@@ -138,11 +138,19 @@ fn lightningcss_browser_targets_are_accepted() {
     assert!(out.code.contains("user-select"));
 }
 
-// ---------------- SvgOgBackend (§16.3, D19) ----------------
+// ---------------- TakumiOgBackend (§16.3, D19) ----------------
 
 use oxide_fw_assets::OgBackend;
-use oxide_fw_assets::SvgOgBackend;
+use oxide_fw_assets::TakumiOgBackend;
+use oxide_fw_assets::init_font_registry;
 use serde_json::json;
+use std::path::Path;
+use takumi::prelude::OutputFormat;
+
+fn get_test_backend() -> TakumiOgBackend {
+    let fonts = init_font_registry(Path::new("."), &[]);
+    TakumiOgBackend::new(fonts, 1200, 630, OutputFormat::Png)
+}
 
 #[test]
 fn og_backend_renders_real_png_from_element_tree() {
@@ -154,7 +162,8 @@ fn og_backend_renders_real_png_from_element_tree() {
              "font_size": 96, "fill": "#ffffff"}
         ]
     });
-    let png = SvgOgBackend.render(&tree, 1200, 630).expect("rasterize");
+    let backend = get_test_backend();
+    let png = backend.render(&tree, 1200, 630).expect("rasterize");
     // PNG signature: 89 50 4E 47 0D 0A 1A 0A
     assert_eq!(&png[..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
     assert!(png.len() > 100, "png is real: {} bytes", png.len());
@@ -162,7 +171,8 @@ fn og_backend_renders_real_png_from_element_tree() {
 
 #[test]
 fn og_backend_handles_empty_tree() {
-    let png = SvgOgBackend
+    let backend = get_test_backend();
+    let png = backend
         .render(&json!({}), 400, 300)
         .expect("rasterize default bg");
     assert_eq!(&png[..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
@@ -179,6 +189,7 @@ fn og_backend_accepts_rounded_rects_and_images() {
              "font_size": 72, "font_weight": 700, "fill": "#ffffff"}
         ]
     });
-    let png = SvgOgBackend.render(&tree, 1200, 630).expect("rasterize");
+    let backend = get_test_backend();
+    let png = backend.render(&tree, 1200, 630).expect("rasterize");
     assert_eq!(&png[..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 }

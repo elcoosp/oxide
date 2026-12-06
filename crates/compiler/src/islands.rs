@@ -159,7 +159,7 @@ impl IslandBootPlan {
     /// framework (the inference's empty-string case) contributes nothing.
     #[must_use]
     pub fn vendor_groups(&self) -> Vec<VendorGroup> {
-        if !self.mixed {
+        if !self.mixed && self.islands.is_empty() {
             return Vec::new();
         }
         self.adapters

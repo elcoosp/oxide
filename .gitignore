@@ -99,3 +99,4 @@ upload/
 # ship delivery artifacts (gitignored per handoff)
 ship.toml
 .github/pr-body.md
+.oxide

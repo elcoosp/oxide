@@ -1,10 +1,15 @@
 //! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
 
 use crate::*;
+use oxide_fw_assets::init_font_registry;
 
-pub(crate) fn build_og_endpoint() -> Option<std::sync::Arc<oxide_fw_server::OgEndpoint>> {
+pub(crate) fn build_og_endpoint(rootp: &Path, cfg: &oxide_fw_config::OxideConfig) -> Option<std::sync::Arc<oxide_fw_server::OgEndpoint>> {
+    let fonts = init_font_registry(rootp, &cfg.og.font_paths);
+    let backend = TakumiOgBackendImpl::new(fonts);
     Some(std::sync::Arc::new(oxide_fw_server::OgEndpoint {
-        backend: std::sync::Arc::new(SvgOgBackendImpl),
+        backend: std::sync::Arc::new(backend),
+        jsx_component: cfg.og.jsx_component.clone(),
+        use_jsx: cfg.og.use_jsx,
     }))
 }
 

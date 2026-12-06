@@ -751,19 +751,33 @@ fn sw_schema() -> Value {
 fn og_schema() -> Value {
     json!({
         "type": "object",
-        "additionalProperties": true,
-        "description": "S-09: on-demand OG-image endpoint (GET /_oxide/og). Off by default; opt in with og.enabled = true.",
+        "additionalProperties": false,
+        "description": "S-09: OG image endpoint (GET /_oxide/og) and static prerender. Off by default; opt in with og.enabled = true.",
         "properties": {
-            "enabled": { "type": "boolean", "default": false, "description": "S-09: opt in to the OG-image endpoint (`GET /_oxide/og`; off by default)." },
+            "enabled": { "type": "boolean", "default": false, "description": "Enable the OG image endpoint and/or static prerender." },
+            "staticPrerender": { "type": "boolean", "default": true, "description": "Pre-generate OG images at build time for all prerendered routes. Rewrites og:image meta tags in emitted HTML. Essential for static adapter deployments." },
+            "brandName": { "type": ["string", "null"], "description": "Optional brand name / eyebrow badge shown at top of card." },
+            "accentColor": { "type": "string", "default": "#1D4ED8", "description": "Accent color for UI elements (rule, button, links)." },
+            "background": { "type": "string", "default": "#F8FAFC", "description": "Card background color." },
+            "foreground": { "type": "string", "default": "#0F172A", "description": "Card foreground/text color." },
+            "fontPaths": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Font file paths relative to project root (.ttf, .otf, .woff, .woff2). If empty, auto-discovers public/fonts/ and fonts/." },
+            "templateHtml": { "type": ["string", "null"], "description": "Optional HTML/CSS template with {{title}}, {{description}}, {{brand}}, {{locale}}, {{path}} variables. Rendered via takumi::from_html for full Flexbox/Grid layout." },
+            "width": { "type": "integer", "minimum": 1, "default": 1200, "description": "Output image width." },
+            "height": { "type": "integer", "minimum": 1, "default": 630, "description": "Output image height." },
+            "format": { "type": "string", "enum": ["png", "webp"], "default": "png", "description": "Output format." },
             "rateLimit": {
                 "type": "object",
                 "additionalProperties": false,
                 "description": "A3: per-peer token-bucket limit applied before rasterization.",
                 "properties": {
-                    "max": { "type": "integer", "minimum": 0, "default": 10, "description": "A3: the images per window per peer before the bucket refills." },
-                    "windowSecs": { "type": "integer", "minimum": 0, "default": 60, "description": "A3: the rate-limit window length in seconds." }
+                    "max": { "type": "integer", "minimum": 0, "default": 10, "description": "The images per window per peer before the bucket refills." },
+                    "windowSecs": { "type": "integer", "minimum": 0, "default": 60, "description": "The rate-limit window length in seconds." }
                 }
-            }
+            },
+            "jsxComponent": { "type": ["string", "null"], "description": "Path to a TSX/JSX file exporting a default React component for custom OG cards. Receives { title, description, brand, locale, path, width, height, config }. Takes precedence over templateHtml when useJsx is true." },
+            "useJsx": { "type": "boolean", "default": false, "description": "Whether to use the JSX component (defaults to true if jsxComponent is set)." },
+            "tailwindConfig": { "type": ["string", "null"], "description": "Optional Tailwind config path for custom theme (e.g., \"tailwind.config.js\"). If set, Tailwind classes in JSX are compiled via the user's config." },
+            "jsxFontPaths": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Additional font file paths specific to the JSX component. Merged with fontPaths and auto-discovery." }
         }
     })
 }

@@ -7,6 +7,8 @@
 //! backend behind `ImageBackend` (D19) — resize/encode to AVIF/WebP/JPEG/PNG with
 //! `?w=&format=` queries, srcset/sizes, LQIP placeholders, intrinsic dimensions.
 //! Fonts: provider fetch → subset → WOFF2 → preload + size-adjust metric overrides.
+//! OG: Takumi-based rasterizer behind `TakumiOgBackend` (D19) — HTML/CSS layout with
+//! native font shaping, PNG/WebP output, BLAKE3 disk cache.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 use blake3::Hasher;
@@ -61,7 +63,9 @@ pub use i18n::{
 };
 pub use image_jobs::{DirImageCas, ImageCas, ImageJobs, job_error};
 pub use lightningcss_backend::LightningCssBackend;
-pub use og_backend::SvgOgBackend;
+pub use og_backend::{
+    TakumiOgBackend, OgBackend, compute_og_cache_key, get_font_registry, init_font_registry,
+};
 #[cfg(feature = "svg-oxvg")]
 #[cfg_attr(docsrs, doc(cfg(feature = "svg-oxvg")))]
 pub use svg::OxvgSvg;
@@ -753,12 +757,12 @@ fn xml_escape(s: &str) -> String {
 
 // ---------------- OG images (§16.3) ----------------
 
-/// OG image template: neutral element tree rendered through taffy/parley/resvg
-/// behind the `OgBackend` trait (D19); cached by input hash. Default backend returns
-/// a diagnostic explaining the feature-gated rasterizer (docs/deviations.md).
-pub trait OgBackend: Send + Sync {
-    fn render(&self, tree: &serde_json::Value, width: u32, height: u32) -> Result<Vec<u8>>;
-}
+/// OG image rendering via Takumi (spec §16.3, D19).
+///
+/// `TakumiOgBackend` renders HTML/CSS templates or legacy JSON element trees
+/// through Takumi's Blink-derived layout engine with native font shaping.
+/// Supports PNG and WebP output, shared font registry (`OnceLock`),
+/// and BLAKE3 disk caching for incremental builds.
 
 // ---------------- Content (§16.5) ----------------
 

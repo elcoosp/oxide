@@ -17,6 +17,8 @@ mod bundle_client;
 pub(crate) use bundle_client::*;
 mod bundle_server;
 pub(crate) use bundle_server::*;
+pub mod bundle_og_jsx;
+pub use bundle_og_jsx::*;
 mod native;
 mod prerender;
 pub(crate) use native::*;

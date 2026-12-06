@@ -12,7 +12,7 @@
 import type { FrameworkAdapter, RenderInput, RenderCtx, HeadTags, ClientInput, Disposer } from '@oxide-fw/core/types'
 import type { Plugin } from '@oxide-fw/core/types'
 import { render, renderToString, renderShellToString, head, mergeHead, applyTitleTemplate, islandModules, pageComponent } from './render.ts'
-import { hydrate, hydrateIsland as irHydrateIsland, mount, update, type ClientOptions } from './hydrate.ts'
+import { hydrate, hydrateIsland as irHydrateIsland, mount, update, whenPageHydrated, type ClientOptions } from './hydrate.ts'
 import { reactHydrateIsland } from './hydrate-island-real.ts'
 import { reactRenderLoading } from './render-loading.ts'
 import { createRealAdapter, type RealAdapterOptions } from './real-adapter.ts'
@@ -39,6 +39,12 @@ export const adapter: FrameworkAdapter = {
   render,
   head,
   hydrate: hydrate as (root: Element, input: ClientInput) => Disposer,
+  // §10.3: the boot awaits this before scanning islands — it resolves
+  // only after the page root's hydration has COMMITTED (gate effect in
+  // ./real-client.ts), so no island mount can land inside `<ox-island>`
+  // while React is still hydrating the host. See `whenPageHydrated` in
+  // ./hydrate.ts.
+  whenHydrated: whenPageHydrated,
   // §7: the named `adapter` export is the neutral-IR adapter. Its
   // `hydrateIsland` replays deterministic markup against the hand-rolled
   // fake DOM (see packages/react/test/helpers), which the §22 conformance
@@ -131,7 +137,7 @@ export default reactFactory
 
 // Re-exports for app code and the conformance suite.
 export { render, renderToString, renderShellToString, head, mergeHead, applyTitleTemplate }
-export { hydrate, irHydrateIsland, mount, update, type ClientOptions }
+export { hydrate, irHydrateIsland, mount, update, whenPageHydrated, type ClientOptions }
 export { islandModules, pageComponent }
 export { reactHydrateIsland } from './hydrate-island-real.ts'
 export { Island, type IslandProps, type IslandStrategy } from './island.ts'

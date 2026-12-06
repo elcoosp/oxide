@@ -22,7 +22,7 @@
 import { makeRealAdapter, type RealAdapterOptions } from '@oxide-fw/core/server/real-ssr'
 import type { RenderInput, HeadTags, RenderCtx } from '@oxide-fw/core/types'
 import { render as irRender, head as irHead, mergeHead } from './render.ts'
-import { hydrate, mount, update } from './hydrate.ts'
+import { hydrate, mount, update, whenPageHydrated } from './hydrate.ts'
 import { reactHydrateIsland } from './hydrate-island-real.ts'
 import { isReactAvailable, renderReactToString, renderReactToStream, getLastLoadError } from './real-ssr.ts'
 
@@ -85,6 +85,9 @@ export function createRealAdapter(opts: RealAdapterOptions) {
     rootAttrs: ' id="root" data-reactroot=""',
     hydrate: hydrate,
     hydrateIsland: reactHydrateIsland,
+    // §10.3: the boot awaits this before scanning islands — it resolves
+    // only after the page root's hydration has committed.
+    whenHydrated: whenPageHydrated,
     mount: mount,
     update,
     opts,

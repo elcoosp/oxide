@@ -294,6 +294,8 @@ impl RolldownBundler {
                 test: rolldown_utils::js_regex::HybridRegex::new(&g.test)
                     .map(MatchGroupTest::Regex)
                     .ok(),
+                min_size: Some(0.0),
+                priority: Some(10),
                 ..Default::default()
             })
             .collect();
