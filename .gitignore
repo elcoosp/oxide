@@ -100,3 +100,6 @@ upload/
 ship.toml
 .github/pr-body.md
 .oxide
+
+oxide-macos-*
+oxide-linux-*
