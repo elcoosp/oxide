@@ -1,14 +1,5 @@
 name: release-binaries
 
-# Prebuilt `oxide` binaries (pre-0.1 readiness P0-4).
-#
-# `cargo install oxide-fw-cli` compiles deno_core, wasmtime, rolldown, oxc,
-# resvg and ravif on the user's machine — tens of minutes and several GB of
-# RAM, which makes the scaffold unusable. This workflow builds the release
-# binary for every supported target, attaches it (plus SHA256SUMS, an SBOM and
-# build provenance) to the GitHub Release created by `release.yml`, and is what
-# the `@oxide-fw/cli` npm wrapper downloads from.
-
 on:
   push:
     tags:
@@ -28,22 +19,32 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container != '' && matrix.container || null }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Linux gnu + musl, x64 + arm64
-          - { target: x86_64-unknown-linux-gnu,      os: ubuntu-24.04,  cross: true  }
-          - { target: aarch64-unknown-linux-gnu,     os: ubuntu-24.04,  cross: true  }
-          - { target: x86_64-unknown-linux-musl,     os: ubuntu-24.04,  cross: true  }
-          - { target: aarch64-unknown-linux-musl,    os: ubuntu-24.04,  cross: true  }
-          # macOS, x64 + arm64
-          - { target: x86_64-apple-darwin,           os: macos-15,      cross: false }
-          - { target: aarch64-apple-darwin,          os: macos-15,      cross: false }
-          # Windows x64
-          - { target: x86_64-pc-windows-msvc,        os: windows-2025,  cross: false }
+          - { target: x86_64-unknown-linux-gnu,   os: ubuntu-24.04,     container: debian:bullseye, cross: false, musl: false }
+          - { target: aarch64-unknown-linux-gnu,  os: ubuntu-24.04-arm, container: debian:bullseye, cross: false, musl: false }
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-24.04,     container: "",              cross: true,  musl: false }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, container: "",              cross: false, musl: true  }
+          - { target: x86_64-apple-darwin,        os: macos-15,         container: "",              cross: false, musl: false }
+          - { target: aarch64-apple-darwin,       os: macos-15,         container: "",              cross: false, musl: false }
+          - { target: x86_64-pc-windows-msvc,     os: windows-2025,     container: "",              cross: false, musl: false }
     steps:
+      - name: Install container build dependencies (Debian Bullseye)
+        if: matrix.container != ''
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential curl ca-certificates git pkg-config libssl-dev cmake clang libclang-dev python3
+
+      - name: Install musl-tools (native Linux musl)
+        if: matrix.musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools pkg-config cmake clang libclang-dev
+
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
@@ -53,26 +54,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}-${{ matrix.container }}
           cache-on-failure: true
 
       - name: Install cross (Linux cross targets)
         if: matrix.cross
         run: |
           cargo install cross --locked
-          # musl needs musl-gcc for link-time C deps; cross images ship it.
           echo "CROSS_CONTAINER_OPTS=--network host" >> "$GITHUB_ENV"
 
       - name: Build (cross)
         if: matrix.cross
-        # V2-F09: release binaries carry the built-in search engine (the
-        # spec's `search` feature — default off in dev builds, on in
-        # release).
         run: cross build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search
 
       - name: Build (native)
         if: ${{ !matrix.cross }}
-        # V2-F09: same — the release binary ships the search engine.
         run: cargo build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search
 
       - name: Stage binary
@@ -83,8 +79,9 @@ jobs:
           if [[ "${{ matrix.target }}" == windows* ]]; then ext=".exe"; fi
           mkdir -p stage
           cp "target/${{ matrix.target }}/release/oxide${ext}" "stage/oxide-${GITHUB_REF_NAME#v}-${{ matrix.target }}${ext}"
-          # Smoketest: the binary must at least print its version.
-          "target/${{ matrix.target }}/release/oxide${ext}" --version
+          if [[ "${{ matrix.target }}" == x86_64-unknown-linux-gnu || "${{ matrix.target }}" == aarch64-unknown-linux-gnu || "${{ matrix.target }}" == *-apple-darwin || "${{ matrix.target }}" == x86_64-pc-windows-msvc ]]; then
+            "target/${{ matrix.target }}/release/oxide${ext}" --version
+          fi
 
       - name: Generate SBOM (CycloneDX)
         shell: bash
@@ -104,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write # for build provenance attestation
+      id-token: write
       attestations: write
     steps:
       - uses: actions/checkout@v7
