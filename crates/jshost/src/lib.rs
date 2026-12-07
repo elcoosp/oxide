@@ -4063,9 +4063,38 @@ impl NodeHost {
         self
     }
 
-    /// Locate the bundled worker script relative to this crate.
+    /// Locate the bundled worker script relative to this crate, materializing
+    /// the embedded worker files into a versioned temp directory when running
+    /// from a standalone prebuilt binary where `CARGO_MANIFEST_DIR` is absent.
     pub fn worker_script_default() -> std::path::PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("worker/oxide-worker.mjs")
+        let manifest_worker =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("worker/oxide-worker.mjs");
+        if manifest_worker.is_file() {
+            return manifest_worker;
+        }
+        let dir = std::env::temp_dir().join(format!("oxide-jshost-{}", env!("CARGO_PKG_VERSION")));
+        let _ = std::fs::create_dir_all(&dir);
+        let files: &[(&str, &str)] = &[
+            ("oxide-worker.mjs", include_str!("../worker/oxide-worker.mjs")),
+            ("solid-babel.mjs", include_str!("../worker/solid-babel.mjs")),
+            ("tsx-loader.mjs", include_str!("../worker/tsx-loader.mjs")),
+            ("register-hooks.mjs", include_str!("../worker/register-hooks.mjs")),
+            ("data-ox-src.mjs", include_str!("../worker/data-ox-src.mjs")),
+        ];
+        for (name, contents) in files {
+            let dest = dir.join(name);
+            let needs_write = match std::fs::metadata(&dest) {
+                Ok(m) => m.len() != contents.len() as u64,
+                Err(_) => true,
+            };
+            if needs_write {
+                let tmp = dir.join(format!(".{}.{}.tmp", name, std::process::id()));
+                if std::fs::write(&tmp, contents).is_ok() {
+                    let _ = std::fs::rename(&tmp, &dest);
+                }
+            }
+        }
+        dir.join("oxide-worker.mjs")
     }
 }
 
