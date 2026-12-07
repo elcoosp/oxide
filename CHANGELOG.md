@@ -8,6 +8,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Oxide is pre-1.0: the API is not yet frozen, and releases before v1.0 may
 include breaking changes announced in the relevant section below.
 
+## [0.18.7] — 2026-12-07
+
+### CI
+
+- **release**: Attach completed platform binaries even if one matrix target fails
+
+### Documentation
+
+- **changelog**: Regenerate for v0.18.6
+
+### Fixed
+
+- **jshost**: Embed worker scripts in binary when CARGO_MANIFEST_DIR is absent
+
 ## [0.18.6] — 2026-12-07
 
 ### Documentation
