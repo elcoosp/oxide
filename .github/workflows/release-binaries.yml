@@ -102,6 +102,7 @@ jobs:
   checksums-and-release:
     name: Checksums, SBOM, provenance, attach to release
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
