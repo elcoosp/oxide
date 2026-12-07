@@ -1847,6 +1847,7 @@ pub(crate) async fn cmd_serve(
 /// loader bytes are the frozen snapshot, not the edited sources). The
 /// accepted promote also invalidates the previous build's PPR shells
 /// (§10.4 / P0-4, the core's rebuild-invalidation half).
+#[cfg(unix)]
 async fn promote_sighup_generation(
     started: &StartedServer,
     rootp: &std::path::Path,
