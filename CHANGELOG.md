@@ -8,6 +8,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Oxide is pre-1.0: the API is not yet frozen, and releases before v1.0 may
 include breaking changes announced in the relevant section below.
 
+## [0.18.4] — 2026-12-07
+
+### Documentation
+
+- **changelog**: Regenerate for v0.18.1
+
+### Fixed
+
+- **cli**: Make bin.js executable and normalize bin paths for npm 0.18.2
+- **cli**: Follow HTTP 302 redirects when downloading GitHub release binaries (0.18.3)
+- **cli**: Build linux-x64 gnu binary via cross and read pkg.version in platform.js
+
 ## [0.18.1] — 2026-12-07
 
 ### Chores
