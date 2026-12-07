@@ -8,6 +8,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Oxide is pre-1.0: the API is not yet frozen, and releases before v1.0 may
 include breaking changes announced in the relevant section below.
 
+## [0.18.6] — 2026-12-07
+
+### Documentation
+
+- **changelog**: Regenerate for v0.18.4
+
+### Fixed
+
+- **release**: Build gnu targets on debian bullseye (glibc 2.31), native arm64 musl, and gate promote_sighup_generation on unix
+- **release**: Use ubuntu:20.04 container (glibc 2.31) and link libgcc for aarch64-musl
+
 ## [0.18.4] — 2026-12-07
 
 ### Documentation
