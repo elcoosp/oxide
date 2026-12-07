@@ -12,7 +12,7 @@ const pkg = require('./package.json');
 export const REPO = 'elcoosp/oxide';
 
 /** Version of the binary to fetch (matches this package's release). */
-export const VERSION = pkg.version;
+export const VERSION = '0.18.1';
 
 /** npm platform/arch → Rust release target triple. */
 export const PLATFORM_TARGETS = {

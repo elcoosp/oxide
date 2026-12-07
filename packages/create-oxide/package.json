@@ -1,11 +1,11 @@
 {
   "name": "create-oxide",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "description": "Scaffold a new Oxide project with `pnpm create oxide`.",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "create-oxide": "./dist/index.js"
+    "create-oxide": "dist/index.js"
   },
   "scripts": {
     "postbuild": "node ../../scripts/clean-stray-dts.mjs",
