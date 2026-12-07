@@ -8,6 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Oxide is pre-1.0: the API is not yet frozen, and releases before v1.0 may
 include breaking changes announced in the relevant section below.
 
+## [0.18.1] — 2026-12-07
+
+### Chores
+
+- **release**: Bump version to 0.18.1
+
+### Documentation
+
+- **changelog**: Regenerate for v0.18.0
+
+### Fixed
+
+- Update live matrix test to match implementation (Cloudflare Live = Unsupported)
+- Node_modules deup & og fixes
+
 ## [0.18.0] — 2026-11-26
 
 ### Added
