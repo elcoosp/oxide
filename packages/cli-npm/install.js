@@ -18,33 +18,45 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const BIN_DIR = join(here, '.oxide-bin');
 const MARKER = join(BIN_DIR, 'VERSION');
 
+function getWithRedirects(url, onResponse, onError, redirects = 0) {
+  get(url, { headers: { "User-Agent": "@oxide-fw/cli" } }, (res) => {
+    if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+      res.resume();
+      if (redirects >= 10) return onError(new Error(`Too many redirects for ${url}`));
+      const next = new URL(res.headers.location, url).toString();
+      return getWithRedirects(next, onResponse, onError, redirects + 1);
+    }
+    onResponse(res, url);
+  }).on('error', onError);
+}
+
 function fetchText(url) {
   return new Promise((resolve, reject) => {
-    get(url, (res) => {
+    getWithRedirects(url, (res, finalUrl) => {
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+        return reject(new Error(`HTTP ${res.statusCode} for ${finalUrl}`));
       }
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (c) => (body += c));
       res.on('end', () => resolve(body));
-    }).on('error', reject);
+    }, reject);
   });
 }
 
 function fetchToFile(url, dest) {
   return new Promise((resolve, reject) => {
-    get(url, (res) => {
+    getWithRedirects(url, (res, finalUrl) => {
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+        return reject(new Error(`HTTP ${res.statusCode} for ${finalUrl}`));
       }
       const file = createWriteStream(dest);
       res.pipe(file);
       file.on('finish', () => file.close(resolve));
       file.on('error', reject);
-    }).on('error', reject);
+    }, reject);
   });
 }
 
