@@ -25,16 +25,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu,   os: ubuntu-24.04,     container: debian:bullseye, cross: false, musl: false }
-          - { target: aarch64-unknown-linux-gnu,  os: ubuntu-24.04-arm, container: debian:bullseye, cross: false, musl: false }
-          - { target: x86_64-unknown-linux-musl,  os: ubuntu-24.04,     container: "",              cross: true,  musl: false }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, container: "",              cross: false, musl: true  }
-          - { target: x86_64-apple-darwin,        os: macos-15,         container: "",              cross: false, musl: false }
-          - { target: aarch64-apple-darwin,       os: macos-15,         container: "",              cross: false, musl: false }
-          - { target: x86_64-pc-windows-msvc,     os: windows-2025,     container: "",              cross: false, musl: false }
+          - { target: x86_64-unknown-linux-gnu,   os: ubuntu-24.04,     container: ubuntu:20.04, cross: false, musl: false }
+          - { target: aarch64-unknown-linux-gnu,  os: ubuntu-24.04-arm, container: ubuntu:20.04, cross: false, musl: false }
+          - { target: x86_64-unknown-linux-musl,  os: ubuntu-24.04,     container: "",           cross: true,  musl: false }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, container: "",           cross: false, musl: true  }
+          - { target: x86_64-apple-darwin,        os: macos-15,         container: "",           cross: false, musl: false }
+          - { target: aarch64-apple-darwin,       os: macos-15,         container: "",           cross: false, musl: false }
+          - { target: x86_64-pc-windows-msvc,     os: windows-2025,     container: "",           cross: false, musl: false }
     steps:
-      - name: Install container build dependencies (Debian Bullseye)
+      - name: Install container build dependencies (Ubuntu 20.04 / glibc 2.31)
         if: matrix.container != ''
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential curl ca-certificates git pkg-config libssl-dev cmake clang libclang-dev python3
@@ -44,6 +46,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools pkg-config cmake clang libclang-dev
+          LIBGCC_PATH=$(gcc -print-libgcc-file-name)
+          echo "RUSTFLAGS=-C link-arg=${LIBGCC_PATH}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7
 
