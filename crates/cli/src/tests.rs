@@ -15589,8 +15589,12 @@ fn generations_snapshot_refusal_names_the_srv_code() {
     // A root with no `src/` tree: the documented refusal (the generation
     // downgrades to acceptance-only, the pools skip the route step).
     let root = tempfile::tempdir().expect("tempdir");
-    let err = crate::serve::generations::snapshot_generation_sources(root.path(), "gen-x")
-        .expect_err("a root without src/ refuses");
+    let err = crate::serve::generations::snapshot_generation_sources(
+        root.path(),
+        "gen-x",
+        std::path::Path::new("src/routes"),
+    )
+    .expect_err("a root without src/ refuses");
     assert!(
         err.to_string().starts_with("[SRV-GEN-IO]"),
         "the refusal carries the coded diagnostic: {err}"

@@ -282,6 +282,7 @@ fn gen_err(code: &'static str, msg: impl Into<String>) -> oxide_fw_diagnostics::
 pub fn snapshot_generation_sources(
     root: &std::path::Path,
     id: &str,
+    routes_dir: &std::path::Path,
 ) -> Result<PathBuf, oxide_fw_diagnostics::OxideError> {
     let src = root.join("src");
     if !src.is_dir() {
@@ -292,10 +293,10 @@ pub fn snapshot_generation_sources(
     }
     let dest = root.join(".oxide").join("generations").join(id);
     if dest.join("src").is_dir() {
-        return Ok(dest.join("src"));
+        return Ok(dest.join(routes_dir));
     }
     copy_tree(&src, &dest.join("src"), 0)?;
-    Ok(dest.join("src"))
+    Ok(dest.join(routes_dir))
 }
 
 /// The tree-walk depth guard the snapshot and the releases boot view
@@ -768,6 +769,7 @@ pub(crate) async fn promote_generation_over_dist(
     backend: oxide_fw_config::JsBackend,
     cache_handler: &oxide_fw_config::CacheHandlerConfig,
     ppr_shells: Option<&crate::PprShells>,
+    routes_dir: &std::path::Path,
 ) -> anyhow::Result<Option<DistPromote>> {
     let dist = rootp.join("dist");
     let Some(new_id) = promote_handle_from_dist(gens, &dist) else {
@@ -797,7 +799,7 @@ pub(crate) async fn promote_generation_over_dist(
     // sources, boot its stack over the rebuilt dist (a fresh pool +
     // runner), and demote the boot handles together.
     if let Some(sp) = serving_pools {
-        match snapshot_generation_sources(rootp, &new_id) {
+        match snapshot_generation_sources(rootp, &new_id, routes_dir) {
             Ok(snapshot_root) => {
                 let next = crate::framework_shim::build_framework_stack(
                     config_path,
@@ -859,6 +861,7 @@ pub(crate) fn spawn_dist_watch_task(
     backend: oxide_fw_config::JsBackend,
     cache_handler: oxide_fw_config::CacheHandlerConfig,
     ppr_shells: Option<crate::PprShells>,
+    routes_dir: std::path::PathBuf,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let dist = rootp.join("dist");
@@ -877,6 +880,7 @@ pub(crate) fn spawn_dist_watch_task(
                 backend,
                 &cache_handler,
                 ppr_shells.as_ref(),
+                &routes_dir,
             )
             .await
             {
@@ -1047,6 +1051,7 @@ mod tests {
             oxide_fw_config::JsBackend::default(),
             &oxide_fw_config::CacheHandlerConfig::default(),
             no_shells.as_ref(),
+            std::path::Path::new("src/routes"),
         )
         .await
         .expect("promote");
@@ -1085,6 +1090,7 @@ mod tests {
             oxide_fw_config::JsBackend::default(),
             &oxide_fw_config::CacheHandlerConfig::default(),
             no_shells.as_ref(),
+            std::path::Path::new("src/routes"),
         )
         .await
         .expect("promote");
@@ -1133,6 +1139,7 @@ mod tests {
             oxide_fw_config::JsBackend::default(),
             &oxide_fw_config::CacheHandlerConfig::default(),
             shells.as_ref(),
+            std::path::Path::new("src/routes"),
         )
         .await
         .expect("promote");
@@ -1165,6 +1172,7 @@ mod tests {
             oxide_fw_config::JsBackend::default(),
             &oxide_fw_config::CacheHandlerConfig::default(),
             shells.as_ref(),
+            std::path::Path::new("src/routes"),
         )
         .await
         .expect("promote");

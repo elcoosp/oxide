@@ -1398,7 +1398,11 @@ pub(crate) async fn start_server_inner_full(
     } else {
         match stack.pool.clone() {
             Some(boot_pool) => {
-                match crate::serve::generations::snapshot_generation_sources(&rootp, &build_id) {
+                match crate::serve::generations::snapshot_generation_sources(
+                    &rootp,
+                    &build_id,
+                    std::path::Path::new(&cfg.routes.dir),
+                ) {
                     Ok(snapshot_root) => Some(crate::serve::generations::ServingPools::from_boot(
                         &build_id,
                         std::sync::Arc::new(crate::serve::generations::GenServing {
@@ -1793,6 +1797,7 @@ pub(crate) async fn cmd_serve(
                     promote_backend,
                     promote_cache_handler.clone(),
                     started.ppr_shells.clone(),
+                    std::path::PathBuf::from(&cfg.routes.dir),
                 );
                 outln!(
                     w,
@@ -1828,6 +1833,7 @@ pub(crate) async fn cmd_serve(
                         promote_backend,
                         &promote_cache_handler,
                         w,
+                        std::path::Path::new(&cfg.routes.dir),
                     )
                     .await?;
                 }
@@ -1869,6 +1875,7 @@ async fn promote_sighup_generation(
     promote_backend: oxide_fw_config::JsBackend,
     promote_cache_handler: &oxide_fw_config::CacheHandlerConfig,
     w: Writer<'_>,
+    routes_dir: &std::path::Path,
 ) -> anyhow::Result<()> {
     let Some(gens) = started.generations.as_ref() else {
         return Ok(());
@@ -1881,6 +1888,7 @@ async fn promote_sighup_generation(
         promote_backend,
         promote_cache_handler,
         started.ppr_shells.as_ref(),
+        routes_dir,
     )
     .await?
     {

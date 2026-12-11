@@ -69,7 +69,7 @@ export function pageComponent(framework: Framework, shape: PageVariant): string 
   };
   const title = titles[shape];
   if (framework === 'vue') {
-    return `<script setup>
+    return `<script setup lang="ts">
 import { computed } from 'vue'
 
 const props = defineProps<{ data: { message: string } }>()
