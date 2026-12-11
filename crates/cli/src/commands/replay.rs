@@ -176,6 +176,16 @@ pub(crate) async fn run_replay(
     )
     .await?;
 
+    // The accept loop spawns inside start_dev_server_full; on a
+    // current-thread runtime the executor's first connect can race it
+    // (connection refused before the listener task is first polled).
+    // Poll until the listener accepts (or ~10s elapses).
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(started.addr).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     let executor = ReplayHttpExecutor { addr: started.addr };
     let runner =
         oxide_fw_dispatch::replay::ReplayRunner::new(std::sync::Arc::new(store), &current_build_id);

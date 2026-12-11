@@ -2112,6 +2112,18 @@ async fn doctor_reports_missing_routes_dir() {
 #[tokio::test]
 async fn doctor_all_pass_on_fixture() {
     let (_d, root) = fixture_project();
+    // The doctor port probe binds the configured port (default 3000) —
+    // on a shared runner that port may already be taken by a parallel
+    // test's server, which would fail the doctor for an environment
+    // reason unrelated to the matrix print. Point the fixture at a
+    // freshly freed port.
+    let free_port = {
+        let listener =
+            std::net::TcpListener::bind((std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0))
+                .expect("bind a free port for the doctor probe");
+        listener.local_addr().expect("bound addr").port()
+    };
+    write_config(&root, &format!(r#"{{"server":{{"port":{free_port}}}}}"#));
     let (code, out) = run_ok(&["oxide", "doctor", "--root", root.to_str().unwrap()]).await;
     assert_eq!(
         code, 0,
@@ -13877,6 +13889,22 @@ async fn replay_reproduces_a_recorded_request_without_network() {
     unsafe { std::env::remove_var("OXIDE_REPLAY_SELF_ORIGIN") };
 
     // ---- Phase 1: record one request ------------------------------------
+    // The workers inherit env at SPAWN time (the pool forks during stack
+    // construction), so the self-origin must be preset — on a port chosen
+    // up front — before the stack builds, or the loader sees no origin
+    // and never fetches.
+    let record_port = {
+        let listener =
+            std::net::TcpListener::bind((std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0))
+                .expect("bind a free port for the record phase");
+        listener.local_addr().expect("bound addr").port()
+    };
+    unsafe {
+        std::env::set_var(
+            "OXIDE_REPLAY_SELF_ORIGIN",
+            format!("http://127.0.0.1:{record_port}"),
+        );
+    }
     let stack = crate::framework_shim::build_framework_stack(
         Some(&smoke.join("oxide.config.ts")),
         oxide_fw_config::JsBackend::Node,
@@ -13887,7 +13915,7 @@ async fn replay_reproduces_a_recorded_request_without_network() {
     .await;
     let started = crate::start_dev_server_full(
         smoke_str,
-        Some(0),
+        Some(record_port),
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         None,
         Vec::new(),
@@ -13897,12 +13925,7 @@ async fn replay_reproduces_a_recorded_request_without_network() {
     )
     .await
     .expect("record-phase server");
-    unsafe {
-        std::env::set_var(
-            "OXIDE_REPLAY_SELF_ORIGIN",
-            format!("http://127.0.0.1:{}", started.addr.port()),
-        );
-    }
+
     let raw = crate::tests::http_get(started.addr, "/ox-replay").await;
     assert!(
         raw.starts_with("HTTP/1.1 200"),
@@ -13922,8 +13945,23 @@ async fn replay_reproduces_a_recorded_request_without_network() {
                 .flatten()
                 .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
                 .collect();
-            if let Some(entry) = found.first() {
-                record_path = Some(entry.path());
+            // The record file appears before the fetch drain lands in
+            // it (the tee finishes after the response stream ends) —
+            // existence alone races the capture; wait until a record
+            // actually carries its fetch.
+            for entry in &found {
+                let complete = std::fs::read(entry.path())
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .and_then(|v| v.get("fetches").cloned())
+                    .and_then(|f| f.as_array().cloned())
+                    .is_some_and(|f| !f.is_empty());
+                if complete {
+                    record_path = Some(entry.path());
+                    break;
+                }
+            }
+            if record_path.is_some() {
                 break;
             }
         }

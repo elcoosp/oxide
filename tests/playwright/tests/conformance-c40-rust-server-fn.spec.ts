@@ -8,7 +8,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,18 +18,21 @@ const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
 const base = 'http://127.0.0.1:3220'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c40-'))
+function writeFixture(rel: string, content: string) {
+  mkdirSync(join(proj, dirname(rel)), { recursive: true })
+  writeFileSync(join(proj, rel), content)
+}
 
 let server: ChildProcess | undefined
 
 test.beforeAll(async () => {
   test.setTimeout(120_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFileSync(join(proj, 'oxide.config.json'), JSON.stringify({ adapter: 'react', rustFns: true }))
-  writeFileSync(join(proj, 'src/routes/index/page.tsx'), 'export default () => null')
+  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' }, rustFns: true }))
+  writeFixture('src/routes/index/page.tsx', 'export default () => null')
   // A Rust server function: the host loads it as a cdylib and exports it over
   // `/_oxide/fn/<id>`. The ABI is bytes-in / bytes-out (§V2-F08).
-  writeFileSync(
-    join(proj, 'src/routes/index/rust.server.rs'),
+  writeFixture('src/routes/index/rust.server.rs',
     `#[oxide_fw::server_fn(name = "rust-hello")]\n` +
       `pub fn rust_hello(who: &str) -> String { format!("hello from rust, {}", who) }\n`,
   )

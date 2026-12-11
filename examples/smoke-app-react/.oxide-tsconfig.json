@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@oxide-fw/core": [
+        "/Users/adm/Documents/Repos/oxide/packages/core"
+      ],
+      "@oxide-fw/core/*": [
+        "/Users/adm/Documents/Repos/oxide/packages/core/*"
+      ],
+      "@oxide-fw/react": [
+        "/Users/adm/Documents/Repos/oxide/packages/react"
+      ],
+      "@oxide-fw/react/*": [
+        "/Users/adm/Documents/Repos/oxide/packages/react/*"
+      ],
+      "react": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react@19.3.1/node_modules/react"
+      ],
+      "react-dom": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom"
+      ],
+      "react-dom/*": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react-dom@19.3.1_react@19.3.1/node_modules/react-dom/*"
+      ],
+      "react-refresh": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react-refresh@0.19.0/node_modules/react-refresh"
+      ],
+      "react-refresh/*": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react-refresh@0.19.0/node_modules/react-refresh/*"
+      ],
+      "react/*": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/react@19.3.1/node_modules/react/*"
+      ],
+      "sucrase": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/sucrase@3.35.1/node_modules/sucrase"
+      ],
+      "sucrase/*": [
+        "/Users/adm/Documents/Repos/oxide/node_modules/.pnpm/sucrase@3.35.1/node_modules/sucrase/*"
+      ]
+    }
+  }
+}

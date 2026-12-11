@@ -8,7 +8,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,20 +18,23 @@ const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
 const base = 'http://127.0.0.1:3219'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c38-'))
+function writeFixture(rel: string, content: string) {
+  mkdirSync(join(proj, dirname(rel)), { recursive: true })
+  writeFileSync(join(proj, rel), content)
+}
 
 let server: ChildProcess | undefined
 
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFileSync(
-    join(proj, 'oxide.config.json'),
-    JSON.stringify({ adapter: 'react', brownout: { threshold: 8, shed: ['low'] } }),
+  writeFixture('oxide.config.json',
+    JSON.stringify({ framework: { adapter: 'react' }, brownout: { threshold: 8, shed: ['low'] } }),
   )
-  writeFileSync(join(proj, 'src/routes/critical/page.tsx'), 'export default () => null')
-  writeFileSync(join(proj, 'src/routes/critical/page.server.ts'), `export const config = { render: 'dynamic' }\nexport const load = async () => ({ ok: true })\n`)
-  writeFileSync(join(proj, 'src/routes/low/page.tsx'), 'export default () => null')
-  writeFileSync(join(proj, 'src/routes/low/page.server.ts'), `export const config = { render: 'dynamic', priority: 'low' }\nexport const load = async () => { await new Promise(r=>setTimeout(r,50)); return {} }\n`)
+  writeFixture('src/routes/critical/page.tsx', 'export default () => null')
+  writeFixture('src/routes/critical/page.server.ts', `export const config = { render: 'dynamic' }\nexport const load = async () => ({ ok: true })\n`)
+  writeFixture('src/routes/low/page.tsx', 'export default () => null')
+  writeFixture('src/routes/low/page.server.ts', `export const config = { render: 'dynamic', priority: 'low' }\nexport const load = async () => { await new Promise(r=>setTimeout(r,50)); return {} }\n`)
   execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3219'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
   const deadline = Date.now() + 30_000

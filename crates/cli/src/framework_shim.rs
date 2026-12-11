@@ -673,6 +673,39 @@ pub fn cache_plane_mount_provider(
 /// Matches `framework: react(` / `framework: solid(` / etc. Used only to
 /// seed `OXIDE_FRAMEWORK` before the config is dynamically imported; the
 /// full config load replaces this with the authoritative value.
+/// Best-effort peek at `security.ssrfAllowList` in the raw config text
+/// (the same text-scan posture as [`peek_framework_name`]): the fetch
+/// handler is built before the typed config is in hand at most call
+/// sites, and an empty list would silently refuse every allow-listed
+/// loopback/private fetch the user opted into.
+fn peek_ssrf_allow_list(path: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Some(key_at) = text.find("ssrfAllowList") else {
+        return Vec::new();
+    };
+    let rest = &text[key_at..];
+    let Some(open) = rest.find('[') else {
+        return Vec::new();
+    };
+    let Some(close_rel) = rest[open..].find(']') else {
+        return Vec::new();
+    };
+    let inner = &rest[open + 1..open + close_rel];
+    let mut out = Vec::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\'' || c == '"' {
+            let value: String = chars.by_ref().take_while(|&ch| ch != c).collect();
+            if !value.is_empty() {
+                out.push(value);
+            }
+        }
+    }
+    out
+}
+
 fn peek_framework_name(path: &std::path::Path) -> Option<String> {
     let src = std::fs::read_to_string(path).ok()?;
     for name in ["react", "vue", "svelte", "solid"] {
@@ -1017,9 +1050,14 @@ pub async fn build_framework_stack(
         )
     };
     // PERF-05: the `fetch` op handler (SSRF-hardened, backed by oxide-fw-server).
-    let fetch_handler: Arc<dyn oxide_fw_jshost::FetchHandler> = Arc::new(CliFetchHandler {
-        ssrf_allow_list: Vec::new(),
-    });
+    let ssrf_allow_list = config_path
+        .and_then(|path| {
+            let list = peek_ssrf_allow_list(path);
+            if list.is_empty() { None } else { Some(list) }
+        })
+        .unwrap_or_default();
+    let fetch_handler: Arc<dyn oxide_fw_jshost::FetchHandler> =
+        Arc::new(CliFetchHandler { ssrf_allow_list });
 
     // M1 (capability matrix): the embedded V8 isolate rides the crate's
     // `v8` feature. A binary built without it cannot honor

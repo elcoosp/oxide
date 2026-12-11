@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,16 +19,19 @@ const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
 const base = 'http://127.0.0.1:3218'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c35-'))
+function writeFixture(rel: string, content: string) {
+  mkdirSync(join(proj, dirname(rel)), { recursive: true })
+  writeFileSync(join(proj, rel), content)
+}
 
 let server: ChildProcess | undefined
 
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFileSync(join(proj, 'oxide.config.json'), JSON.stringify({ adapter: 'react', live: { routes: ['/live'] } }))
-  writeFileSync(join(proj, 'src/routes/live/page.tsx'), 'export default ({ data }) => <div data-live>{data?.n}</div>')
-  writeFileSync(
-    join(proj, 'src/routes/live/page.server.ts'),
+  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' }, live: { routes: ['/live'] } }))
+  writeFixture('src/routes/live/page.tsx', 'export default ({ data }) => <div data-live>{data?.n}</div>')
+  writeFixture('src/routes/live/page.server.ts',
     `export const config = { render: 'dynamic', live: true, revalidate: { tags: ['atlas:live'] } }\n` +
       `let n = 0\n` +
       `export const load = async () => ({ n: ++n })\n`,

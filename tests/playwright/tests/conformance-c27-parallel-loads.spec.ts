@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,16 +20,19 @@ const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
 const base = 'http://127.0.0.1:3213'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c27-'))
+function writeFixture(rel: string, content: string) {
+  mkdirSync(join(proj, dirname(rel)), { recursive: true })
+  writeFileSync(join(proj, rel), content)
+}
 
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFileSync(join(proj, 'oxide.config.json'), JSON.stringify({ adapter: 'react' }))
-  writeFileSync(join(proj, 'src/routes/parent/page.tsx'), 'export default () => null')
+  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' } }))
+  writeFixture('src/routes/parent/page.tsx', 'export default () => null')
   // Two children whose loaders each sleep ~200 ms. A SERIAL renderer takes
   // ~400 ms+ to settle both; a PARALLEL one settles both in ~200 ms.
-  writeFileSync(
-    join(proj, 'src/routes/parent/page.server.ts'),
+  writeFixture('src/routes/parent/page.server.ts',
     `export const config = { render: 'dynamic' }\n` +
       `export const load = async () => {\n` +
       `  await new Promise(r => setTimeout(r, 200))\n` +
@@ -38,13 +41,11 @@ test.beforeAll(async () => {
   )
   // Re-export two child loaders from the parent so the overlap is observable
   // without a nested layout tree (the dispatch still loads them concurrently).
-  writeFileSync(
-    join(proj, 'src/routes/parent/child-a/page.server.ts'),
+  writeFixture('src/routes/parent/child-a/page.server.ts',
     `export const config = { render: 'dynamic' }\n` +
       `export const load = async () => { await new Promise(r => setTimeout(r, 200)); return { v: 'A' } }\n`,
   )
-  writeFileSync(
-    join(proj, 'src/routes/parent/child-b/page.server.ts'),
+  writeFixture('src/routes/parent/child-b/page.server.ts',
     `export const config = { render: 'dynamic' }\n` +
       `export const load = async () => { await new Promise(r => setTimeout(r, 200)); return { v: 'B' } }\n`,
   )

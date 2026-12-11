@@ -246,11 +246,21 @@ pub fn warn_stale_build(record: &crate::record::RequestRecord, current: &str) ->
 /// wrong-length attribute values are untouched.
 #[must_use]
 pub fn normalize_nonce(body: &str) -> String {
-    let needle = "nonce=\"";
+    // Both quote spellings occur in oxide output: the CSP-injected
+    // `nonce="<hex>"` on boot/settle scripts and the data-bridge
+    // `nonce='<hex>'` on the oxide-data script. Normalize either.
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
-    while let Some(p) = rest.find(needle) {
-        let value_start = p + needle.len();
+    while let Some(p) = rest.find("nonce=") {
+        let after_key = &rest[p + "nonce=".len()..];
+        let Some(quote) = after_key.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            // `nonce=` not followed by a quote: copy through the key and
+            // keep scanning (the value, if any, is untouched).
+            out.push_str(&rest[..p + "nonce=".len()]);
+            rest = after_key;
+            continue;
+        };
+        let value_start = p + "nonce=".len() + 1;
         out.push_str(&rest[..value_start]);
         let after = &rest[value_start..];
         let hex_len = after
@@ -258,15 +268,16 @@ pub fn normalize_nonce(body: &str) -> String {
             .take(NONCE_LENGTH)
             .take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
             .count();
-        let is_nonce_value = hex_len == NONCE_LENGTH && after[NONCE_LENGTH..].starts_with('"');
+        let is_nonce_value = hex_len == NONCE_LENGTH && after[NONCE_LENGTH..].starts_with(quote);
         if is_nonce_value {
-            out.push_str("<nonce>\"");
+            out.push_str("<nonce>");
+            out.push(quote);
             rest = &after[NONCE_LENGTH + 1..];
         } else {
             // Not a nonce value: copy the rest of the attribute value
             // verbatim up to (and including) its closing quote, or the
             // segment end when there is none.
-            if let Some(q) = after.find('"') {
+            if let Some(q) = after.find(quote) {
                 out.push_str(&after[..=q]);
                 rest = &after[q + 1..];
             } else {
@@ -276,7 +287,33 @@ pub fn normalize_nonce(body: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    // The dev-mode token (`window.__oxide.devToken="<32 hex>"`) is minted
+    // per process boot, so it differs between the record and replay boots
+    // by construction — normalize it with the nonce above.
+    let mut out2 = String::with_capacity(out.len());
+    let mut rest2 = out.as_str();
+    while let Some(p) = rest2.find("devToken=\"") {
+        let value_start = p + "devToken=\"".len();
+        out2.push_str(&rest2[..value_start]);
+        let after = &rest2[value_start..];
+        let hex_len = after
+            .chars()
+            .take(NONCE_LENGTH)
+            .take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            .count();
+        if hex_len == NONCE_LENGTH && after[NONCE_LENGTH..].starts_with('"') {
+            out2.push_str("<dev-token>\"");
+            rest2 = &after[NONCE_LENGTH + 1..];
+        } else if let Some(q) = after.find('"') {
+            out2.push_str(&after[..=q]);
+            rest2 = &after[q + 1..];
+        } else {
+            out2.push_str(after);
+            rest2 = "";
+        }
+    }
+    out2.push_str(rest2);
+    out2
 }
 
 /// One `--diff` divergence: the kind (`status` / `header` / `body`) and
@@ -543,6 +580,12 @@ mod tests {
         assert_eq!(
             normalize_nonce("nonce=\"11111111111111111111111111111111"),
             "nonce=\"11111111111111111111111111111111"
+        );
+        // The single-quoted spelling (the oxide-data script's nonce)
+        // normalizes the same way, keeping its quote style.
+        assert_eq!(
+            normalize_nonce("nonce='11111111111111111111111111111111'"),
+            "nonce='<nonce>'"
         );
         // Uppercase hex is not the nonce shape (the nonce is lowercase).
         assert_eq!(

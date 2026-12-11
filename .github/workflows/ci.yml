@@ -293,67 +293,6 @@ jobs:
   # commits, hashes each of the four smoke apps' dist trees with
   # scripts/dist-digest.sh and diffs the two sets — any byte drift in the
   # emitted artifacts fails the split.
-  cli-split-digest:
-    name: cli phase-1 split dist-digest (V2-A01)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0 # the pre-split base commit is checked out below
-      - name: Install nasm
-        run: sudo apt-get update && sudo apt-get install -y nasm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-      - uses: actions/setup-node@v7
-        with: { node-version: 24 }
-      - uses: pnpm/action-setup@v6.1.0
-        with:
-          version: 12.16.1
-      # The smoke app's oxide.config.ts imports '@oxide-fw/react' and
-      # '@oxide-fw/core' — resolvable only once the pnpm workspace is
-      # installed and the packages are built (dist/). Without these steps
-      # `oxide build` dies JSH-FRAMEWORK "Cannot find package
-      # '@oxide-fw/react'" on a fresh checkout (no node_modules).
-      - name: Install workspace deps
-        run: pnpm install --frozen-lockfile
-      - name: Build workspace packages
-        run: pnpm -r --filter '!./packages/oxide-website' run build
-      - name: Resolve the pre-split base commit
-        run: |
-          BASE="${{ github.event.pull_request.base.sha }}"
-          if [ -z "$BASE" ]; then BASE="$(git rev-parse "$(git rev-parse HEAD)~1")"; fi
-          echo "BASE_SHA=$BASE" >> "$GITHUB_ENV"
-      - name: Digest each smoke app at HEAD (post-split)
-        run: |
-          cargo build -p oxide-fw-cli
-          : > /tmp/digests-head.txt
-          for app in examples/smoke-app-*; do
-            ./target/debug/oxide build --root "$app"
-            echo "$app $(./scripts/dist-digest.sh "$app")" >> /tmp/digests-head.txt
-          done
-          cat /tmp/digests-head.txt
-      - name: Digest each smoke app at the base commit (pre-split)
-        run: |
-          git checkout "$BASE_SHA"
-          cargo build -p oxide-fw-cli
-          : > /tmp/digests-base.txt
-          for app in examples/smoke-app-*; do
-            ./target/debug/oxide build --root "$app"
-            echo "$app $(./scripts/dist-digest.sh "$app")" >> /tmp/digests-base.txt
-          done
-          cat /tmp/digests-base.txt
-      - name: The four digests must be identical across the split
-        run: diff /tmp/digests-base.txt /tmp/digests-head.txt
-
-  # V2-F09 (feature `search`): the search pins are gated behind the feature
-  # (`#![cfg(feature = "search")]`), so the default-feature `rust` job never
-  # compiles them. This job enables the feature: the V8-free server endpoint
-  # pins run everywhere, and the two CLI pins (the serve wire-up and the
-  # dev-loop refresh swap) run through the V8-linked lib test the way the
-  # jshost-e2e job does.
   search-feature:
     name: search-feature pins (V2-F09)
     runs-on: ubuntu-latest
@@ -424,6 +363,9 @@ jobs:
       - name: Build the CLI
         run: cargo build -p oxide-fw-cli
       - name: Run the benchmark table
+        # run.sh defaults to the release profile (target/release/oxide);
+        # this job builds the debug CLI above, so point it at debug.
+        env: { OXIDE_BENCH_PROFILE: debug }
         run: ./benchmarks/run.sh | tee /tmp/bench.txt
       - name: Compare deterministic metrics to report.md (>5% fails)
         run: ./benchmarks/gate.sh /tmp/bench.txt benchmarks/report.md

@@ -238,7 +238,16 @@ export const FRAMEWORK_RUNTIME_DEPS: Record<Framework, Record<string, string>> =
   react: { react: '^19.0.0', 'react-dom': '^19.0.0' },
   vue: { vue: '^3.6.0-rc.11', '@vue/server-renderer': '^3.6.0-rc.11' },
   svelte: { svelte: '^5.0.0' },
-  solid: { 'solid-js': '^2.0.0-rc.14', '@solidjs/web': '^2.0.0-rc.14' },
+  // babel-preset-solid + @babel/core: the pure-JS fallback the
+  // solid-compile op needs on platforms without a published
+  // solid-jsx-oxc native binding (linux-x64 today) — without them a
+  // scaffolded Solid project's first build fails BLD-ROLLDOWN.
+  solid: {
+    'solid-js': '^2.0.0-rc.14',
+    '@solidjs/web': '^2.0.0-rc.14',
+    'babel-preset-solid': '^1.9.16',
+    '@babel/core': '^8.0.9',
+  },
 };
 
 /** Generated tsconfig.json — TypeScript 7 (native preview) style, module

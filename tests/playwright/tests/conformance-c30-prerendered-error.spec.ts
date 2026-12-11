@@ -8,7 +8,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync, mkdirSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,17 +18,20 @@ const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
 const base = 'http://127.0.0.1:3216'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c30-'))
+function writeFixture(rel: string, content: string) {
+  mkdirSync(join(proj, dirname(rel)), { recursive: true })
+  writeFileSync(join(proj, rel), content)
+}
 
 let server: ChildProcess | undefined
 
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFileSync(join(proj, 'oxide.config.json'), JSON.stringify({ adapter: 'react', prerender: { errors: true } }))
-  writeFileSync(join(proj, 'src/routes/boom/page.tsx'), 'export default () => null')
+  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' }, prerender: { errors: true } }))
+  writeFixture('src/routes/boom/page.tsx', 'export default () => null')
   // A route that throws at prerender time → the build emits the error sidecar.
-  writeFileSync(
-    join(proj, 'src/routes/boom/page.server.ts'),
+  writeFixture('src/routes/boom/page.server.ts',
     `export const config = { render: 'prerender' }\n` +
       `export const load = () => { throw new Error('boom') }\n`,
   )
