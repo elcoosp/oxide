@@ -24,7 +24,7 @@ const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/subset-fixture.ttf");
 
 /// A page whose visible text and its script internals are disjoint — the
 /// harvest keeps the visible chars and never sees the internals'.
-const PAGE: &str = r#"<!doctype html>
+const PAGE: &str = r"<!doctype html>
 <html><head>
   <style>.hq { color: red; }</style>
   <script>var ZZqq = 1;</script>
@@ -32,7 +32,7 @@ const PAGE: &str = r#"<!doctype html>
 <body>
   <h1>Héllo ☃</h1>
   <p>A sunny day.</p>
-</body></html>"#;
+</body></html>";
 
 /// A third-party backend shape: returns the font unchanged, but with its
 /// own id/version — the D40 key dimensions the CAS key carries. A
@@ -53,6 +53,7 @@ impl FontSubsetter for VendorSubsetter {
 }
 
 fn main() {
+    use skrifa::MetadataProvider as _;
     println!("== the backends ==");
     let selected = select_subsetter().expect("the `subset` feature is compiled into this run");
     println!("  select_subsetter() -> id={}", selected.id());
@@ -112,7 +113,6 @@ fn main() {
     );
     // The spec's verification half: read the subset's cmap back with
     // skrifa — `a` and `b` map, `c` does not.
-    use skrifa::MetadataProvider as _;
     let font = skrifa::FontRef::new(&subset).expect("the subset parses as a font");
     let map = font.charmap();
     assert!(map.map('a').is_some() && map.map('b').is_some());

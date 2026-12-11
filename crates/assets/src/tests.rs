@@ -90,8 +90,8 @@ fn tailwind_scan_ignores_non_attribute_text() {
 fn gradient_png(w: u32, h: u32) -> Vec<u8> {
     let img = image::DynamicImage::ImageRgba8(image::ImageBuffer::from_fn(w, h, |x, y| {
         image::Rgba([
-            (x * 255 / w.max(1)) as u8,
-            (y * 255 / h.max(1)) as u8,
+            u8::try_from(x * 255 / w.max(1)).unwrap_or(255),
+            u8::try_from(y * 255 / h.max(1)).unwrap_or(255),
             128,
             255,
         ])
@@ -146,7 +146,7 @@ fn image_webp_succeeds_or_falls_back_to_png_with_ast_webp_diagnostic() {
         .unwrap();
     match out.format {
         ImageFormat::Webp => {
-            assert_eq!(out.diagnostics, [] as [oxide_fw_diagnostics::Diagnostic; 0])
+            assert_eq!(out.diagnostics, [] as [oxide_fw_diagnostics::Diagnostic; 0]);
         }
         ImageFormat::Png => assert!(out.diagnostics.iter().any(|d| d.code == "AST-WEBP")),
         other => panic!("unexpected format {other:?}"),

@@ -154,11 +154,25 @@ A key without a description refuses the render (`DOC-001`) — the E11 acceptanc
 - `offline.precache` — `enum: `"routes"` \| `"all"`` — default `"routes"`: The precache breadth: 'routes' caches the shell + the prerendered routes (the navigation-fallback surface), 'all' caches every hashed asset the client manifest carries.
 ### `og`
 
-- `og` — `object` — default —: S-09: on-demand OG-image endpoint (GET /_oxide/og). Off by default; opt in with og.enabled = true.
-- `og.enabled` — `boolean` — default `false`: S-09: opt in to the OG-image endpoint (`GET /_oxide/og`; off by default).
+- `og` — `object` — default —: S-09: OG image endpoint (GET /_oxide/og) and static prerender. Off by default; opt in with og.enabled = true.
+- `og.accentColor` — `string` — default `"#1D4ED8"`: Accent color for UI elements (rule, button, links).
+- `og.background` — `string` — default `"#F8FAFC"`: Card background color.
+- `og.brandName` — `any` — default —: Optional brand name / eyebrow badge shown at top of card.
+- `og.enabled` — `boolean` — default `false`: Enable the OG image endpoint and/or static prerender.
+- `og.fontPaths` — `string[]` — default `[]`: Font file paths relative to project root (.ttf, .otf, .woff, .woff2). If empty, auto-discovers public/fonts/ and fonts/.
+- `og.foreground` — `string` — default `"#0F172A"`: Card foreground/text color.
+- `og.format` — `enum: `"png"` \| `"webp"`` — default `"png"`: Output format.
+- `og.height` — `integer` — default `630`: Output image height.
+- `og.jsxComponent` — `any` — default —: Path to a TSX/JSX file exporting a default React component for custom OG cards. Receives { title, description, brand, locale, path, width, height, config }. Takes precedence over templateHtml when useJsx is true.
+- `og.jsxFontPaths` — `string[]` — default `[]`: Additional font file paths specific to the JSX component. Merged with fontPaths and auto-discovery.
 - `og.rateLimit` — `object` — default —: A3: per-peer token-bucket limit applied before rasterization.
-- `og.rateLimit.max` — `integer` — default `10`: A3: the images per window per peer before the bucket refills.
-- `og.rateLimit.windowSecs` — `integer` — default `60`: A3: the rate-limit window length in seconds.
+- `og.rateLimit.max` — `integer` — default `10`: The images per window per peer before the bucket refills.
+- `og.rateLimit.windowSecs` — `integer` — default `60`: The rate-limit window length in seconds.
+- `og.staticPrerender` — `boolean` — default `true`: Pre-generate OG images at build time for all prerendered routes. Rewrites og:image meta tags in emitted HTML. Essential for static adapter deployments.
+- `og.tailwindConfig` — `any` — default —: Optional Tailwind config path for custom theme (e.g., "tailwind.config.js"). If set, Tailwind classes in JSX are compiled via the user's config.
+- `og.templateHtml` — `any` — default —: Optional HTML/CSS template with {{title}}, {{description}}, {{brand}}, {{locale}}, {{path}} variables. Rendered via takumi::from_html for full Flexbox/Grid layout.
+- `og.useJsx` — `boolean` — default `false`: Whether to use the JSX component (defaults to true if jsxComponent is set).
+- `og.width` — `integer` — default `1200`: Output image width.
 ### `permissions`
 
 - `permissions.default` — `enum: `"allow"` \| `"deny"`` — default —: V2-F19: the default posture when a route declares no `permissions` block. `allow` (the v0.2 default) permits every capability; `deny` is the opt-in so an undeclared route gets no capability by default.

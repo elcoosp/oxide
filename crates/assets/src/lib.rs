@@ -15,6 +15,7 @@ use blake3::Hasher;
 use oxide_fw_diagnostics::{Diagnostic, OxideError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod content;
@@ -64,7 +65,8 @@ pub use i18n::{
 pub use image_jobs::{DirImageCas, ImageCas, ImageJobs, job_error};
 pub use lightningcss_backend::LightningCssBackend;
 pub use og_backend::{
-    TakumiOgBackend, OgBackend, compute_og_cache_key, get_font_registry, init_font_registry,
+    OgBackend, OgCacheKeyInput, TakumiOgBackend, compute_og_cache_key, get_font_registry,
+    init_font_registry,
 };
 #[cfg(feature = "svg-oxvg")]
 #[cfg_attr(docsrs, doc(cfg(feature = "svg-oxvg")))]
@@ -91,6 +93,11 @@ pub struct AssetQuery {
     pub query: BTreeMap<String, String>,
 }
 
+///
+/// # Errors
+///
+/// Returns `AST-QUERY` when the specifier is empty or starts with `?`, or
+/// when a query parameter value is malformed.
 pub fn parse_asset_query(specifier: &str) -> Result<AssetQuery> {
     if specifier.is_empty() || specifier.starts_with('?') {
         return Err(err(
@@ -130,6 +137,10 @@ pub fn parse_asset_query(specifier: &str) -> Result<AssetQuery> {
 
 /// CSS backend trait (Lightning CSS slots in; D5 isolation).
 pub trait CssBackend: Send + Sync {
+    ///
+    /// # Errors
+    ///
+    /// Backend implementations return their own diagnostic codes on failure.
     fn transform(&self, input: &CssInput) -> Result<CssOutput>;
 }
 
@@ -140,7 +151,7 @@ pub struct CssInput {
     /// css | module
     pub kind: CssKind,
     pub minify: bool,
-    /// browserslist targets, e.g. ["chrome 100", "safari 15"].
+    /// browserslist targets, e.g. [`chrome 100`, `safari 15`].
     pub targets: Vec<String>,
 }
 
@@ -233,6 +244,10 @@ pub struct ImageResult {
 
 /// `ImageBackend` trait (D19): pure-Rust default; libvips optional backend slots in.
 pub trait ImageBackend: Send + Sync {
+    ///
+    /// # Errors
+    ///
+    /// Backend implementations return their own diagnostic codes on failure.
     fn process(&self, req: ImageRequest) -> Result<ImageResult>;
 }
 
@@ -320,6 +335,11 @@ pub struct ImageEndpointRequest {
 
 /// Parse the query string of an `/_oxide/image` request. Tolerates missing
 /// `?`, duplicate keys (last wins), and percent-encoded values in `url`.
+///
+/// # Errors
+///
+/// Returns `AST-IMG-REQ` when a required query parameter is missing, empty,
+/// or malformed.
 pub fn parse_image_request(query: &str) -> Result<ImageEndpointRequest> {
     let mut url: Option<String> = None;
     let mut width = None;
@@ -367,7 +387,7 @@ pub fn parse_image_request(query: &str) -> Result<ImageEndpointRequest> {
                 if q == 0 || q > 100 {
                     return Err(err("AST-IMG-REQ", format!("`q` out of range: {q}")));
                 }
-                quality = Some(q as u8);
+                quality = Some(u8::try_from(q).unwrap_or(100));
             }
             "placeholder" => {
                 placeholder = Some(match v {
@@ -465,6 +485,10 @@ pub struct FontBundle {
 
 /// `FontBackend` trait (D19): fontations/skrifa subsetting slots in.
 pub trait FontBackend: Send + Sync {
+    ///
+    /// # Errors
+    ///
+    /// Backend implementations return their own diagnostic codes on failure.
     fn bundle(&self, spec: &FontSpec) -> Result<FontBundle>;
 }
 
@@ -485,6 +509,35 @@ fn metric_overrides_for(spec: &FontSpec) -> Option<font_metrics::MetricOverrides
         }
     }
     None
+}
+
+/// Metric-override fallback face (§16.2): the `@font-face` block for the
+/// local Times New Roman fallback with metric overrides when the font
+/// parses, neutral 100% otherwise.
+fn metric_override_fallback_css(spec: &FontSpec) -> String {
+    let mut css = String::new();
+    // Metric-override fallback face (§16.2). The overrides are computed from
+    // the target font's real hhea metrics (via skrifa) and Times New Roman's
+    // canonical metrics, so the swap from web font to local fallback has
+    // identical vertical metrics and no layout shift.
+    css.push_str("@font-face {\n");
+    let _ = writeln!(css, "  font-family: '{}-fallback';", spec.family);
+    css.push_str("  src: local('Times New Roman');\n");
+    match metric_overrides_for(spec) {
+        Some(o) => {
+            let _ = writeln!(css, "  size-adjust: {:.2}%;", o.size_adjust);
+            let _ = writeln!(css, "  ascent-override: {:.2}%;", o.ascent_override);
+            let _ = writeln!(css, "  descent-override: {:.2}%;", o.descent_override);
+            let _ = writeln!(css, "  line-gap-override: {:.2}%;", o.line_gap_override);
+        }
+        None => {
+            // WOFF2 (compressed) or unparseable input: keep the neutral fallback.
+            css.push_str("  size-adjust: 100%;\n");
+        }
+    }
+    css.push_str("  font-display: swap;\n");
+    css.push_str("}\n");
+    css
 }
 
 impl FontBackend for DefaultFontBackend {
@@ -566,11 +619,11 @@ impl FontBackend for DefaultFontBackend {
         for weight in &weights {
             for style in &styles {
                 css.push_str("@font-face {\n");
-                css.push_str(&format!("  font-family: '{}';\n", spec.family));
+                let _ = writeln!(css, "  font-family: '{}';", spec.family);
                 if let Some(w) = weight {
-                    css.push_str(&format!("  font-weight: {w};\n"));
+                    let _ = writeln!(css, "  font-weight: {w};");
                 }
-                css.push_str(&format!("  font-style: {style};\n"));
+                let _ = writeln!(css, "  font-style: {style};");
                 if !files.is_empty() {
                     let (name, _) = &files[face % files.len()];
                     // The `format()` hint must match the real container — a
@@ -583,46 +636,19 @@ impl FontBackend for DefaultFontBackend {
                         .map(str::to_ascii_lowercase)
                         .as_deref()
                     {
-                        Some("woff2") => "woff2",
                         Some("woff") => "woff",
                         Some("ttf") => "truetype",
                         Some("otf") => "opentype",
                         _ => "woff2",
                     };
-                    css.push_str(&format!("  src: url(/fonts/{name}) format('{fmt}');\n"));
+                    let _ = writeln!(css, "  src: url(/fonts/{name}) format('{fmt}');");
                 }
                 css.push_str("  font-display: swap;\n");
                 css.push_str("}\n");
                 face += 1;
             }
         }
-        // Metric-override fallback face (§16.2). The overrides are computed from
-        // the target font's real hhea metrics (via skrifa) and Times New Roman's
-        // canonical metrics, so the swap from web font to local fallback has
-        // identical vertical metrics and no layout shift.
-        css.push_str("@font-face {\n");
-        css.push_str(&format!("  font-family: '{}-fallback';\n", spec.family));
-        css.push_str("  src: local('Times New Roman');\n");
-        match metric_overrides_for(spec) {
-            Some(o) => {
-                css.push_str(&format!("  size-adjust: {:.2}%;\n", o.size_adjust));
-                css.push_str(&format!("  ascent-override: {:.2}%;\n", o.ascent_override));
-                css.push_str(&format!(
-                    "  descent-override: {:.2}%;\n",
-                    o.descent_override
-                ));
-                css.push_str(&format!(
-                    "  line-gap-override: {:.2}%;\n",
-                    o.line_gap_override
-                ));
-            }
-            None => {
-                // WOFF2 (compressed) or unparseable input: keep the neutral fallback.
-                css.push_str("  size-adjust: 100%;\n");
-            }
-        }
-        css.push_str("  font-display: swap;\n");
-        css.push_str("}\n");
+        css.push_str(&metric_override_fallback_css(spec));
 
         let preload = files
             .first()
@@ -696,7 +722,7 @@ impl Metadata {
             attrs.insert("hreflang".to_string(), hreflang.clone());
             head.links.push(("alternate".to_string(), attrs));
         }
-        head.json_ld = self.json_ld.clone();
+        head.json_ld.clone_from(&self.json_ld);
         head
     }
 }
@@ -718,7 +744,7 @@ pub fn sitemap_xml(urls: &[&str]) -> String {
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     for u in urls {
-        s.push_str(&format!("<url><loc>{}</loc></url>\n", xml_escape(u)));
+        let _ = writeln!(s, "<url><loc>{}</loc></url>", xml_escape(u));
     }
     s.push_str("</urlset>");
     s
@@ -738,11 +764,11 @@ pub fn robots_txt(rules: &[(&str, &str)], sitemap: Option<&str>) -> String {
         s.push_str("User-agent: *\nDisallow:\n");
     } else {
         for (agent, rule) in rules {
-            s.push_str(&format!("User-agent: {agent}\nDisallow: {rule}\n"));
+            let _ = writeln!(s, "User-agent: {agent}\nDisallow: {rule}");
         }
     }
     if let Some(sm) = sitemap {
-        s.push_str(&format!("Sitemap: {sm}\n"));
+        let _ = writeln!(s, "Sitemap: {sm}");
     }
     s
 }
@@ -782,6 +808,10 @@ pub fn markdown_to_html(md: &str) -> String {
 
 /// Typed content collections (§16.5): Standard Schema frontmatter validation happens
 /// in TS; here: parse frontmatter, slug, reference checking between entries.
+///
+/// # Errors
+///
+/// Returns `AST-FRONT` when the frontmatter block is malformed.
 pub fn parse_content_entry(path: &Path, source: &str) -> Result<ContentEntry> {
     content::parse_content_entry(path, source)
 }

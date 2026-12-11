@@ -206,6 +206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object 0.39.1",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4906,7 +4915,7 @@ dependencies = [
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
  "oxc_syntax 0.155.0",
- "oxc_transformer",
+ "oxc_transformer 0.155.0",
  "oxc_transformer_plugins",
 ]
 
@@ -5057,6 +5066,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_allocator"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "allocator-api2 0.2.21",
+ "hashbrown 0.17.1",
+ "oxc_data_structures 0.160.0",
+ "oxc_estree 0.160.0",
+ "rustc-hash 2.1.3",
+ "serde",
+]
+
+[[package]]
 name = "oxc_ast"
 version = "0.117.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5145,6 +5167,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_ast"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bitflags",
+ "oxc_allocator 0.160.0",
+ "oxc_ast_macros 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_estree 0.160.0",
+ "oxc_regular_expression 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+]
+
+[[package]]
 name = "oxc_ast_macros"
 version = "0.117.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5205,6 +5244,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_ast_macros"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "phf 0.14.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "oxc_ast_visit"
 version = "0.118.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5250,6 +5300,17 @@ dependencies = [
  "oxc_ast 0.155.0",
  "oxc_span 0.155.0",
  "oxc_syntax 0.155.0",
+]
+
+[[package]]
+name = "oxc_ast_visit"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
 ]
 
 [[package]]
@@ -5338,6 +5399,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_codegen"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bitflags",
+ "cow-utils",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_ecmascript 0.160.0",
+ "oxc_index 5.0.0",
+ "oxc_semantic 0.160.0",
+ "oxc_sourcemap 10.0.1",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash 2.1.3",
+ "smallvec",
+ "zmij_ecma",
+]
+
+[[package]]
 name = "oxc_compat"
 version = "0.155.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5346,6 +5429,18 @@ dependencies = [
  "cow-utils",
  "oxc-browserslist",
  "oxc_syntax 0.155.0",
+ "rustc-hash 2.1.3",
+ "serde",
+]
+
+[[package]]
+name = "oxc_compat"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "cow-utils",
+ "oxc-browserslist",
+ "oxc_syntax 0.160.0",
  "rustc-hash 2.1.3",
  "serde",
 ]
@@ -5379,6 +5474,14 @@ name = "oxc_data_structures"
 version = "0.155.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a46b759a8cb13a1111649370f1d769322b082edabd625466254f238818bdc9e9"
+dependencies = [
+ "ropey",
+]
+
+[[package]]
+name = "oxc_data_structures"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
 dependencies = [
  "ropey",
 ]
@@ -5440,6 +5543,23 @@ dependencies = [
  "itoa",
  "memchr",
  "oxc_span 0.155.0",
+ "percent-encoding",
+ "smallvec",
+ "textwrap",
+ "unicode-segmentation",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
+name = "oxc_diagnostics"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bytecount",
+ "cow-utils",
+ "itoa",
+ "memchr",
+ "oxc_span 0.160.0",
  "percent-encoding",
  "smallvec",
  "textwrap",
@@ -5524,13 +5644,30 @@ dependencies = [
  "num-traits",
  "oxc_allocator 0.155.0",
  "oxc_ast 0.155.0",
- "oxc_compat",
+ "oxc_compat 0.155.0",
  "oxc_data_structures 0.155.0",
  "oxc_regular_expression 0.155.0",
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
  "oxc_syntax 0.155.0",
  "smallvec",
+]
+
+[[package]]
+name = "oxc_ecmascript"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "itoa",
+ "memchr",
+ "num-bigint 0.5.1",
+ "num-traits",
+ "oxc_ast 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "zmij_ecma",
 ]
 
 [[package]]
@@ -5571,6 +5708,16 @@ dependencies = [
  "dragonbox_ecma",
  "itoa",
  "oxc_data_structures 0.155.0",
+]
+
+[[package]]
+name = "oxc_estree"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "itoa",
+ "oxc_data_structures 0.160.0",
+ "zmij_ecma",
 ]
 
 [[package]]
@@ -5643,7 +5790,7 @@ dependencies = [
  "oxc_allocator 0.155.0",
  "oxc_ast 0.155.0",
  "oxc_ast_visit 0.155.0",
- "oxc_compat",
+ "oxc_compat 0.155.0",
  "oxc_data_structures 0.155.0",
  "oxc_ecmascript 0.155.0",
  "oxc_index 5.0.0",
@@ -5653,7 +5800,7 @@ dependencies = [
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
  "oxc_syntax 0.155.0",
- "oxc_traverse",
+ "oxc_traverse 0.155.0",
  "rustc-hash 2.1.3",
 ]
 
@@ -5776,6 +5923,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_parser"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bitflags",
+ "cow-utils",
+ "memchr",
+ "num-bigint 0.5.1",
+ "num-traits",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_ecmascript 0.160.0",
+ "oxc_regular_expression 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash 2.1.3",
+ "seq-macro",
+]
+
+[[package]]
 name = "oxc_react_compiler"
 version = "0.143.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5875,6 +6045,23 @@ dependencies = [
  "oxc_diagnostics 0.155.0",
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
+ "phf 0.14.0",
+ "rustc-hash 2.1.3",
+ "unicode-id-start",
+]
+
+[[package]]
+name = "oxc_regular_expression"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bitflags",
+ "oxc_allocator 0.160.0",
+ "oxc_ast_macros 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
  "phf 0.14.0",
  "rustc-hash 2.1.3",
  "unicode-id-start",
@@ -6000,6 +6187,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_semantic"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "itertools 0.15.0",
+ "memchr",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_ecmascript 0.160.0",
+ "oxc_index 5.0.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash 2.1.3",
+ "self_cell",
+ "smallvec",
+]
+
+[[package]]
 name = "oxc_sourcemap"
 version = "6.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6030,6 +6239,19 @@ name = "oxc_sourcemap"
 version = "9.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1133371a5fadc14b9f66a8fec14be3564a77647c7ab21b1ef0ec973bd82613ce"
+dependencies = [
+ "base64-simd 0.8.0",
+ "json-escape-simd",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxc_sourcemap"
+version = "10.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d35ba24711b3dbf3d1e0f41c59244e35be418042088ffee2f632c92b47820e4"
 dependencies = [
  "base64-simd 0.8.0",
  "json-escape-simd",
@@ -6110,6 +6332,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_span"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast_macros 0.160.0",
+ "oxc_estree 0.160.0",
+ "serde",
+]
+
+[[package]]
 name = "oxc_str"
 version = "0.117.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6169,6 +6402,20 @@ dependencies = [
  "memchr",
  "oxc_allocator 0.155.0",
  "oxc_estree 0.155.0",
+ "serde",
+]
+
+[[package]]
+name = "oxc_str"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "compact_str 0.10.0",
+ "hashbrown 0.17.1",
+ "memchr",
+ "oxc_allocator 0.160.0",
+ "oxc_estree 0.160.0",
+ "oxc_span 0.160.0",
  "serde",
 ]
 
@@ -6273,6 +6520,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_syntax"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "bitflags",
+ "cow-utils",
+ "nonmax",
+ "oxc_allocator 0.160.0",
+ "oxc_ast_macros 0.160.0",
+ "oxc_estree 0.160.0",
+ "oxc_index 5.0.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "phf 0.14.0",
+ "serde",
+ "unicode-id-start",
+ "zmij_ecma",
+]
+
+[[package]]
 name = "oxc_transformer"
 version = "0.155.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6287,7 +6554,7 @@ dependencies = [
  "oxc_allocator 0.155.0",
  "oxc_ast 0.155.0",
  "oxc_ast_visit 0.155.0",
- "oxc_compat",
+ "oxc_compat 0.155.0",
  "oxc_data_structures 0.155.0",
  "oxc_diagnostics 0.155.0",
  "oxc_ecmascript 0.155.0",
@@ -6296,10 +6563,40 @@ dependencies = [
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
  "oxc_syntax 0.155.0",
- "oxc_traverse",
+ "oxc_traverse 0.155.0",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oxc_transformer"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "base64 0.23.1",
+ "compact_str 0.10.0",
+ "hmac-sha1-compact",
+ "indexmap 2.14.2",
+ "itoa",
+ "memchr",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_compat 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_ecmascript 0.160.0",
+ "oxc_regular_expression 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "oxc_traverse 0.160.0",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -6320,8 +6617,8 @@ dependencies = [
  "oxc_span 0.155.0",
  "oxc_str 0.155.0",
  "oxc_syntax 0.155.0",
- "oxc_transformer",
- "oxc_traverse",
+ "oxc_transformer 0.155.0",
+ "oxc_traverse 0.155.0",
  "rustc-hash 2.1.3",
 ]
 
@@ -6345,8 +6642,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxc_traverse"
+version = "0.160.0"
+source = "git+https://github.com/baseballyama/oxc?rev=656d486d95f0962a94c8b17629f5816831126d9d#656d486d95f0962a94c8b17629f5816831126d9d"
+dependencies = [
+ "itoa",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_ecmascript 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "oxide-fw-adapters"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "criterion",
@@ -6364,7 +6679,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-assets"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -6398,7 +6713,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-bundler"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "arcstr",
@@ -6427,7 +6742,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-cache"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6454,7 +6769,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-cli"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6515,7 +6830,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-compiler"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "criterion",
@@ -6536,8 +6851,9 @@ dependencies = [
  "oxc_sourcemap 9.0.0",
  "oxc_span 0.143.0",
  "oxc_span 0.155.0",
- "oxc_transformer",
+ "oxc_transformer 0.155.0",
  "oxide-fw-diagnostics",
+ "rsvelte_svelte_compile",
  "serde",
  "serde_json",
  "solidjs-compiler",
@@ -6551,7 +6867,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-config"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "oxide-fw-adapters",
  "oxide-fw-diagnostics",
@@ -6564,7 +6880,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-core-wasm"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "criterion",
@@ -6579,7 +6895,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-dev"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "criterion",
@@ -6602,7 +6918,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-diagnostics"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6611,7 +6927,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-dispatch"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6632,7 +6948,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-edge-primitives"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "memchr",
@@ -6640,7 +6956,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-graph"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -6661,7 +6977,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-jshost"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6688,7 +7004,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-odf"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "bytes",
  "criterion",
@@ -6700,7 +7016,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-plugin"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "criterion",
  "oxide-fw-diagnostics",
@@ -6712,7 +7028,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-render"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -6733,7 +7049,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-router"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -6753,7 +7069,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-schema"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "oxide-fw-config",
  "oxide-fw-diagnostics",
@@ -6763,7 +7079,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-search"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "blake3",
  "criterion",
@@ -6779,7 +7095,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-fw-server"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6823,7 +7139,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-macros"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6832,7 +7148,7 @@ dependencies = [
 
 [[package]]
 name = "oxide-rustfn"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "async-trait",
  "criterion",
@@ -7461,6 +7777,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
 ]
 
 [[package]]
@@ -8231,7 +8557,7 @@ dependencies = [
  "oxc_ecmascript 0.155.0",
  "oxc_index 5.0.0",
  "oxc_str 0.155.0",
- "oxc_traverse",
+ "oxc_traverse 0.155.0",
  "petgraph",
  "rayon",
  "rolldown_common",
@@ -8667,6 +8993,188 @@ dependencies = [
  "heapless",
  "num-traits",
  "smallvec",
+]
+
+[[package]]
+name = "rsvelte_kernel"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "memchr",
+ "rayon",
+ "rustc-hash 2.1.3",
+ "semver",
+ "stacker",
+]
+
+[[package]]
+name = "rsvelte_markup_syntax"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
+name = "rsvelte_plugin_interface"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "rsvelte_kernel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rsvelte_stylesheet_compile"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "rsvelte_kernel",
+ "rsvelte_stylesheet_semantic",
+ "rsvelte_stylesheet_syntax",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
+name = "rsvelte_stylesheet_semantic"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "rsvelte_kernel",
+ "rsvelte_stylesheet_syntax",
+]
+
+[[package]]
+name = "rsvelte_stylesheet_syntax"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "rsvelte_kernel",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
+name = "rsvelte_svelte_compile"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_data_structures 0.160.0",
+ "oxc_estree 0.160.0",
+ "oxc_parser 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "oxc_transformer 0.160.0",
+ "rsvelte_kernel",
+ "rsvelte_markup_syntax",
+ "rsvelte_plugin_interface",
+ "rsvelte_stylesheet_compile",
+ "rsvelte_stylesheet_syntax",
+ "rsvelte_svelte_semantic",
+ "rsvelte_svelte_syntax",
+ "rsvelte_typescript_compile",
+ "rsvelte_typescript_semantic",
+ "rsvelte_typescript_tree",
+ "rustc-hash 2.1.3",
+ "serde",
+]
+
+[[package]]
+name = "rsvelte_svelte_semantic"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "num-bigint 0.5.1",
+ "num-traits",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rsvelte_kernel",
+ "rsvelte_stylesheet_semantic",
+ "rsvelte_stylesheet_syntax",
+ "rsvelte_svelte_syntax",
+ "rsvelte_typescript_semantic",
+ "rsvelte_typescript_tree",
+ "rustc-hash 2.1.3",
+ "self_cell",
+]
+
+[[package]]
+name = "rsvelte_svelte_syntax"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "memchr",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_parser 0.160.0",
+ "oxc_span 0.160.0",
+ "rsvelte_kernel",
+ "rsvelte_markup_syntax",
+ "rsvelte_stylesheet_syntax",
+ "rsvelte_typescript_tree",
+ "rustc-hash 2.1.3",
+ "unicode-id-start",
+]
+
+[[package]]
+name = "rsvelte_typescript_compile"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_codegen 0.160.0",
+ "oxc_parser 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rsvelte_kernel",
+ "rsvelte_plugin_interface",
+ "rsvelte_typescript_tree",
+]
+
+[[package]]
+name = "rsvelte_typescript_semantic"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "rsvelte_kernel",
+ "rsvelte_typescript_tree",
+ "rustc-hash 2.1.3",
+ "self_cell",
+]
+
+[[package]]
+name = "rsvelte_typescript_tree"
+version = "0.7.6"
+source = "git+https://github.com/baseballyama/rsvelte?rev=73e43d6692691bcac63455ced4325ba69b1b5909#73e43d6692691bcac63455ced4325ba69b1b5909"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_diagnostics 0.160.0",
+ "oxc_parser 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rsvelte_kernel",
+ "self_cell",
 ]
 
 [[package]]
@@ -9442,6 +9950,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "static_assertions"
@@ -12003,6 +12524,12 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zmij_ecma"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "458b3e7a977f14499066b6bdb63d69da30ce337d6c160f077e6c575c82a44db9"
 
 [[package]]
 name = "zoneinfo64"

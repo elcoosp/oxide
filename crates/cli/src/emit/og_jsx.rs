@@ -4,8 +4,8 @@
 //! pipeline, providing a `process_route_jsx` function that can be called from
 //! `emit_og_images` when `og.use_jsx` is enabled.
 
-use crate::{bundle_og_jsx_component, evaluate_og_jsx_component, compute_og_jsx_cache_key};
-use crate::emit::og::{OgEmissionResult, CacheSource};
+use crate::emit::og::{CacheSource, OgEmissionResult};
+use crate::{bundle_og_jsx_component, compute_og_jsx_cache_key, evaluate_og_jsx_component};
 use oxide_fw_assets::{TakumiOgBackend, init_font_registry};
 use oxide_fw_config::OxideConfig;
 use rayon::prelude::*;
@@ -122,7 +122,15 @@ pub async fn emit_og_images_jsx(
                 }
                 // Rewrite HTML meta tags for all rels of this route
                 for rel in rels {
-                    rewrite_html_og_tags(dist, &rel, site_url, &slug, &ext, cfg.og.width, cfg.og.height)?;
+                    rewrite_html_og_tags(
+                        dist,
+                        &rel,
+                        site_url,
+                        &slug,
+                        &ext,
+                        cfg.og.width,
+                        cfg.og.height,
+                    )?;
                 }
             }
             Err(e) => {
@@ -132,7 +140,10 @@ pub async fn emit_og_images_jsx(
                     error = %e,
                     "failed to generate OG image (JSX)"
                 );
-                let _ = writeln!(w, "warn: [AST-OG-EMIT] route `{route_id}` OG generation failed: {e}");
+                let _ = writeln!(
+                    w,
+                    "warn: [AST-OG-EMIT] route `{route_id}` OG generation failed: {e}"
+                );
             }
         }
     }
@@ -166,14 +177,31 @@ async fn process_route_jsx(
     site_url: &str,
     bundle: &crate::build::bundle_og_jsx::OgJsxBundle,
     font_files: &[PathBuf],
-) -> (String, Vec<String>, anyhow::Result<CacheSource>, String, String) {
+) -> (
+    String,
+    Vec<String>,
+    anyhow::Result<CacheSource>,
+    String,
+    String,
+) {
     // Extract metadata from the first prerendered HTML file
     let (title, description, locale, url_path) = if let Some(first_rel) = rels.first() {
         let html_path = dist.join(first_rel);
-        crate::emit::og::extract_og_metadata(&html_path, route_id, site_url)
-            .unwrap_or_else(|_| (route_id.to_string(), String::new(), "en".to_string(), route_id.to_string()))
+        crate::emit::og::extract_og_metadata(&html_path, route_id, site_url).unwrap_or_else(|_| {
+            (
+                route_id.to_string(),
+                String::new(),
+                "en".to_string(),
+                route_id.to_string(),
+            )
+        })
     } else {
-        (route_id.to_string(), String::new(), "en".to_string(), route_id.to_string())
+        (
+            route_id.to_string(),
+            String::new(),
+            "en".to_string(),
+            route_id.to_string(),
+        )
     };
 
     // Determine output slug and extension
@@ -234,14 +262,27 @@ async fn process_route_jsx(
 
         let html = match evaluate_og_jsx_component(rootp, bundle, props).await {
             Ok(html) => html,
-            Err(e) => return (route_id.to_string(), rels.to_vec(), Err(e), slug, ext.to_string()),
+            Err(e) => {
+                return (
+                    route_id.to_string(),
+                    rels.to_vec(),
+                    Err(e),
+                    slug,
+                    ext.to_string(),
+                );
+            }
         };
 
         match backend.render_html(&html) {
             Ok(bytes) => {
                 if let Err(e) = fs::write(&cache_file, &bytes) {
                     Err(e.into())
-                } else if let Err(e) = out_file.parent().map(fs::create_dir_all).transpose().and_then(|_| fs::write(&out_file, &bytes)) {
+                } else if let Err(e) = out_file
+                    .parent()
+                    .map(fs::create_dir_all)
+                    .transpose()
+                    .and_then(|_| fs::write(&out_file, &bytes))
+                {
                     Err(e.into())
                 } else {
                     Ok(CacheSource::Miss)
@@ -251,23 +292,29 @@ async fn process_route_jsx(
         }
     };
 
-    (route_id.to_string(), rels.to_vec(), source, slug, ext.to_string())
+    (
+        route_id.to_string(),
+        rels.to_vec(),
+        source,
+        slug,
+        ext.to_string(),
+    )
 }
 
 /// Merge font paths from og.font_paths, og.jsx_font_paths, and auto-discovery.
 #[allow(dead_code)]
 fn merge_font_paths(cfg: &OxideConfig) -> Vec<String> {
     let mut paths = Vec::new();
-    
+
     // Explicit font paths from config
     paths.extend(cfg.og.font_paths.clone());
-    
+
     // JSX-specific font paths
     paths.extend(cfg.og.jsx_font_paths.clone());
-    
+
     // Auto-discovery paths (added by init_font_registry if empty)
     // We don't add them here since init_font_registry handles auto-discovery
-    
+
     paths
 }
 
@@ -301,7 +348,14 @@ pub fn emit_og_images_jsx_sync(
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            rt.block_on(emit_og_images_jsx(rootp, dist, cfg, prerendered, site_url, &mut buf))
+            rt.block_on(emit_og_images_jsx(
+                rootp,
+                dist,
+                cfg,
+                prerendered,
+                site_url,
+                &mut buf,
+            ))
         })
         .join()
         .map_err(|_| anyhow::anyhow!("OG JSX worker thread panicked"))?
@@ -320,7 +374,7 @@ mod tests {
         let mut cfg = OxideConfig::default();
         cfg.og.font_paths = vec!["fonts/a.ttf".to_string()];
         cfg.og.jsx_font_paths = vec!["fonts/b.ttf".to_string()];
-        
+
         let merged = merge_font_paths(&cfg);
         assert_eq!(merged.len(), 2);
         assert!(merged.contains(&"fonts/a.ttf".to_string()));

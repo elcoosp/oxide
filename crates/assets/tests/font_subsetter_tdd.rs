@@ -81,6 +81,19 @@ fn the_subsetter_trait_is_object_safe_and_drives_fakes() {
     assert_eq!(backend.version(), "9.9.9");
 }
 
+struct OtherSubsetter;
+impl FontSubsetter for OtherSubsetter {
+    fn subset(&self, _font: &[u8], _chars: &BTreeSet<char>) -> oxide_fw_assets::Result<Vec<u8>> {
+        Ok(vec![])
+    }
+    fn id(&self) -> &'static str {
+        "other"
+    }
+    fn version(&self) -> &'static str {
+        "0.1.0"
+    }
+}
+
 #[test]
 fn font_cas_key_is_content_plus_backend_dimensions() {
     // D40: the key binds the content hash to the backend that produced
@@ -100,22 +113,6 @@ fn font_cas_key_is_content_plus_backend_dimensions() {
     assert_ne!(key, other, "the content is a key dimension");
 
     // Same bytes, different backend → different key.
-    struct OtherSubsetter;
-    impl FontSubsetter for OtherSubsetter {
-        fn subset(
-            &self,
-            _font: &[u8],
-            _chars: &BTreeSet<char>,
-        ) -> oxide_fw_assets::Result<Vec<u8>> {
-            Ok(vec![])
-        }
-        fn id(&self) -> &'static str {
-            "other"
-        }
-        fn version(&self) -> &'static str {
-            "0.1.0"
-        }
-    }
     let different_backend = font_cas_key(&OtherSubsetter, FIXTURE);
     assert_ne!(key, different_backend, "the backend is a key dimension");
 }
@@ -126,7 +123,7 @@ fn font_cas_key_is_content_plus_backend_dimensions() {
 /// the harvest keeps the visible chars and never sees the internals'
 /// (`K`/`Z`/`q` appear only inside `<style>`/`<script>` — deliberately
 /// chars the always-needed punctuation set does not carry).
-const PAGE: &str = r#"<!doctype html>
+const PAGE: &str = r"<!doctype html>
 <html><head>
   <style>.Kq { color: red; }</style>
   <script>var ZZqq = 1;</script>
@@ -134,7 +131,7 @@ const PAGE: &str = r#"<!doctype html>
 <body>
   <h1>Héllo ☃</h1>
   <p>A sunny day.</p>
-</body></html>"#;
+</body></html>";
 
 #[test]
 fn harvest_html_codepoints_extracts_body_text_and_skips_script_and_style() {
@@ -193,6 +190,7 @@ fn harvest_text_codepoints_harvests_plain_sources() {
 #[cfg(feature = "subset")]
 #[test]
 fn skrifa_subsetter_maps_only_the_requested_chars() {
+    use skrifa::MetadataProvider as _;
     // The spec's named pin: subset a fixture font with `{"a","b"}` and
     // check via skrifa that the cmap contains those two and not `c`.
     let subset = SkrifaSubsetter
@@ -210,7 +208,6 @@ fn skrifa_subsetter_maps_only_the_requested_chars() {
     // The mapping is not merely present — it points at the same glyph
     // the original font used (a wrong-gid cmap would render the wrong
     // shape for a mapped char).
-    use skrifa::MetadataProvider as _;
     let original = skrifa::FontRef::new(FIXTURE).expect("fixture parses");
     let subset_font = skrifa::FontRef::new(&subset).expect("subset parses");
     for c in ['a', 'b'] {
@@ -256,9 +253,8 @@ fn select_subsetter_honors_the_feature() {
     } else {
         // `expect_err` would require `Box<dyn FontSubsetter>: Debug`; the
         // destructure pins the refusal without that bound.
-        let err = match selected {
-            Err(e) => e,
-            Ok(_) => panic!("subsetting without the feature must refuse (AST-FNT-002)"),
+        let Err(err) = selected else {
+            panic!("subsetting without the feature must refuse (AST-FNT-002)");
         };
         assert_eq!(code_of(&err), "AST-FNT-002");
         assert!(
@@ -344,6 +340,7 @@ mod bundle_wire {
 
     #[test]
     fn used_strategy_subsets_through_the_seam() {
+        use skrifa::MetadataProvider as _;
         let dir = tempfile::tempdir().unwrap();
         let spec = used_spec(dir.path(), chars("ab"));
         let bundle = DefaultFontBackend.bundle(&spec).unwrap();
@@ -357,7 +354,6 @@ mod bundle_wire {
         // The emitted file carries exactly the requested glyphs — and
         // the same glyph ids the original used (a wrong-gid cmap would
         // render the wrong shape for a mapped char).
-        use skrifa::MetadataProvider as _;
         let subset_font = skrifa::FontRef::new(bytes).expect("subset parses");
         let original = skrifa::FontRef::new(FIXTURE).expect("fixture parses");
         let map = subset_font.charmap();
@@ -374,6 +370,7 @@ mod bundle_wire {
 
     #[test]
     fn used_strategy_with_an_empty_harvest_still_ships_the_always_needed_set() {
+        use skrifa::MetadataProvider as _;
         // A static project whose pages carry no text (or a harvest that
         // found nothing) still subsets — to the always-needed set, so a
         // page that renders "42." never ships a font without "42.".
@@ -381,7 +378,6 @@ mod bundle_wire {
         let spec = used_spec(dir.path(), BTreeSet::new());
         let bundle = DefaultFontBackend.bundle(&spec).unwrap();
         let (_, bytes) = &bundle.files[0];
-        use skrifa::MetadataProvider as _;
         let font = skrifa::FontRef::new(bytes).expect("subset parses");
         let map = font.charmap();
         assert!(map.map('4').is_some(), "digits ride the always-needed set");

@@ -233,9 +233,8 @@ fn select_optimizer_honors_the_config_flag_and_the_feature() {
     } else {
         // `expect_err` would require `Box<dyn SvgOptimizer>: Debug`; the
         // destructure pins the refusal without that bound.
-        let err = match enabled {
-            Err(e) => e,
-            Ok(_) => panic!("optimize without the feature must refuse (AST-SVG-002)"),
+        let Err(err) = enabled else {
+            panic!("optimize without the feature must refuse (AST-SVG-002)");
         };
         assert_eq!(code_of(&err), "AST-SVG-002");
         assert!(

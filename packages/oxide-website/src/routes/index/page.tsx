@@ -20,7 +20,7 @@ const features = [
 const ADAPTERS = [
   { id: 'react', label: 'React', logo: '/frameworks/react.png', note: 'Server Components, Suspense and streaming SSR via react-dom/server.', snippet: '// src/routes/blog/[slug]/page.tsx\nexport async function load({ params }) {\n  return { post: await getPost(params.slug) }\n}\n\nexport default function Post({ data }) {\n  return <article>{data.post.title}</article>\n}' },
   { id: 'vue', label: 'Vue', logo: '/frameworks/vue.png', note: 'Suspense and streaming via @vue/server-renderer.', snippet: '<!-- src/routes/blog/[slug]/page.vue -->\n<script setup lang="ts">\ndefineProps<{ data: { post: { title: string } } }>()\n</script>\n\n<template>\n  <article>{{ data.post.title }}</article>\n</template>' },
-  { id: 'svelte', label: 'Svelte', logo: '/frameworks/svelte.png', note: 'Streaming SSR via svelte/server.', snippet: '<!-- src/routes/blog/[slug]/page.svelte -->\n<script lang="ts">\n  export let data: { post: { title: string } }\n</script>\n\n<article>{data.post.title}</article>' },
+  { id: 'svelte', label: 'Svelte', logo: '/frameworks/svelte.png', note: 'Streaming SSR via svelte/server.', snippet: '<!-- src/routes/blog/[slug]/page.svelte -->\n<script lang="ts">\n  let { data }: { data: { post: { title: string } } } = $props()\n</script>\n\n<article>{data.post.title}</article>' },
   { id: 'solid', label: 'Solid', logo: '/frameworks/solid.png', note: 'Streaming SSR via @solidjs/web, native Suspense boundaries.', snippet: '// src/routes/blog/[slug]/page.tsx\nexport async function load({ params }) {\n  return { post: await getPost(params.slug) }\n}\n\nexport default function Post(props) {\n  return <article>{props.data.post.title}</article>\n}' }
 ];
 

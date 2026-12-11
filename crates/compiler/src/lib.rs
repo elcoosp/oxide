@@ -54,6 +54,10 @@ pub mod vue {
 pub mod svelte {
     pub use crate::native::svelte::*;
 }
+#[cfg(feature = "native-svelte-rsvelte")]
+pub mod svelte_rsvelte {
+    pub use crate::native::svelte_rsvelte::*;
+}
 #[cfg(feature = "native-react-compiler")]
 pub mod react_compiler {
     pub use crate::native::react_compiler::*;

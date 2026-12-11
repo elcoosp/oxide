@@ -37,7 +37,9 @@
 //! `native-solid` (the C02 dependency arm — Solid 2.0's official Oxc
 //! compiler core, `solidjs-compiler` git-pinned, see
 //! `docs/decisions/C02-solid-native.md`), `native-vue` (C03, `verter_core`),
-//! `native-svelte` (C04, `svelte-compiler`) and `native-react-compiler`
+//! `native-svelte` (C04, `svelte-compiler`) — mutually exclusive with
+//! `native-svelte-rsvelte` (C04 re-opened, rsvelte) — and
+//! `native-react-compiler`
 //! (C05, `oxc_react_compiler`). A default build compiles none of them:
 //! `auto` answers the Node pool for every framework and `native` refuses
 //! with [`native_err`], which is the C01 contract the TDD pins hold
@@ -56,6 +58,23 @@ pub mod react_compiler;
 pub mod solid;
 #[cfg(feature = "native-svelte")]
 pub mod svelte;
+#[cfg(feature = "native-svelte-rsvelte")]
+pub mod svelte_rsvelte;
+
+// C04 re-opened: the two Svelte engines are an A/B pair behind mutually
+// exclusive features — compiling both in would register two backends for
+// the same `(framework, ext)` and `pick` would silently take the first.
+#[cfg(all(feature = "native-svelte", feature = "native-svelte-rsvelte"))]
+compile_error!(
+    "native-svelte and native-svelte-rsvelte are mutually exclusive: enable only one Svelte backend"
+);
+
+/// The error code for a legacy-Svelte rejection by the rsvelte backend
+/// (`CMP-SVT-002`): the classified, pool-fallback-eligible-under-`auto`
+/// refusal. The precompile pass checks this code after a native compile
+/// error under [`Backend::Auto`] and routes the file to the Node pool;
+/// under [`Backend::Native`] it stays a hard failure.
+pub const LEGACY_SVELTE_ERROR_CODE: &str = "CMP-SVT-002";
 #[cfg(feature = "native-vue")]
 pub mod vue;
 use std::path::Path;
@@ -220,6 +239,7 @@ impl NativeRegistry {
             feature = "native-solid",
             feature = "native-vue",
             feature = "native-svelte",
+            feature = "native-svelte-rsvelte",
             feature = "native-react-compiler"
         )))]
         let _ = reg;
@@ -233,6 +253,10 @@ impl NativeRegistry {
         // §V2-C04: the Svelte compiler (svelte-compiler).
         #[cfg(feature = "native-svelte")]
         reg.register(Box::new(super::native::svelte::SvelteNative));
+        // C04 re-opened: the rsvelte-backed Svelte compiler (mutually
+        // exclusive with `native-svelte` — see the compile_error above).
+        #[cfg(feature = "native-svelte-rsvelte")]
+        reg.register(Box::new(super::native::svelte_rsvelte::SvelteRsvelteNative));
         // §V2-C05: the React Compiler port (oxc_react_compiler).
         #[cfg(feature = "native-react-compiler")]
         reg.register(Box::new(super::native::react_compiler::ReactCompilerNative));
@@ -420,6 +444,7 @@ mod tests {
         let expected = usize::from(cfg!(feature = "native-solid"))
             + usize::from(cfg!(feature = "native-vue"))
             + usize::from(cfg!(feature = "native-svelte"))
+            + usize::from(cfg!(feature = "native-svelte-rsvelte"))
             + usize::from(cfg!(feature = "native-react-compiler"));
         assert_eq!(reg.len(), expected, "the registry is the compiled-in set");
         assert_eq!(reg.report().len(), expected);

@@ -351,8 +351,8 @@ fn subset_core(font_bytes: &[u8], codepoints: &BTreeSet<u32>) -> Result<Option<V
     for cp in codepoints {
         if let Some(ch) = char::from_u32(*cp)
             && let Some(gid) = charmap.map(ch)
+            && let Ok(gid) = u16::try_from(gid.to_u32())
         {
-            let gid = gid.to_u32() as u16;
             glyphs.insert(gid);
             keep.push((*cp, gid));
         }
@@ -446,9 +446,13 @@ mod cmap_rewrite {
         let mut sub = Vec::with_capacity(length);
         sub.extend_from_slice(&12u16.to_be_bytes()); // format 12
         sub.extend_from_slice(&0u16.to_be_bytes()); // reserved
-        sub.extend_from_slice(&(length as u32).to_be_bytes());
+        sub.extend_from_slice(&u32::try_from(length).unwrap_or(u32::MAX).to_be_bytes());
         sub.extend_from_slice(&0u32.to_be_bytes()); // language
-        sub.extend_from_slice(&(groups.len() as u32).to_be_bytes());
+        sub.extend_from_slice(
+            &u32::try_from(groups.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
         for (start, end, start_gid) in groups {
             sub.extend_from_slice(&start.to_be_bytes());
             sub.extend_from_slice(&end.to_be_bytes());

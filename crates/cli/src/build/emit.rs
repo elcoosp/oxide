@@ -7,8 +7,8 @@
 //! stamps the build id (A04) into dist + the shells, records the demand graph
 //! + fingerprint, attests, GCs the artifact cache and prints the summary.
 
-use crate::*;
 use crate::emit_og_images;
+use crate::*;
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_emit(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
@@ -182,7 +182,9 @@ pub(crate) async fn phase_emit(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
     // S-09: Static OG image emission (build-time, cached)
     if cfg.og.enabled && cfg.og.static_prerender && !prerendered.is_empty() {
         let site_url = cfg.site_url.as_deref().unwrap_or("http://localhost:3000");
-        if let Err(e) = emit_og_images(rootp, dist, cfg, &prerendered, site_url, w) { outln!(w, "warn: [AST-OG-EMIT] {e:#}"); }
+        if let Err(e) = emit_og_images(rootp, dist, cfg, &prerendered, site_url, w) {
+            outln!(w, "warn: [AST-OG-EMIT] {e:#}");
+        }
     }
 
     let static_fallback = cfg.static_export.fallback.clone();

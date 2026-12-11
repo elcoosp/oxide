@@ -36,6 +36,107 @@ fn repo_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
+/// Byte ranges of inline test code: `#[cfg(test)] mod … { … }` blocks,
+/// `#[cfg(test)] fn …` helpers, and loose top-level `#[test] fn …` items
+/// (some crates keep those outside a test module). Blocks are brace
+/// matched, skipping string/char literals and comments so braces inside
+/// fixture text do not close the block early.
+fn cfg_test_mod_ranges(src: &str) -> Vec<(usize, usize)> {
+    let bytes = src.as_bytes();
+    let mut ranges = Vec::new();
+    let mut attrs: Vec<usize> = Vec::new();
+    for pat in ["#[cfg(test)]", "#[test]"] {
+        let mut from = 0usize;
+        while let Some(rel) = src[from..].find(pat) {
+            attrs.push(from + rel);
+            from += rel + pat.len();
+        }
+    }
+    attrs.sort_unstable();
+    for attr in attrs {
+        if ranges.iter().any(|&(lo, hi)| attr >= lo && attr < hi) {
+            continue;
+        }
+        let rest = &src[attr..];
+        let head = &rest[..rest.len().min(600)];
+        let kw = ["mod ", "fn "]
+            .iter()
+            .filter_map(|k| head.find(k).map(|at| (at, k.len())))
+            .min_by_key(|&(at, _)| at);
+        let Some((kw_at, kw_len)) = kw else {
+            continue;
+        };
+        let after_kw = attr + kw_at + kw_len;
+        let Some(brace_rel) = src[after_kw..].find('{') else {
+            continue;
+        };
+        // A `;`-terminated declaration (`mod tests;`) has no block.
+        if src[after_kw..after_kw + brace_rel].contains(';') {
+            continue;
+        }
+        let open = after_kw + brace_rel;
+        let mut depth = 0i32;
+        let mut i = open;
+        let mut end = bytes.len();
+        while i < bytes.len() {
+            // Char literal ('x', '\n', '"') — skip so a quoted brace or
+            // quote cannot confuse the match. Lifetimes ('a) do not match
+            // the closing-quote shape and fall through.
+            if bytes[i] == b'\''
+                && ((bytes.get(i + 2) == Some(&b'\''))
+                    || (bytes.get(i + 1) == Some(&b'\\') && bytes.get(i + 3) == Some(&b'\'')))
+            {
+                i += if bytes.get(i + 1) == Some(&b'\\') {
+                    4
+                } else {
+                    3
+                };
+                continue;
+            }
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' {
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'"' {
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                    i += 2;
+                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        ranges.push((attr, end));
+    }
+    ranges
+}
+
 /// Harvest the code-shaped string literals from production sources —
 /// the Rust-side twin of the spec's `rg 'OxideError|err("'` gate. Test
 /// code is excluded (fixture labels are not diagnostics): `tests/`
@@ -79,10 +180,17 @@ fn production_code_literals() -> Vec<(String, String)> {
                 let Ok(src) = std::fs::read_to_string(&path) else {
                     continue;
                 };
+                // Inline `#[cfg(test)] mod … { … }` blocks are test code
+                // wherever they sit in the file (e.g. `RT-POOL` fixture
+                // labels in oxide-fw-diagnostics' own test module) — their
+                // byte ranges are excluded from the harvest.
+                let excluded = cfg_test_mod_ranges(&src);
+                let in_excluded = |at: usize| excluded.iter().any(|&(lo, hi)| at >= lo && at < hi);
                 let bytes = src.as_bytes();
                 let mut i = 0;
                 while i < bytes.len() {
                     if bytes[i] == b'"'
+                        && !in_excluded(i)
                         && let Some(end) = src[i + 1..].find('"')
                     {
                         let body = &src[i + 1..i + 1 + end];
@@ -163,8 +271,11 @@ fn errors_page_lists_every_landed_code_with_its_message() {
 fn errors_page_marks_the_spec_only_codes() {
     let entries = parse_registry(oxide_fw_cli::docs_gen::ERRORS_TOML).expect("registry parses");
     let spec: Vec<&ErrorEntry> = entries.iter().filter(|e| e.spec_only).collect();
+    // CMP-NAT-001 landed with the native-compiler registry (`native_err`
+    // raises it), so the spec-only pin now rides BLD-409 — a code the
+    // spec defines whose work package has not landed.
     assert!(
-        spec.iter().any(|e| e.code == "CMP-NAT-001"),
+        spec.iter().any(|e| e.code == "BLD-409"),
         "the V2.K additions table's not-yet-landed codes are spec-only rows"
     );
     let page = ErrorsPage.render().expect("errors page renders");

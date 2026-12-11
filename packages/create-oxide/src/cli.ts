@@ -85,7 +85,7 @@ const props = defineProps<{ data: { message: string } }>()
   }
   if (framework === 'svelte') {
     return `<script>
-  export let data;
+  let { data } = $props();
 </script>
 
 <main>

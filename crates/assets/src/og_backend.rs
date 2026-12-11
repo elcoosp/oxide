@@ -47,11 +47,25 @@ pub trait OgBackend: Send + Sync {
     /// Render an OG image from a JSON element tree or HTML.
     /// The default implementation in `TakumiOgBackend` handles both the legacy
     /// JSON element tree format and HTML/CSS via `render_html`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AST-OG` when the backend cannot render the tree at the
+    /// requested size or encode the image.
     fn render(&self, tree: &Value, width: u32, height: u32) -> Result<Vec<u8>>;
-    
+
     /// Render from HTML/CSS string (optional, for backends that support it).
+    ///
+    /// # Errors
+    ///
+    /// The default implementation always returns `AST-OG` (HTML rendering
+    /// not supported by this backend); overriding backends return it when
+    /// parsing or rendering fails.
     fn render_html(&self, _html: &str) -> Result<Vec<u8>> {
-        Err(err("AST-OG", "HTML rendering not supported by this backend"))
+        Err(err(
+            "AST-OG",
+            "HTML rendering not supported by this backend",
+        ))
     }
 }
 
@@ -65,6 +79,7 @@ pub struct TakumiOgBackend {
 
 impl TakumiOgBackend {
     /// Create a new backend with the given configuration.
+    #[must_use]
     pub fn new(fonts: Arc<Fonts>, width: u32, height: u32, format: OutputFormat) -> Self {
         Self {
             fonts,
@@ -75,6 +90,10 @@ impl TakumiOgBackend {
     }
 
     /// Render using a pre-built Takumi node tree.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AST-OG` when takumi rendering or image encoding fails.
     pub fn render_node(&self, node: Node) -> Result<Vec<u8>> {
         let viewport = Viewport::new((self.width, self.height));
         let options = RenderOptions::builder()
@@ -83,7 +102,8 @@ impl TakumiOgBackend {
             .fonts(&self.fonts)
             .build();
 
-        let image = render(options).map_err(|e| err("AST-OG", format!("takumi render failed: {e}")))?;
+        let image =
+            render(options).map_err(|e| err("AST-OG", format!("takumi render failed: {e}")))?;
 
         let mut bytes = Vec::new();
         write_image(&image, &mut bytes, self.format)
@@ -93,6 +113,11 @@ impl TakumiOgBackend {
     }
 
     /// Render from HTML/CSS string via `from_html`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AST-OG` when the HTML parse, takumi render, or image
+    /// encoding fails.
     pub fn render_html(&self, html: &str) -> Result<Vec<u8>> {
         let viewport = Viewport::new((self.width, self.height));
         let options = FromHtmlOptions::default();
@@ -119,7 +144,7 @@ impl TakumiOgBackend {
 
 impl OgBackend for TakumiOgBackend {
     fn render(&self, tree: &serde_json::Value, width: u32, height: u32) -> Result<Vec<u8>> {
-        let node = json_to_node(tree)?;
+        let node = json_to_node(tree);
         let backend = TakumiOgBackend::new(self.fonts.clone(), width, height, self.format);
         backend.render_node(node)
     }
@@ -137,10 +162,7 @@ static FONT_REGISTRY: OnceLock<Arc<Fonts>> = OnceLock::new();
 /// Falls back to an embedded minimal font if no fonts are found.
 pub fn init_font_registry(project_root: &Path, font_paths: &[String]) -> Arc<Fonts> {
     FONT_REGISTRY
-        .get_or_init(|| {
-            let fonts = Arc::new(load_fonts(project_root, font_paths));
-            fonts
-        })
+        .get_or_init(|| Arc::new(load_fonts(project_root, font_paths)))
         .clone()
 }
 
@@ -184,9 +206,7 @@ fn load_fonts(project_root: &Path, font_paths: &[String]) -> Fonts {
     if !loaded_any {
         // Minimal Latin subset (ASCII 32-126) - this is a tiny placeholder
         // In production, users should provide real fonts via font_paths
-        let resource = FontResource::new(include_bytes!(
-            "../tests/fixtures/subset-fixture.ttf"
-        ));
+        let resource = FontResource::new(include_bytes!("../tests/fixtures/subset-fixture.ttf"));
         let _ = fonts.register(resource);
     }
 
@@ -199,13 +219,17 @@ fn load_fonts_from_dir(fonts: &mut Fonts, dir: &Path) -> bool {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_file() {
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                if matches!(ext.as_str(), "ttf" | "otf" | "woff" | "woff2") {
-                    if let Ok(bytes) = std::fs::read(&path) {
-                        let resource = FontResource::new(bytes);
-                        let _ = fonts.register(resource);
-                        loaded = true;
-                    }
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext.as_str(), "ttf" | "otf" | "woff" | "woff2")
+                    && let Ok(bytes) = std::fs::read(&path)
+                {
+                    let resource = FontResource::new(bytes);
+                    let _ = fonts.register(resource);
+                    loaded = true;
                 }
             }
         }
@@ -214,7 +238,7 @@ fn load_fonts_from_dir(fonts: &mut Fonts, dir: &Path) -> bool {
 }
 
 /// Convert the legacy JSON element tree to a Takumi Node tree.
-fn json_to_node(tree: &serde_json::Value) -> Result<Node> {
+fn json_to_node(tree: &serde_json::Value) -> Node {
     let bg_color = tree
         .get("background")
         .and_then(|v| v.as_str())
@@ -224,15 +248,15 @@ fn json_to_node(tree: &serde_json::Value) -> Result<Node> {
 
     if let Some(arr) = tree.get("children").and_then(|v| v.as_array()) {
         for child in arr {
-            if let Some(node) = json_element_to_node(child)? {
+            if let Some(node) = json_element_to_node(child) {
                 children.push(node);
             }
         }
     }
 
     // Wrap in a container with background
-    let bg = parse_color(bg_color).unwrap_or(Color::from_rgb(0x0A0A0A));
-    let container = Node::container(children).with_style(
+    let bg = parse_color(bg_color).unwrap_or(Color::from_rgb(0x0A_0A_0A));
+    Node::container(children).with_style(
         Style::default()
             .background_color(bg)
             .width(Length::Px(1200.0))
@@ -241,12 +265,10 @@ fn json_to_node(tree: &serde_json::Value) -> Result<Node> {
             .flex_direction(FlexDirection::Column)
             .align_items(AlignItems::FlexStart)
             .justify_content(JustifyContent::FlexStart),
-    );
-
-    Ok(container)
+    )
 }
 
-fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
+fn json_element_to_node(el: &serde_json::Value) -> Option<Node> {
     let kind = el.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let x = num(el, "x", 0.0);
     let y = num(el, "y", 0.0);
@@ -257,21 +279,21 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
             let h = num(el, "height", 0.0);
             let fill = el.get("fill").and_then(|v| v.as_str()).unwrap_or("#ffffff");
             let radius = num(el, "radius", 0.0);
-            let color = parse_color(fill).unwrap_or(Color::from_rgb(0xFFFFFF));
+            let color = parse_color(fill).unwrap_or(Color::from_rgb(0xFF_FFFF));
 
             let mut style = Style::default()
-                .width(Length::Px(w as f32))
-                .height(Length::Px(h as f32))
+                .width(Length::Px(w))
+                .height(Length::Px(h))
                 .background_color(color)
                 .position(Position::Absolute)
-                .left(Length::Px(x as f32))
-                .top(Length::Px(y as f32));
+                .left(Length::Px(x))
+                .top(Length::Px(y));
 
             if radius > 0.0 {
-                style = style.border_radius(BorderRadius::from(radius as f32));
+                style = style.border_radius(BorderRadius::from(radius));
             }
 
-            Ok(Some(Node::container(vec![]).with_style(style)))
+            Some(Node::container(vec![]).with_style(style))
         }
         "text" => {
             let text = el.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -283,19 +305,19 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
             let weight = el
                 .get("font_weight")
                 .and_then(serde_json::Value::as_u64)
-                .unwrap_or(400) as u16;
+                .unwrap_or(400);
+            let weight = u16::try_from(weight).unwrap_or(400);
             let fill = el.get("fill").and_then(|v| v.as_str()).unwrap_or("#ffffff");
             let anchor = el
                 .get("text_anchor")
                 .and_then(|v| v.as_str())
                 .unwrap_or("start");
 
-            let color = parse_color(fill).unwrap_or(Color::from_rgb(0xFFFFFF));
+            let color = parse_color(fill).unwrap_or(Color::from_rgb(0xFF_FFFF));
             let font_weight = match weight {
                 100 => FontWeight::from(100.0),
                 200 => FontWeight::from(200.0),
                 300 => FontWeight::from(300.0),
-                400 => FontWeight::from(400.0),
                 500 => FontWeight::from(500.0),
                 600 => FontWeight::from(600.0),
                 700 => FontWeight::from(700.0),
@@ -311,16 +333,16 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
             };
 
             let style = Style::default()
-                .font_size(Length::Px(size as f32))
+                .font_size(Length::Px(size))
                 .font_family(FontFamily::from_names(vec![family.to_string()]))
                 .font_weight(font_weight)
                 .color(color)
                 .text_align(text_align)
                 .position(Position::Absolute)
-                .left(Length::Px(x as f32))
-                .top(Length::Px(y as f32));
+                .left(Length::Px(x))
+                .top(Length::Px(y));
 
-            Ok(Some(Node::text(text).with_style(style)))
+            Some(Node::text(text).with_style(style))
         }
         "image" => {
             let w = num(el, "width", 0.0);
@@ -328,7 +350,7 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
             let href = el.get("href").and_then(|v| v.as_str()).unwrap_or("");
 
             if href.is_empty() {
-                return Ok(None);
+                return None;
             }
 
             let image_data = if let Some(b64) = href.strip_prefix("data:image/") {
@@ -338,10 +360,10 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
                     if let Ok(bytes) = general_purpose::STANDARD.decode(data) {
                         ImageData::from(bytes)
                     } else {
-                        return Ok(None);
+                        return None;
                     }
                 } else {
-                    return Ok(None);
+                    return None;
                 }
             } else {
                 // External URL - Takumi will fetch it if font-face feature is on
@@ -349,21 +371,26 @@ fn json_element_to_node(el: &serde_json::Value) -> Result<Option<Node>> {
             };
 
             let style = Style::default()
-                .width(Length::Px(w as f32))
-                .height(Length::Px(h as f32))
+                .width(Length::Px(w))
+                .height(Length::Px(h))
                 .position(Position::Absolute)
-                .left(Length::Px(x as f32))
-                .top(Length::Px(y as f32));
+                .left(Length::Px(x))
+                .top(Length::Px(y));
 
-            Ok(Some(Node::image(image_data).with_style(style)))
+            Some(Node::image(image_data).with_style(style))
         }
-        _ => Ok(None), // additive: unknown types are ignored
+        _ => None, // additive: unknown types are ignored
     }
 }
 
-fn num(el: &serde_json::Value, key: &str, default: f64) -> f64 {
+fn num(el: &serde_json::Value, key: &str, default: f32) -> f32 {
+    // Parse via the decimal text (the oxide-fw-dev cast-avoidance shape):
+    // a direct f64->f32 `as` cast is what clippy's float-cast lints refuse,
+    // and every JSON number here is a short pixel dimension, so the
+    // f64->text->f32 round trip is exact for realistic inputs.
     el.get(key)
         .and_then(serde_json::Value::as_f64)
+        .and_then(|v| v.to_string().parse::<f32>().ok())
         .unwrap_or(default)
 }
 
@@ -375,13 +402,17 @@ fn parse_color(s: &str) -> Option<Color> {
                 let r = u8::from_str_radix(&hex[0..1].repeat(2), 16).ok()?;
                 let g = u8::from_str_radix(&hex[1..2].repeat(2), 16).ok()?;
                 let b = u8::from_str_radix(&hex[2..3].repeat(2), 16).ok()?;
-                Some(Color::from_rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
+                Some(Color::from_rgb(
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+                ))
             }
             6 => {
                 let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
                 let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
                 let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-                Some(Color::from_rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
+                Some(Color::from_rgb(
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+                ))
             }
             8 => {
                 let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -389,28 +420,34 @@ fn parse_color(s: &str) -> Option<Color> {
                 let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
                 let _a = u8::from_str_radix(&hex[6..8], 16).ok()?;
                 // Color doesn't support alpha in from_rgb, so we ignore alpha for now
-                Some(Color::from_rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
+                Some(Color::from_rgb(
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+                ))
             }
             _ => None,
         }
     } else if let Some(rgb) = s.strip_prefix("rgb(").and_then(|s| s.strip_suffix(')')) {
-        let parts: Vec<&str> = rgb.split(',').map(|s| s.trim()).collect();
+        let parts: Vec<&str> = rgb.split(',').map(str::trim).collect();
         if parts.len() == 3 {
             let r = parts[0].parse::<u8>().ok()?;
             let g = parts[1].parse::<u8>().ok()?;
             let b = parts[2].parse::<u8>().ok()?;
-            Some(Color::from_rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
+            Some(Color::from_rgb(
+                (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+            ))
         } else {
             None
         }
     } else if let Some(rgba) = s.strip_prefix("rgba(").and_then(|s| s.strip_suffix(')')) {
-        let parts: Vec<&str> = rgba.split(',').map(|s| s.trim()).collect();
+        let parts: Vec<&str> = rgba.split(',').map(str::trim).collect();
         if parts.len() == 4 {
             let r = parts[0].parse::<u8>().ok()?;
             let g = parts[1].parse::<u8>().ok()?;
             let b = parts[2].parse::<u8>().ok()?;
             // Alpha is ignored as Color::from_rgb doesn't support it
-            Some(Color::from_rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
+            Some(Color::from_rgb(
+                (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
+            ))
         } else {
             None
         }
@@ -425,22 +462,55 @@ fn parse_color(s: &str) -> Option<Color> {
     }
 }
 
+/// Inputs to [`compute_og_cache_key`] (bundled: the field count runs past
+/// clippy's argument budget, and the grouping reads better at call sites).
+pub struct OgCacheKeyInput<'a> {
+    /// Page title.
+    pub title: &'a str,
+    /// Page description.
+    pub description: &'a str,
+    /// Page locale.
+    pub locale: &'a str,
+    /// Route path the card is generated for.
+    pub url_path: &'a str,
+    /// Optional brand name.
+    pub brand_name: Option<&'a str>,
+    /// Accent color.
+    pub accent_color: &'a str,
+    /// Background color.
+    pub background: &'a str,
+    /// Foreground color.
+    pub foreground: &'a str,
+    /// Optional custom template HTML.
+    pub template_html: Option<&'a str>,
+    /// Card width in px.
+    pub width: u32,
+    /// Card height in px.
+    pub height: u32,
+    /// Output format (`png` / `webp`).
+    pub format: &'a str,
+    /// Font files the card renders with.
+    pub font_files: &'a [PathBuf],
+}
+
 /// Compute a BLAKE3 hash for cache keying.
-pub fn compute_og_cache_key(
-    title: &str,
-    description: &str,
-    locale: &str,
-    url_path: &str,
-    brand_name: Option<&str>,
-    accent_color: &str,
-    background: &str,
-    foreground: &str,
-    template_html: Option<&str>,
-    width: u32,
-    height: u32,
-    format: &str,
-    font_files: &[PathBuf],
-) -> String {
+#[must_use]
+pub fn compute_og_cache_key(input: &OgCacheKeyInput<'_>) -> String {
+    let OgCacheKeyInput {
+        title,
+        description,
+        locale,
+        url_path,
+        brand_name,
+        accent_color,
+        background,
+        foreground,
+        template_html,
+        width,
+        height,
+        format,
+        font_files,
+    } = *input;
     let mut hasher = Hasher::new();
     hasher.update(title.as_bytes());
     hasher.update(b"\0");
@@ -488,16 +558,22 @@ mod tests {
 
     #[test]
     fn test_parse_color_hex() {
-        assert_eq!(parse_color("#ffffff"), Some(Color::from_rgb(0xFFFFFF)));
-        assert_eq!(parse_color("#000000"), Some(Color::from_rgb(0x000000)));
-        assert_eq!(parse_color("#ff0000"), Some(Color::from_rgb(0xFF0000)));
-        assert_eq!(parse_color("#f00"), Some(Color::from_rgb(0xFF0000)));
+        assert_eq!(parse_color("#ffffff"), Some(Color::from_rgb(0xFF_FFFF)));
+        assert_eq!(parse_color("#000000"), Some(Color::from_rgb(0x0000_0000)));
+        assert_eq!(parse_color("#ff0000"), Some(Color::from_rgb(0x00FF_0000)));
+        assert_eq!(parse_color("#f00"), Some(Color::from_rgb(0x00FF_0000)));
     }
 
     #[test]
     fn test_parse_color_rgb() {
-        assert_eq!(parse_color("rgb(255, 0, 0)"), Some(Color::from_rgb(0xFF0000)));
-        assert_eq!(parse_color("rgba(255, 0, 0, 0.5)"), Some(Color::from_rgb(0xFF0000)));
+        assert_eq!(
+            parse_color("rgb(255, 0, 0)"),
+            Some(Color::from_rgb(0x00FF_0000))
+        );
+        assert_eq!(
+            parse_color("rgba(255, 0, 0, 0.5)"),
+            Some(Color::from_rgb(0x00FF_0000))
+        );
     }
 
     #[test]
@@ -509,55 +585,57 @@ mod tests {
                 {"type": "text", "x": 40, "y": 200, "text": "Hello & <world>", "font_size": 72, "fill": "#ffffff"}
             ]
         });
-        let node = json_to_node(&tree).unwrap();
+        let node = json_to_node(&tree);
         // Just verify it builds without panic
         assert!(matches!(node.kind, NodeKind::Container { children: _ }));
     }
 
     #[test]
     fn test_compute_og_cache_key_deterministic() {
-        let key1 = compute_og_cache_key(
-            "Test Title",
-            "Test Description",
-            "en",
-            "/test",
-            Some("Brand"),
-            "#1D4ED8",
-            "#F8FAFC",
-            "#0F172A",
-            None,
-            1200,
-            630,
-            "png",
-            &[],
-        );
-        let key2 = compute_og_cache_key(
-            "Test Title",
-            "Test Description",
-            "en",
-            "/test",
-            Some("Brand"),
-            "#1D4ED8",
-            "#F8FAFC",
-            "#0F172A",
-            None,
-            1200,
-            630,
-            "png",
-            &[],
-        );
+        let input = OgCacheKeyInput {
+            title: "Test Title",
+            description: "Test Description",
+            locale: "en",
+            url_path: "/test",
+            brand_name: Some("Brand"),
+            accent_color: "#1D4ED8",
+            background: "#F8FAFC",
+            foreground: "#0F172A",
+            template_html: None,
+            width: 1200,
+            height: 630,
+            format: "png",
+            font_files: &[],
+        };
+        let key1 = compute_og_cache_key(&input);
+        let key2 = compute_og_cache_key(&input);
         assert_eq!(key1, key2);
         assert_eq!(key1.len(), 64); // BLAKE3 hex is 64 chars
     }
 
     #[test]
     fn test_compute_og_cache_key_changes_with_input() {
-        let key1 = compute_og_cache_key(
-            "Title A", "Desc", "en", "/", None, "#1D4ED8", "#F8FAFC", "#0F172A", None, 1200, 630, "png", &[]
-        );
-        let key2 = compute_og_cache_key(
-            "Title B", "Desc", "en", "/", None, "#1D4ED8", "#F8FAFC", "#0F172A", None, 1200, 630, "png", &[]
-        );
+        let base = OgCacheKeyInput {
+            title: "Title A",
+            description: "Desc",
+            locale: "en",
+            url_path: "/",
+            brand_name: None,
+            accent_color: "#1D4ED8",
+            background: "#F8FAFC",
+            foreground: "#0F172A",
+            template_html: None,
+            width: 1200,
+            height: 630,
+            format: "png",
+            font_files: &[],
+        };
+        let key1 = compute_og_cache_key(&base);
+        let changed = OgCacheKeyInput {
+            title: "Title B",
+            ..base
+        };
+        let key2 = compute_og_cache_key(&changed);
         assert_ne!(key1, key2);
     }
 }

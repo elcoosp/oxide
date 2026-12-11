@@ -779,8 +779,8 @@ const CLIENT_SOURCE_EXTS: &[&str] = &[
 /// assets), not the prebundle.
 const NON_MODULE_EXTS: &[&str] = &[
     "css", "scss", "sass", "less", "styl", "png", "jpg", "jpeg", "gif", "svg", "webp", "avif",
-    "ico", "woff", "woff2", "ttf", "otf", "eot", "mp4", "webm", "ogg", "mp3", "wav", "pdf",
-    "txt", "md", "json", "wasm", "node", "map",
+    "ico", "woff", "woff2", "ttf", "otf", "eot", "mp4", "webm", "ogg", "mp3", "wav", "pdf", "txt",
+    "md", "json", "wasm", "node", "map",
 ];
 
 /// Server-only route files must never reach the browser — same rule as the
@@ -1423,7 +1423,10 @@ pub fn handle_esm_request(state: &EsmDevState, req: &OxideRequest) -> Option<Esm
 fn resolve_src_rel(src_root: &std::path::Path, rel_path: &str) -> Option<String> {
     // Never let a `..` escape the src tree.
     let rel = std::path::Path::new(rel_path);
-    if rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+    if rel
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return None;
     }
     let base = src_root.join(rel);
@@ -1463,8 +1466,8 @@ fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
     // serve sees the extension. An unresolvable path keeps its spelling
     // and its usual 404; the `.server.`/CSS guards below still see the
     // resolved extension.
-    let rel_path = resolve_src_rel(&state.root.join("src"), rel_path)
-        .unwrap_or_else(|| rel_path.to_string());
+    let rel_path =
+        resolve_src_rel(&state.root.join("src"), rel_path).unwrap_or_else(|| rel_path.to_string());
     let rel_path = rel_path.as_str();
     // Refuse `.server.*`: those import `node:*` builtins that cannot run in a
     // browser. Serving them would hand arbitrary code filesystem access.
@@ -1949,12 +1952,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src/lib");
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("env.ts"), "export const studioHref = (p: string) => p;\n").unwrap();
+        std::fs::write(
+            src.join("env.ts"),
+            "export const studioHref = (p: string) => p;\n",
+        )
+        .unwrap();
         let map = BTreeMap::new();
         let code = "import { studioHref } from '../lib/env';\nconsole.log(studioHref);\n";
-        let out = rewrite_imports(code, &map, Some("islands/hero-3d.tsx"), Some(&tmp.path().join("src")));
-        assert!(out.contains("/src/lib/env.ts?t="), "extensionless import not resolved: {out}");
-        assert!(!out.contains("'../lib/env'"), "extensionless import survived: {out}");
+        let out = rewrite_imports(
+            code,
+            &map,
+            Some("islands/hero-3d.tsx"),
+            Some(&tmp.path().join("src")),
+        );
+        assert!(
+            out.contains("/src/lib/env.ts?t="),
+            "extensionless import not resolved: {out}"
+        );
+        assert!(
+            !out.contains("'../lib/env'"),
+            "extensionless import survived: {out}"
+        );
     }
 
     #[test]
@@ -1962,8 +1980,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let map = BTreeMap::new();
         let code = "import { x } from '../lib/nope';\nconsole.log(x);\n";
-        let out = rewrite_imports(code, &map, Some("islands/hero-3d.tsx"), Some(&tmp.path().join("src")));
-        assert!(out.contains("'../lib/nope'"), "missing extensionless import was rewritten: {out}");
+        let out = rewrite_imports(
+            code,
+            &map,
+            Some("islands/hero-3d.tsx"),
+            Some(&tmp.path().join("src")),
+        );
+        assert!(
+            out.contains("'../lib/nope'"),
+            "missing extensionless import was rewritten: {out}"
+        );
     }
 
     #[test]
@@ -1981,7 +2007,6 @@ mod tests {
         assert_eq!(lang_for("a.ts"), "ts");
         assert_eq!(lang_for("a.mjs"), "js");
     }
-
 }
 
 #[cfg(test)]
@@ -2087,7 +2112,11 @@ mod integration_tests {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src/lib");
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("env.ts"), "export const studioHref = (p: string) => p;\n").unwrap();
+        std::fs::write(
+            src.join("env.ts"),
+            "export const studioHref = (p: string) => p;\n",
+        )
+        .unwrap();
         let s = state(tmp.path());
         let resp = serve_source_file(&s, "lib/env");
         assert_eq!(resp.status, 200, "expected 200, got {}", resp.status);
@@ -2098,7 +2127,11 @@ mod integration_tests {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src/components/interior");
         std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(src.join("index.tsx"), "export const SegmentedControl = () => null;\n").unwrap();
+        std::fs::write(
+            src.join("index.tsx"),
+            "export const SegmentedControl = () => null;\n",
+        )
+        .unwrap();
         let s = state(tmp.path());
         let resp = serve_source_file(&s, "components/interior");
         assert_eq!(resp.status, 200, "expected 200, got {}", resp.status);
@@ -2262,8 +2295,7 @@ mod integration_tests {
         let src = root.join("src");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("a.ts"), "import 'three';\nimport 'react';\n").unwrap();
-        let list =
-            effective_prebundle_list(root, "src/routes", "vue", &["react".to_string()]);
+        let list = effective_prebundle_list(root, "src/routes", "vue", &["react".to_string()]);
         assert_eq!(list.first().map(String::as_str), Some("react"));
         assert!(list.contains(&"vue".to_string()));
         assert!(list.contains(&"three".to_string()));

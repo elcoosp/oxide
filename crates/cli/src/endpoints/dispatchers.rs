@@ -95,7 +95,12 @@ impl oxide_fw_server::OgEndpointBackend for TakumiOgBackendImpl {
         height: u32,
     ) -> std::result::Result<Vec<u8>, String> {
         use oxide_fw_assets::{OgBackend as _, TakumiOgBackend};
-        let backend = TakumiOgBackend::new(self.fonts.clone(), width, height, takumi::prelude::OutputFormat::Png);
+        let backend = TakumiOgBackend::new(
+            self.fonts.clone(),
+            width,
+            height,
+            takumi::prelude::OutputFormat::Png,
+        );
         backend
             .render(tree, width, height)
             .map_err(|e| format!("{} {}", e.0.code, e.0.message))

@@ -9,7 +9,7 @@
 //! and the per-WP acceptance runs execute it:
 //!
 //! ```text
-//! cargo build --release -p oxide-fw-cli --features native-solid,native-vue,native-svelte,native-react-compiler
+//! cargo build --release -p oxide-fw-cli --features native-solid,native-vue,native-svelte-rsvelte,native-react-compiler
 //! cargo test -p oxide-fw-compiler --test compiler_equiv_tdd -- --ignored
 //! scripts/compiler-equiv.sh solid
 //! scripts/compiler-equiv.sh vue

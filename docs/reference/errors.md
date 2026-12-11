@@ -33,6 +33,8 @@ Every stable diagnostic code the tool can emit (Appendix V2.K). Generated from `
 | `AST-JOBS` | the image encoder panicked: {join} | inspect the encoder diagnostic; the next request retries the encode |
 | `AST-LIV-001` | a route opts into `live: true` but target `{}` does not support live loaders (§18 capability matrix) | Use `live.transport: 'poll'` or change target |
 | `AST-OG` | usvg parse failed: {e} | — |
+| `AST-OG-001` | OG static prerender on target `{}` unexpectedly degraded | Report this as a bug in the capability matrix |
+| `AST-OG-EMIT` | failed to generate OG image for route `{route_id}`: {error} | Inspect the OG generation error (site URL, template, fonts) and rebuild |
 | `AST-QUERY` | asset specifier must be a non-empty path optionally followed by `?query` | — |
 | `AST-REF` | collection `{}` entry `{}` links to `{target}` but no entry with slug `{stem}` exists | — |
 | `AST-SCH` | collection `{}` entry `{}` has no frontmatter; external schema requires content | — |
@@ -104,6 +106,7 @@ Every stable diagnostic code the tool can emit (Appendix V2.K). Generated from `
 | `CMP-SECRET` | `process.env.{name}` is read in client module `{}`;                          this would ship the secret to the browser. Move the                          read to a server module or rename to `PUBLIC_{name}`. | — |
 | `CMP-SOL-001` | native solid compile failed for `{}`: {detail} | set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool |
 | `CMP-SVT-001` | native svelte compile failed for `{}`: {message} ({code}) | set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool |
+| `CMP-SVT-002` | native svelte compile failed for `{}`: legacy Svelte syntax is not supported by the rsvelte backend: {message} ({code}) | set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool |
 | `CMP-VUE-001` | native vue compile failed for `{}`: {detail} | set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool |
 | `CONTENT-TYPEGEN` | mkdir {}: {e} | — |
 | `DEP-BUILDID` | the deploy build id `{}` must be non-empty lowercase hex (the A04 shape) | — |
@@ -185,6 +188,7 @@ Every stable diagnostic code the tool can emit (Appendix V2.K). Generated from `
 | `JSH-TOOLING` | task join failed: {e} | — |
 | `JSH-V8` | tokio rt: {e} | — |
 | `JSH-V8KIND` | V8 backend incompatible with the server code (JSH-V8KIND) | — |
+| `MIG-CONFIG` | automatic config migration could not map a config key in `{file}`: {error}; the key stays pending | Map the key by hand, or re-run `oxide migrate` after fixing the config file |
 | `MIG-DETECT` | no migratable framework detected in {root} (the signature surface: package.json dependency names, next.config.*, nuxt.config.*, svelte.config.js with `kit`) | Point `oxide migrate` at the project root, or migrate by hand — supported: sveltekit, next, nuxt, vite |
 | `MIG-IO` | {what}: {e} | Check the path's permissions and re-run `oxide migrate` |
 | `MIG-TARGET` | rename target {to} already exists; the migration would overwrite it | Resolve the collision (the source is {from}), or apply in a clean git tree |

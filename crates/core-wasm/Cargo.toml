@@ -22,7 +22,10 @@ oxide-fw-odf = { workspace = true }
 # and a `:name{regex}` constraint matches as a superset) — keeps the wasm
 # under the 400 KB gzip budget. The host workspace build still unifies the
 # features on via the CLI/server.
-oxide-fw-router = { workspace = true, default-features = false }
+# Path-written (not workspace-inherited): cargo 1.98 refuses a
+# `default-features` override on an inherited dependency — this spelling
+# parses on every toolchain the workspace declares support for.
+oxide-fw-router = { path = "../router", default-features = false }
 oxide-fw-edge-primitives = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

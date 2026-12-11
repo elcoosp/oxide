@@ -96,6 +96,10 @@ Start the production server (binary target, §12)
 | `cache_plane_mount = true` |  |
 | `cache_plane_mount = false` |  |
 | `--generation <GEN>` | V2-F10 step 4: boot a RETAINED generation — `previous` or a build id (the copies the build's emit tail keeps under `.oxide/generations/<id>/dist`). The named generation is swapped into `dist/` before the boot (the rollback swap, no rebuild), so the server serves the old build's bytes |
+| `--watch-dist <WATCH_DIST>` | V2-F10 step 1 (the second trigger): poll the served `dist/` for a rebuilt build id and promote it without a SIGHUP — the deploy story where a build lands on disk while the serve runs. The previous generation stays accepted for its `deploy.skewWindow`; the promote runs through the same core the SIGHUP handler runs |
+| `watch_dist = true` |  |
+| `watch_dist = false` |  |
+| `--releases <STORE>` | The F11 `releases/` layout boot: serve a deployed `dir:` store (§V2-F11) — the `current` pointer's build id resolves to its `releases/<id>/` prefix plus the immutable `assets/`/`_oxide/` trees at the store root, materialized into a dist view and repointed before the boot (the rollback swap, no rebuild). Mutually exclusive with `--generation` (both repoint dist/) |
 
 ### `oxide preview`
 

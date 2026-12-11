@@ -155,12 +155,8 @@ fn the_svg_pipeline_preserves_the_referenced_ids() {
 
     // The optimizer-selection seam answers for both build shapes — the
     // disabled arm is the identity, wired without the optional backend.
-    let optimizer = select_optimizer(false).expect("the identity selects");
-    assert_eq!(
-        optimizer.id(),
-        "identity",
-        "the disabled arm is the identity"
-    );
+    let opt = select_optimizer(false).expect("the identity selects");
+    assert_eq!(opt.id(), "identity", "the disabled arm is the identity");
 }
 
 /// A scanned collection feeds the reference checker: the entries the

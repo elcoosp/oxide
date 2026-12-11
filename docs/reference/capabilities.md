@@ -7,20 +7,20 @@ Drift gate: crates/cli/tests/docs_tdd.rs -->
 What each deploy target honours for every capability (spec §18). `F` full · `D` degraded (the reason is in the table below) · `U` unsupported — the §18 refusal rule fails the build at packaging time.
 Generated from `oxide_fw_adapters::capability_markdown_table()`; the crate README embeds the same bytes.
 
-| target | l0-cache | isr | sockets | image-optimization | native-rules | snapshots | tls | live | mixed-islands | resume | skew | delta-deploy | rust-fns | search | offline | brownout | permissions | attestation |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| binary | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
-| node | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F |
-| static | D | U | U | D | D | U | U | U | F | U | D | F | U | D | F | U | U | F |
-| docker | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
-| cloudflare | D | D | U | U | F | U | F | U | D | U | D | D | U | U | F | U | U | F |
-| cloudflare-pages | D | D | U | U | F | U | F | U | D | U | D | D | U | U | F | U | U | F |
-| lambda | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F |
-| vercel | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F |
-| vercel-functions | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F |
-| netlify | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F |
-| deno | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F |
-| bun | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F |
+| target | l0-cache | isr | sockets | image-optimization | native-rules | snapshots | tls | live | mixed-islands | resume | skew | delta-deploy | rust-fns | search | offline | brownout | permissions | attestation | og-static-prerender |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| binary | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
+| node | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F | F |
+| static | D | U | U | D | D | U | U | U | F | U | D | F | U | D | F | U | U | F | F |
+| docker | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F | F |
+| cloudflare | D | D | U | U | F | U | F | U | D | U | D | D | U | U | F | U | U | F | F |
+| cloudflare-pages | D | D | U | U | F | U | F | U | D | U | D | D | U | U | F | U | U | F | F |
+| lambda | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F | F |
+| vercel | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F | F |
+| vercel-functions | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F | F |
+| netlify | D | D | U | D | F | D | U | D | F | U | D | D | U | D | F | U | U | F | F |
+| deno | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F | F |
+| bun | F | F | F | F | F | D | F | F | F | F | D | D | U | D | F | D | D | F | F |
 
 ## Degraded cells
 

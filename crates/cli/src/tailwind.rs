@@ -198,9 +198,9 @@ fn resolve_node_modules_link(from_dir: &Path, name: &str) -> Option<PathBuf> {
 /// installed registry package (typically under `node_modules/.pnpm/...`),
 /// not a source checkout a link points at.
 fn is_inside_node_modules(path: &Path) -> bool {
-    path.components().any(|c| {
-        matches!(c, std::path::Component::Normal(s) if s.to_string_lossy() == "node_modules")
-    })
+    path.components().any(
+        |c| matches!(c, std::path::Component::Normal(s) if s.to_string_lossy() == "node_modules"),
+    )
 }
 
 /// Walk up from `dir` to the workspace root: the nearest ancestor holding
@@ -539,13 +539,20 @@ mod tests {
         let map = obj.as_object_mut().expect("json object");
         let mut deps_obj = serde_json::Map::new();
         for (n, s) in deps {
-            deps_obj.insert((*n).to_string(), serde_json::Value::String((*s).to_string()));
+            deps_obj.insert(
+                (*n).to_string(),
+                serde_json::Value::String((*s).to_string()),
+            );
         }
         map.insert(
             "dependencies".to_string(),
             serde_json::Value::Object(deps_obj),
         );
-        std::fs::write(dir.join("package.json"), serde_json::to_string(&obj).unwrap()).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            serde_json::to_string(&obj).unwrap(),
+        )
+        .unwrap();
     }
 
     /// Fixture workspace: `apps/site` depends on `@acme/ui` (`workspace:*`)
@@ -666,8 +673,11 @@ mod tests {
         use oxide_fw_jshost::JsHost as _;
         let (_tmp, project, ui, _other) = linked_fixture(true);
         std::fs::create_dir_all(project.join("src/styles")).unwrap();
-        std::fs::write(project.join("src/styles/app.css"), "@import \"tailwindcss\";\n")
-            .unwrap();
+        std::fs::write(
+            project.join("src/styles/app.css"),
+            "@import \"tailwindcss\";\n",
+        )
+        .unwrap();
         std::fs::write(
             project.join("src/page.tsx"),
             "export default function Page() { return <main className=\"flex\">x</main>; }\n",
@@ -699,9 +709,7 @@ mod tests {
                             .map(|arr| {
                                 arr.iter()
                                     .filter_map(|s| {
-                                        s.get("base")
-                                            .and_then(|b| b.as_str())
-                                            .map(str::to_string)
+                                        s.get("base").and_then(|b| b.as_str()).map(str::to_string)
                                     })
                                     .collect()
                             })
@@ -710,14 +718,18 @@ mod tests {
                     let body =
                         serde_json::to_vec(&serde_json::json!(["flex", "col-start-1", "sr-only"]))
                             .unwrap();
-                    Ok(oxide_fw_jshost::CallStream::Complete(bytes::Bytes::from(body)))
+                    Ok(oxide_fw_jshost::CallStream::Complete(bytes::Bytes::from(
+                        body,
+                    )))
                 }
                 "build" => {
                     let body = serde_json::to_vec(&serde_json::json!({
                         "css": ".flex{display:flex}.col-start-1{grid-column-start:1}.sr-only{position:absolute}",
                     }))
                     .unwrap();
-                    Ok(oxide_fw_jshost::CallStream::Complete(bytes::Bytes::from(body)))
+                    Ok(oxide_fw_jshost::CallStream::Complete(bytes::Bytes::from(
+                        body,
+                    )))
                 }
                 other => Err(oxide_fw_jshost::err(
                     "JSH-TOOLING",

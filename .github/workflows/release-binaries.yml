@@ -69,11 +69,11 @@ jobs:
 
       - name: Build (cross)
         if: matrix.cross
-        run: cross build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search
+        run: cross build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search,native-svelte-rsvelte
 
       - name: Build (native)
         if: ${{ !matrix.cross }}
-        run: cargo build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search
+        run: cargo build --release --target ${{ matrix.target }} -p oxide-fw-cli --features search,native-svelte-rsvelte
 
       - name: Stage binary
         shell: bash

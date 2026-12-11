@@ -1103,7 +1103,8 @@ pub(crate) async fn cmd_dev(
                 }
                 if let Some(hub) = started.hmr.as_ref() {
                     hub.publish(&oxide_fw_dev::HmrMessage::FullReload {
-                        reason: "OG JSX component changed — OG images will be regenerated".to_string(),
+                        reason: "OG JSX component changed — OG images will be regenerated"
+                            .to_string(),
                     });
                 }
             }

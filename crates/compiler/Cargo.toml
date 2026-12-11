@@ -44,6 +44,7 @@ verter_core = { workspace = true, optional = true }
 # hands the backend source text and takes emitted text back).
 oxc_allocator_0_117 = { package = "oxc_allocator", version = "0.117.0", optional = true }
 svelte-compiler = { workspace = true, optional = true }
+rsvelte_svelte_compile = { workspace = true, optional = true }
 oxc_react_compiler = { workspace = true, optional = true }
 # V2-C05: the oxc 0.143 stack oxc_react_compiler's API is typed against.
 # The workspace itself pins oxc 0.155; these are the SAME crates at the
@@ -86,6 +87,12 @@ native-vue = ["dep:verter_core", "dep:oxc_allocator_0_117"]
 # V2-C04 (§V2-C04): the native Svelte compiler (svelte-compiler 0.1.4,
 # crates.io latest).
 native-svelte = ["dep:svelte-compiler"]
+# C04 re-opened: the rsvelte-backed Svelte compiler (git-pinned
+# baseballyama/rsvelte, see the workspace dependency note). Mutually
+# exclusive with `native-svelte` — enabling both is a compile error in
+# `native/mod.rs`. Off the MSRV job's path today: rsvelte pins toolchain
+# 1.100.0 upstream while the workspace MSRV is 1.98.
+native-svelte-rsvelte = ["dep:rsvelte_svelte_compile"]
 # V2-C05 (§V2-C05): the React Compiler port (oxc_react_compiler 0.143.0).
 # The crate rides its own oxc 0.143 stack — the `*143` aliases below are
 # the package-renamed pins the seam parses with (string in, string out;

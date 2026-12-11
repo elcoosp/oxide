@@ -433,7 +433,10 @@ fn parse_object_body(body: &str) -> Option<Value> {
             '[' if !in_single && !in_double && !in_template => depth += 1,
             ']' if !in_single && !in_double && !in_template => depth -= 1,
             ':' if depth == 0 && !in_single && !in_double && !in_template && in_key => {
-                key = body[key_start?..i].trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+                key = body[key_start?..i]
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .to_string();
                 in_key = false;
                 value_start = i + 1;
             }
@@ -1072,7 +1075,7 @@ export default defineConfig({ adapter: 'binary', dynamicField: note })
         // fallback's *semantics*: it produces a value only when a factory
         // appears after `framework:`. The test documents current behavior;
         // over time a stricter scan should reject strings/comments too.
-// For now, accept either None (stricter) or Some (current).
+        // For now, accept either None (stricter) or Some (current).
         let _ = extract(src);
     }
 

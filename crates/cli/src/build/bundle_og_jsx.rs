@@ -4,7 +4,7 @@
 //! that can be evaluated in a Node.js worker to render the component to HTML.
 
 use crate::*;
-use oxide_fw_bundler::{BundleOptions, BundleEnv, RolldownBundler, Bundler, ChunkKind};
+use oxide_fw_bundler::{BundleEnv, BundleOptions, Bundler, ChunkKind, RolldownBundler};
 use oxide_fw_config::OxideConfig;
 use std::path::{Path, PathBuf};
 use tokio::process::Command as TokioCommand;
@@ -38,14 +38,24 @@ pub async fn bundle_og_jsx_component(
     w: &mut dyn std::io::Write,
 ) -> anyhow::Result<OgJsxBundle> {
     let entry_path = rootp.join(jsx_component_path);
-    
+
     // Read the source file for hashing
-    let source_code = std::fs::read_to_string(&entry_path)
-        .map_err(|e| anyhow::anyhow!("Failed to read JSX component {}: {}", entry_path.display(), e))?;
-    
+    let source_code = std::fs::read_to_string(&entry_path).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to read JSX component {}: {}",
+            entry_path.display(),
+            e
+        )
+    })?;
+
     let source_hash = blake3::hash(source_code.as_bytes()).to_hex().to_string();
-    
-    outln!(w, "og:js bundling {} (hash: {})", jsx_component_path, &source_hash[..16]);
+
+    outln!(
+        w,
+        "og:js bundling {} (hash: {})",
+        jsx_component_path,
+        &source_hash[..16]
+    );
 
     // Prepare bundle options for a single-file ESM bundle targeting Node.js
     let out_dir = rootp.join(".oxide").join("cache").join("og-jsx");
@@ -98,17 +108,24 @@ pub async fn bundle_og_jsx_component(
     })?;
 
     // Find the entry chunk (should be the only one with inline_dynamic_imports)
-    let entry_chunk = output.chunks.iter().find(|c| matches!(c.kind, ChunkKind::Entry)).ok_or_else(|| {
-        anyhow::anyhow!("No entry chunk found in OG JSX bundle output")
-    })?;
+    let entry_chunk = output
+        .chunks
+        .iter()
+        .find(|c| matches!(c.kind, ChunkKind::Entry))
+        .ok_or_else(|| anyhow::anyhow!("No entry chunk found in OG JSX bundle output"))?;
 
     let chunk_path = if Path::new(&entry_chunk.file).is_absolute() {
         PathBuf::from(&entry_chunk.file)
     } else {
         out_dir.join(&entry_chunk.file)
     };
-    let code = std::fs::read_to_string(&chunk_path)
-        .map_err(|e| anyhow::anyhow!("Failed to read bundled chunk {}: {}", chunk_path.display(), e))?;
+    let code = std::fs::read_to_string(&chunk_path).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to read bundled chunk {}: {}",
+            chunk_path.display(),
+            e
+        )
+    })?;
 
     // Print diagnostics if any
     for diag in &output.diagnostics {
@@ -120,11 +137,20 @@ pub async fn bundle_og_jsx_component(
     }
 
     // If there are errors, fail
-    if output.diagnostics.iter().any(|d| d.severity == oxide_fw_diagnostics::Severity::Error) {
+    if output
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == oxide_fw_diagnostics::Severity::Error)
+    {
         anyhow::bail!("OG JSX bundling failed with errors");
     }
 
-    outln!(w, "og:js bundled {} -> {} bytes", jsx_component_path, code.len());
+    outln!(
+        w,
+        "og:js bundled {} -> {} bytes",
+        jsx_component_path,
+        code.len()
+    );
 
     Ok(OgJsxBundle {
         code,
@@ -175,10 +201,7 @@ console.log("__OXIDE_OG_HTML_END__");
     std::fs::write(&wrapper_path, wrapper_code)?;
 
     let output = TokioCommand::new("node")
-        .args([
-            "--no-warnings",
-            wrapper_path.to_string_lossy().as_ref(),
-        ])
+        .args(["--no-warnings", wrapper_path.to_string_lossy().as_ref()])
         .current_dir(rootp)
         .output()
         .await
@@ -196,7 +219,7 @@ console.log("__OXIDE_OG_HTML_END__");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let start_marker = "__OXIDE_OG_HTML_START__";
     let end_marker = "__OXIDE_OG_HTML_END__";
-    
+
     if let Some(start) = stdout.find(start_marker) {
         let after_start = &stdout[start + start_marker.len()..];
         if let Some(end) = after_start.find(end_marker) {
@@ -205,7 +228,10 @@ console.log("__OXIDE_OG_HTML_END__");
         }
     }
 
-    anyhow::bail!("Failed to extract HTML from JSX evaluation output: {}", stdout);
+    anyhow::bail!(
+        "Failed to extract HTML from JSX evaluation output: {}",
+        stdout
+    );
 }
 
 /// Compute a cache key for the OG JSX bundle that includes the source hash.
@@ -324,11 +350,33 @@ mod tests {
         };
         let key1 = compute_og_jsx_cache_key(
             &bundle1,
-            "Title", "Desc", "en", "/", None, "#1D4ED8", "#F8FAFC", "#0F172A", 1200, 630, "png", &[]
+            "Title",
+            "Desc",
+            "en",
+            "/",
+            None,
+            "#1D4ED8",
+            "#F8FAFC",
+            "#0F172A",
+            1200,
+            630,
+            "png",
+            &[],
         );
         let key2 = compute_og_jsx_cache_key(
             &bundle2,
-            "Title", "Desc", "en", "/", None, "#1D4ED8", "#F8FAFC", "#0F172A", 1200, 630, "png", &[]
+            "Title",
+            "Desc",
+            "en",
+            "/",
+            None,
+            "#1D4ED8",
+            "#F8FAFC",
+            "#0F172A",
+            1200,
+            630,
+            "png",
+            &[],
         );
         assert_ne!(key1, key2);
     }

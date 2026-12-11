@@ -152,6 +152,10 @@ pub fn build_route_search_index(
 /// Serialize to pretty JSON. Byte-stable across runs (`BTreeMap` + sort
 /// above + `serde_json`'s stable map ordering means the output does not
 /// depend on hashing).
+///
+/// # Errors
+///
+/// Returns `AST-IDX` when the index cannot be serialized to JSON.
 pub fn route_search_index_to_json(idx: &RouteSearchIndex) -> crate::Result<String> {
     serde_json::to_string_pretty(idx)
         .map_err(|e| crate::err("AST-IDX", format!("route search index serialization: {e}")))

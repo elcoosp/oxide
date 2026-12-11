@@ -391,7 +391,11 @@ fn stamped_source<'a>(
 /// [`Backend::Native`] that finds no healthy backend refuses with
 /// `CMP-NAT-001`; the refusal is propagated so the build fails — `native`
 /// is the config author's hard request, and a silent pool fallback would
-/// defeat it (D26). `auto`/`node` never surface a registry error.
+/// defeat it (D26). `auto`/`node` never surface a registry error. One
+/// classified exception (C04 re-opened, M2): under `auto`, a native
+/// `CMP-SVT-002` legacy-Svelte rejection falls back to the Node pool for
+/// that file only (the rsvelte backend is runes-only); under `native` it
+/// stays a hard failure.
 async fn compile_one(
     pool: &Arc<dyn Pool>,
     native: Option<&Arc<NativeRegistry>>,
@@ -436,7 +440,8 @@ async fn compile_one(
                 } else {
                     Generate::Dom
                 };
-                return cached_compile(cache, key, || async move {
+                let path_display = path.display().to_string();
+                let native_result = cached_compile(cache, key, || async move {
                     // The compile is synchronous and CPU bound: the registry
                     // is held in an `Arc`, cloned into the blocking closure,
                     // and `pick` runs INSIDE it so the borrowed backend
@@ -463,6 +468,28 @@ async fn compile_one(
                 })
                 .await
                 .map(Some);
+                // C04 re-opened (M2): the rsvelte backend is runes-only, so a
+                // legacy component rejects with CMP-SVT-002. Under `auto`
+                // that ONE classification falls back to the Node pool for
+                // this file (loud, per file); under `native` it stays the
+                // hard failure the author asked for. Every other native
+                // error propagates exactly as before.
+                match native_result {
+                    Ok(v) => return Ok(v),
+                    Err(e)
+                        if backend == Backend::Auto
+                            && e.to_string().starts_with(
+                                oxide_fw_compiler::native::LEGACY_SVELTE_ERROR_CODE,
+                            ) =>
+                    {
+                        tracing::warn!(
+                            path = %path_display,
+                            error = %e,
+                            "legacy svelte component rejected by the native backend; falling back to the Node pool for this file"
+                        );
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             Ok(None) => { /* no healthy native backend — the pool compiles */ }
             Err(e) => return Err(anyhow::anyhow!("{} {}", e.0.code, e.0.message)),
@@ -1031,6 +1058,158 @@ mod native_pick_tests {
             "version bump ⇒ key miss ⇒ re-compile (plus the fresh instance's health probe)"
         );
         assert_eq!(pool_calls.load(Ordering::SeqCst), 0, "never the pool");
+    }
+
+    /// A fake runes-only svelte backend (the rsvelte shape): healthy,
+    /// compiles runes fixtures, and rejects legacy syntax with the
+    /// classified `CMP-SVT-002` the adapter raises.
+    struct FakeRunesSvelteNative {
+        compile_calls: Arc<AtomicUsize>,
+    }
+
+    impl NativeCompiler for FakeRunesSvelteNative {
+        fn framework(&self) -> &'static str {
+            "svelte"
+        }
+        fn id(&self) -> &'static str {
+            "svelte-rsvelte"
+        }
+        fn version(&self) -> String {
+            "0.0.0-test".to_string()
+        }
+        fn handles(&self, ext: &str) -> bool {
+            ext == "svelte"
+        }
+        fn compile(&self, req: &CompileRequest<'_>) -> oxide_fw_compiler::Result<CompileOutput> {
+            self.compile_calls.fetch_add(1, Ordering::SeqCst);
+            if req.source.contains("export let") {
+                return Err(oxide_fw_compiler::err(
+                    oxide_fw_compiler::native::LEGACY_SVELTE_ERROR_CODE,
+                    format!(
+                        "native svelte compile failed for {}: legacy Svelte syntax is not supported by the rsvelte backend: legacy (legacy)",
+                        req.path.display()
+                    ),
+                ));
+            }
+            Ok(CompileOutput {
+                js: format!("native js for {}", req.source),
+                css: None,
+                warnings: Vec::new(),
+                source_map: None,
+            })
+        }
+        fn health_fixture(&self) -> (&'static str, &'static str) {
+            (
+                "fixture.svelte",
+                "<script>let n = $state(1);</script><p>{n}</p>",
+            )
+        }
+    }
+
+    /// One `.svelte` entry (legacy or runes body) under a temp root.
+    fn svelte_entries(root: &Path, source: &str) -> BTreeMap<String, PathBuf> {
+        let page = root.join("src/routes/index/page.svelte");
+        std::fs::create_dir_all(page.parent().unwrap()).unwrap();
+        std::fs::write(&page, source).unwrap();
+        let mut entries = BTreeMap::new();
+        entries.insert("routes/index".to_string(), page);
+        entries
+    }
+
+    #[tokio::test]
+    async fn legacy_svelte_falls_back_to_the_pool_under_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let entries = svelte_entries(tmp.path(), "<script>export let data;</script><p>{data}</p>");
+        let pool_calls = Arc::new(AtomicUsize::new(0));
+        let pool = scripted_pool(Arc::clone(&pool_calls));
+        let native_calls = Arc::new(AtomicUsize::new(0));
+        let mut reg = NativeRegistry::empty();
+        reg.register(Box::new(FakeRunesSvelteNative {
+            compile_calls: Arc::clone(&native_calls),
+        }));
+        let out = precompile_entries(PrecompilePlan {
+            pool: Some(&pool),
+            entries: &entries,
+            svelte_generate: "dom",
+            framework: Some("svelte"),
+            cache: None,
+            tool_version: "0.0.0-test",
+            native: Some(Arc::new(reg)),
+            backend: Backend::Auto,
+            data_ox_src: None,
+        })
+        .await
+        .expect("auto falls back to the pool for the legacy file");
+        assert_eq!(
+            pool_calls.load(Ordering::SeqCst),
+            1,
+            "exactly one pool call for the legacy file"
+        );
+        assert_eq!(out.values().next(), Some(&"pool js".to_string()));
+    }
+
+    #[tokio::test]
+    async fn runes_svelte_never_touches_the_pool_under_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let entries = svelte_entries(
+            tmp.path(),
+            "<script>let { data } = $props();</script><p>{data}</p>",
+        );
+        let pool_calls = Arc::new(AtomicUsize::new(0));
+        let pool = scripted_pool(Arc::clone(&pool_calls));
+        let mut reg = NativeRegistry::empty();
+        reg.register(Box::new(FakeRunesSvelteNative {
+            compile_calls: Arc::new(AtomicUsize::new(0)),
+        }));
+        let out = precompile_entries(PrecompilePlan {
+            pool: Some(&pool),
+            entries: &entries,
+            svelte_generate: "dom",
+            framework: Some("svelte"),
+            cache: None,
+            tool_version: "0.0.0-test",
+            native: Some(Arc::new(reg)),
+            backend: Backend::Auto,
+            data_ox_src: None,
+        })
+        .await
+        .expect("the native backend compiles the runes file");
+        assert_eq!(pool_calls.load(Ordering::SeqCst), 0, "pool not consulted");
+        assert!(
+            out.values().next().unwrap().contains("native js"),
+            "the native output landed"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_svelte_stays_a_hard_failure_under_native() {
+        let tmp = tempfile::tempdir().unwrap();
+        let entries = svelte_entries(tmp.path(), "<script>export let data;</script><p>{data}</p>");
+        let pool_calls = Arc::new(AtomicUsize::new(0));
+        let pool = scripted_pool(Arc::clone(&pool_calls));
+        let mut reg = NativeRegistry::empty();
+        reg.register(Box::new(FakeRunesSvelteNative {
+            compile_calls: Arc::new(AtomicUsize::new(0)),
+        }));
+        let e = precompile_entries(PrecompilePlan {
+            pool: Some(&pool),
+            entries: &entries,
+            svelte_generate: "dom",
+            framework: Some("svelte"),
+            cache: None,
+            tool_version: "0.0.0-test",
+            native: Some(Arc::new(reg)),
+            backend: Backend::Native,
+            data_ox_src: None,
+        })
+        .await
+        .expect_err("`native` is the hard request — no pool fallback");
+        assert!(
+            e.to_string()
+                .starts_with(oxide_fw_compiler::native::LEGACY_SVELTE_ERROR_CODE),
+            "the classified refusal surfaces, got: {e}"
+        );
+        assert_eq!(pool_calls.load(Ordering::SeqCst), 0, "pool not consulted");
     }
 
     #[tokio::test]

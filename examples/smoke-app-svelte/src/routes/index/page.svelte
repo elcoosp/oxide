@@ -1,7 +1,7 @@
 <script>
   import HmrTarget from '../../components/hmr-target.svelte'
 
-  export let data = { message: '' }
+  let { data = { message: '' } } = $props()
 </script>
 
 <main>

@@ -46,6 +46,9 @@ svg-oxvg = ["oxide-fw-assets/svg-oxvg"]
 native-solid = ["oxide-fw-compiler/native-solid"]
 native-vue = ["oxide-fw-compiler/native-vue"]
 native-svelte = ["oxide-fw-compiler/native-svelte"]
+# C04 re-opened: the rsvelte-backed Svelte compiler, mutually exclusive
+# with `native-svelte` (enforced in oxide-fw-compiler's native module).
+native-svelte-rsvelte = ["oxide-fw-compiler/native-svelte-rsvelte"]
 native-react-compiler = ["oxide-fw-compiler/native-react-compiler"]
 
 [[bench]]
@@ -262,7 +265,9 @@ rayon = { workspace = true }
 # M1: jshost's default features are suppressed here so `--no-default-features`
 # compiles the V8-free Node-worker build; the crate's own `v8` feature
 # forwards `v8` to jshost (the default feature set keeps the isolate).
-oxide-fw-jshost = { workspace = true, default-features = false }
+# Path-written (not workspace-inherited): cargo 1.98 refuses a
+# `default-features` override on an inherited dependency.
+oxide-fw-jshost = { path = "../jshost", default-features = false }
 oxide-fw-cache = { workspace = true, features = ["redis", "s3"] }
 dashmap = { workspace = true }
 oxide-fw-render = { workspace = true }

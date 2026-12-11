@@ -183,6 +183,7 @@ criterion_group!(
     bench_native_compile_solid,
     bench_native_compile_vue,
     bench_native_compile_svelte,
+    bench_native_compile_svelte_rsvelte,
     bench_native_compile_react_compiler,
     bench_native
 );
@@ -271,6 +272,32 @@ fn bench_native_compile_svelte(c: &mut Criterion) {
 }
 #[cfg(not(feature = "native-svelte"))]
 fn bench_native_compile_svelte(_c: &mut Criterion) {}
+
+// C04 re-opened: the rsvelte bake-off group, beside `native_compile/svelte`.
+#[cfg(feature = "native-svelte-rsvelte")]
+fn bench_native_compile_svelte_rsvelte(c: &mut Criterion) {
+    use oxide_fw_compiler::native::{CompileRequest, Generate, NativeCompiler};
+    let mut group = c.benchmark_group("native_compile");
+    let src = "<script>let n = $state(1);</script>\n<button onclick={() => n++}>{n}</button>";
+    let path = std::path::Path::new("src/components/Bench.svelte");
+    group.bench_function("svelte_rsvelte", |b| {
+        b.iter(|| {
+            let backend = oxide_fw_compiler::svelte_rsvelte::SvelteRsvelteNative;
+            let out = backend
+                .compile(&CompileRequest {
+                    path,
+                    source: src,
+                    generate: Generate::Dom,
+                    dev: false,
+                })
+                .expect("bench compile");
+            black_box(out);
+        });
+    });
+    group.finish();
+}
+#[cfg(not(feature = "native-svelte-rsvelte"))]
+fn bench_native_compile_svelte_rsvelte(_c: &mut Criterion) {}
 
 #[cfg(feature = "native-react-compiler")]
 fn bench_native_compile_react_compiler(c: &mut Criterion) {

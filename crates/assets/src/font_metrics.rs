@@ -34,6 +34,10 @@ pub const TIMES_NEW_ROMAN: FontMetric = FontMetric {
 
 /// Read metrics from OpenType/TrueType bytes. Returns `AST-FONT` on any parse
 /// failure (WOFF2-compressed input is not decompressed here; callers fall back).
+///
+/// # Errors
+///
+/// Returns `AST-FONT` on any parse failure (including WOFF2-compressed input).
 pub fn read_metrics(bytes: &[u8]) -> Result<FontMetric> {
     let font =
         FontRef::new(bytes).map_err(|e| err("AST-FONT", format!("skrifa parse failed: {e}")))?;

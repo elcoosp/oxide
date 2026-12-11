@@ -91,7 +91,7 @@ defineProps<{ data: { post: { title: string } } }>()
 </template>
 ---svelte
 <script lang="ts">
-  export let data: { post: { title: string } }
+  let { data }: { data: { post: { title: string } } } = $props()
 </script>
 
 <article><h1>{data.post.title}</h1></article>

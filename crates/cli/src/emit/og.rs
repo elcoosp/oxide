@@ -4,9 +4,7 @@
 //! for every prerendered route, caches them by content hash, and rewrites
 //! the HTML meta tags to point to the generated images.
 
-use oxide_fw_assets::{
-    TakumiOgBackend, compute_og_cache_key, init_font_registry,
-};
+use oxide_fw_assets::{OgCacheKeyInput, TakumiOgBackend, compute_og_cache_key, init_font_registry};
 use oxide_fw_config::OxideConfig;
 use rayon::prelude::*;
 use std::fs;
@@ -37,7 +35,14 @@ pub fn emit_og_images(
 ) -> anyhow::Result<OgEmissionResult> {
     // If JSX component is configured, delegate to JSX-based emission
     if cfg.og.use_jsx && cfg.og.jsx_component.is_some() {
-        return crate::emit::og_jsx::emit_og_images_jsx_sync(rootp, dist, cfg, prerendered, site_url, w);
+        return crate::emit::og_jsx::emit_og_images_jsx_sync(
+            rootp,
+            dist,
+            cfg,
+            prerendered,
+            site_url,
+            w,
+        );
     }
 
     // ... existing HTML/template-based emission logic
@@ -112,7 +117,15 @@ pub fn emit_og_images(
                 }
                 // Rewrite HTML meta tags for all rels of this route
                 for rel in rels {
-                    rewrite_html_og_tags(dist, &rel, site_url, &slug, &ext, cfg.og.width, cfg.og.height)?;
+                    rewrite_html_og_tags(
+                        dist,
+                        &rel,
+                        site_url,
+                        &slug,
+                        &ext,
+                        cfg.og.width,
+                        cfg.og.height,
+                    )?;
                 }
             }
             Err(e) => {
@@ -122,7 +135,10 @@ pub fn emit_og_images(
                     error = %e,
                     "failed to generate OG image"
                 );
-                let _ = writeln!(w, "warn: [AST-OG-EMIT] route `{route_id}` OG generation failed: {e}");
+                let _ = writeln!(
+                    w,
+                    "warn: [AST-OG-EMIT] route `{route_id}` OG generation failed: {e}"
+                );
             }
         }
     }
@@ -160,14 +176,31 @@ pub fn process_route(
     site_url: &str,
     template: Option<&str>,
     font_files: &[PathBuf],
-) -> (String, Vec<String>, anyhow::Result<CacheSource>, String, String) {
+) -> (
+    String,
+    Vec<String>,
+    anyhow::Result<CacheSource>,
+    String,
+    String,
+) {
     // Extract metadata from the first prerendered HTML file
     let (title, description, locale, url_path) = if let Some(first_rel) = rels.first() {
         let html_path = dist.join(first_rel);
-        extract_og_metadata(&html_path, route_id, site_url)
-            .unwrap_or_else(|_| (route_id.to_string(), String::new(), "en".to_string(), route_id.to_string()))
+        extract_og_metadata(&html_path, route_id, site_url).unwrap_or_else(|_| {
+            (
+                route_id.to_string(),
+                String::new(),
+                "en".to_string(),
+                route_id.to_string(),
+            )
+        })
     } else {
-        (route_id.to_string(), String::new(), "en".to_string(), route_id.to_string())
+        (
+            route_id.to_string(),
+            String::new(),
+            "en".to_string(),
+            route_id.to_string(),
+        )
     };
 
     // Determine output slug and extension
@@ -178,21 +211,21 @@ pub fn process_route(
     };
 
     // Compute cache key
-    let cache_key = compute_og_cache_key(
-        &title,
-        &description,
-        &locale,
-        &url_path,
-        cfg.og.brand_name.as_deref(),
-        &cfg.og.accent_color,
-        &cfg.og.background,
-        &cfg.og.foreground,
-        template,
-        cfg.og.width,
-        cfg.og.height,
-        &cfg.og.format,
+    let cache_key = compute_og_cache_key(&OgCacheKeyInput {
+        title: &title,
+        description: &description,
+        locale: &locale,
+        url_path: &url_path,
+        brand_name: cfg.og.brand_name.as_deref(),
+        accent_color: &cfg.og.accent_color,
+        background: &cfg.og.background,
+        foreground: &cfg.og.foreground,
+        template_html: template,
+        width: cfg.og.width,
+        height: cfg.og.height,
+        format: &cfg.og.format,
         font_files,
-    );
+    });
 
     let cache_file = cache_dir.join(format!("{cache_key}.{ext}"));
     let out_file = out_dir.join(format!("{slug}.{ext}"));
@@ -230,7 +263,13 @@ pub fn process_route(
         }
     };
 
-    (route_id.to_string(), rels.to_vec(), source, slug, ext.to_string())
+    (
+        route_id.to_string(),
+        rels.to_vec(),
+        source,
+        slug,
+        ext.to_string(),
+    )
 }
 
 /// Convert route ID to a filesystem-safe slug.
@@ -245,7 +284,11 @@ pub fn route_id_to_slug(route_id: &str) -> String {
 }
 
 /// Extract OG metadata from a prerendered HTML file.
-pub fn extract_og_metadata(html_path: &Path, route_id: &str, _site_url: &str) -> anyhow::Result<(String, String, String, String)> {
+pub fn extract_og_metadata(
+    html_path: &Path,
+    route_id: &str,
+    _site_url: &str,
+) -> anyhow::Result<(String, String, String, String)> {
     let html = fs::read_to_string(html_path)?;
 
     // Extract <title>
@@ -270,14 +313,22 @@ pub fn extract_og_metadata(html_path: &Path, route_id: &str, _site_url: &str) ->
 fn extract_meta(html: &str, name: &str) -> Option<String> {
     // Try property first, then name
     for attr in &["property", "name"] {
-        let pattern = format!(r#"<meta\s+{}=""{}"">\s+content=""([^""]*)""#, attr, regex::escape(name));
+        let pattern = format!(
+            r#"<meta\s+{}=""{}"">\s+content=""([^""]*)""#,
+            attr,
+            regex::escape(name)
+        );
         if let Ok(re) = regex::Regex::new(&pattern)
             && let Some(caps) = re.captures(html)
             && let Some(m) = caps.get(1)
         {
             return Some(m.as_str().to_string());
         }
-        let pattern = format!(r#"<meta\s+content=""([^""]*)""\s+{}=""{}""#, attr, regex::escape(name));
+        let pattern = format!(
+            r#"<meta\s+content=""([^""]*)""\s+{}=""{}""#,
+            attr,
+            regex::escape(name)
+        );
         if let Ok(re) = regex::Regex::new(&pattern)
             && let Some(caps) = re.captures(html)
             && let Some(m) = caps.get(1)
@@ -331,7 +382,10 @@ pub fn interpolate_template(
     template
         .replace("{{title}}", &html_escape(title))
         .replace("{{description}}", &html_escape(description))
-        .replace("{{brand}}", &html_escape(cfg.og.brand_name.as_deref().unwrap_or("")))
+        .replace(
+            "{{brand}}",
+            &html_escape(cfg.og.brand_name.as_deref().unwrap_or("")),
+        )
         .replace("{{locale}}", locale)
         .replace("{{path}}", url_path)
 }
@@ -431,7 +485,12 @@ pub fn rewrite_html_og_tags(
     let html_path = dist.join(rel);
     let mut html = fs::read_to_string(&html_path)?;
 
-    let og_image_url = format!("{}/_oxide/og/{}.{}", site_url.trim_end_matches('/'), slug, ext);
+    let og_image_url = format!(
+        "{}/_oxide/og/{}.{}",
+        site_url.trim_end_matches('/'),
+        slug,
+        ext
+    );
 
     // Replace or add og:image
     html = replace_or_add_meta(&html, "property", "og:image", &og_image_url);
@@ -447,7 +506,11 @@ pub fn rewrite_html_og_tags(
 }
 
 fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> String {
-    let pattern = format!(r#"<metas+{}="{}"s+content="[^"]*""#, attr, regex::escape(name));
+    let pattern = format!(
+        r#"<metas+{}="{}"s+content="[^"]*""#,
+        attr,
+        regex::escape(name)
+    );
     if let Ok(re) = regex::Regex::new(&pattern) {
         let replacement = format!(r#"<meta {}="{}" content="{}""#, attr, name, content);
         if re.is_match(html) {
@@ -455,7 +518,11 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
         }
     }
 
-    let pattern = format!(r#"<metas+content="[^"]*"s+{}="{}""#, attr, regex::escape(name));
+    let pattern = format!(
+        r#"<metas+content="[^"]*"s+{}="{}""#,
+        attr,
+        regex::escape(name)
+    );
     if let Ok(re) = regex::Regex::new(&pattern) {
         let replacement = format!(r#"<meta content="{}" {}="{}""#, content, attr, name);
         if re.is_match(html) {
@@ -467,8 +534,10 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
     if let Some(pos) = html.find("</head>") {
         let mut result = String::with_capacity(html.len() + meta_tag.len() + 2);
         result.push_str(&html[..pos]);
-        result.push_str("
-  ");
+        result.push_str(
+            "
+  ",
+        );
         result.push_str(&meta_tag);
         result.push_str(&html[pos..]);
         return result;
@@ -480,16 +549,16 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
 /// Merge font paths from og.font_paths, og.jsx_font_paths, and auto-discovery.
 fn merge_font_paths(cfg: &OxideConfig) -> Vec<String> {
     let mut paths = Vec::new();
-    
+
     // Explicit font paths from config
     paths.extend(cfg.og.font_paths.clone());
-    
+
     // JSX-specific font paths
     paths.extend(cfg.og.jsx_font_paths.clone());
-    
+
     // Auto-discovery paths (added by init_font_registry if empty)
     // We don't add them here since init_font_registry handles auto-discovery
-    
+
     paths
 }
 

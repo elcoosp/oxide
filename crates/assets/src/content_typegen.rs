@@ -31,6 +31,11 @@ pub struct TypedCollection<'a> {
 /// Emit `.oxide/types/content.d.ts`. `collections` may be empty — the file
 /// still names the exported `content` object with an empty map, so a user
 /// import never fails to resolve.
+///
+/// # Errors
+///
+/// Returns `CONTENT-TYPEGEN` when the output directory cannot be created
+/// or the file cannot be written.
 pub fn write_content_dts(
     collections: &[TypedCollection<'_>],
     out_path: &std::path::Path,
@@ -203,7 +208,6 @@ fn field_type_of(v: &serde_json::Value) -> FieldType {
     match v {
         serde_json::Value::Bool(_) => FieldType::Bool,
         serde_json::Value::Number(_) => FieldType::Number,
-        serde_json::Value::String(_) => FieldType::String,
         serde_json::Value::Array(a) => {
             // Array elements' type; the wrapper is what makes the emitted
             // TypeScript `readonly <elem>[]`. An empty array widens to

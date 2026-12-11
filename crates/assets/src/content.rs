@@ -221,6 +221,10 @@ impl MdxCompileRequest {
 
 /// Parse an entry regardless of format. Frontmatter and body are identical
 /// for `.md` and `.mdx` at this stage; MDX differs only once compilation runs.
+///
+/// # Errors
+///
+/// Returns `AST-FRONT` when the frontmatter block is malformed.
 pub fn parse_content_entry_with_format(
     path: &Path,
     source: &str,
@@ -231,6 +235,10 @@ pub fn parse_content_entry_with_format(
 
 /// Parse an MDX source: produce the standard `ContentEntry` **and** the
 /// tooling-pool request that will compile the body.
+///
+/// # Errors
+///
+/// Returns `AST-FRONT` when the frontmatter block is malformed.
 pub fn parse_mdx_source(path: &Path, source: &str) -> Result<(ContentEntry, MdxCompileRequest)> {
     let entry = parse_content_entry(path, source)?;
     let filename = path.to_string_lossy().into_owned();

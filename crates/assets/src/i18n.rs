@@ -348,6 +348,11 @@ impl MessageFormatter {
     ///
     /// Parse errors map to `AST-I18N`; runtime errors map to `AST-I18N-ARG`
     /// (missing argument or type mismatch).
+    ///
+    /// # Errors
+    ///
+    /// Parse errors map to `AST-I18N`; a missing argument maps to
+    /// `AST-I18N-ARG` and a type mismatch to `AST-I18N-TYPE`.
     pub fn format(&self, locale: &str, template: &str, values: &IcuValues) -> Result<String> {
         let compiled = {
             let mut cache = self
@@ -375,11 +380,11 @@ impl MessageFormatter {
         };
         compiled.format_to_string(locale, values).map_err(|e| {
             let code = match e.code {
-                formatjs_icu_messageformat::ErrorCode::Parse => "AST-I18N",
-                formatjs_icu_messageformat::ErrorCode::MissingValue => "AST-I18N-ARG",
+                formatjs_icu_messageformat::ErrorCode::Parse
+                | formatjs_icu_messageformat::ErrorCode::Formatter => "AST-I18N",
+                formatjs_icu_messageformat::ErrorCode::MissingValue
+                | formatjs_icu_messageformat::ErrorCode::InvalidValue => "AST-I18N-ARG",
                 formatjs_icu_messageformat::ErrorCode::InvalidValueType => "AST-I18N-TYPE",
-                formatjs_icu_messageformat::ErrorCode::InvalidValue => "AST-I18N-ARG",
-                _ => "AST-I18N",
             };
             err(code, format!("MessageFormat: {}", e.message))
         })
@@ -415,6 +420,12 @@ pub fn global_formatter() -> &'static MessageFormatter {
 
 /// Convenience: format a template directly, without a catalog. Uses the
 /// process-wide cache.
+///
+/// # Errors
+///
+/// Propagates the formatter's errors: template parse failures map to
+/// `AST-I18N`, missing arguments to `AST-I18N-ARG`, type mismatches to
+/// `AST-I18N-TYPE`.
 pub fn format_icu_message(locale: &str, template: &str, values: &IcuValues) -> Result<String> {
     global_formatter().format(locale, template, values)
 }
@@ -427,6 +438,12 @@ impl Catalog {
     /// The existing [`Catalog::format`] (plain `{name}` substitution) is kept
     /// for call sites that don't need ICU types; this method is the one that
     /// supports `plural`, `select`, `selectordinal`, `number`, and escapes.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the formatter's errors (see [`Catalog::format_icu`] helpers):
+    /// template parse failures map to `AST-I18N`, missing arguments to
+    /// `AST-I18N-ARG`, type mismatches to `AST-I18N-TYPE`.
     pub fn format_icu(
         &self,
         locale: &str,
@@ -519,7 +536,7 @@ mod tests {
     fn format_number_uses_locale_grouping() {
         // We can't fully control ICU's CLDR data in a test, but the function
         // must not panic and must produce a string containing the digits.
-        let s = format_number("en", 1234567.0);
+        let s = format_number("en", 1_234_567.0);
         assert!(s.contains('1') && s.contains('7'), "{s}");
     }
 
@@ -727,6 +744,11 @@ mod tests {
 /// keys directly; any other file contributes namespaced keys
 /// (`locales/en/common/buttons.json` → `buttons.save`). Sorted-walk for
 /// deterministic merge.
+///
+/// # Errors
+///
+/// Returns `I18N-LOAD` when the locales directory or a locale file cannot
+/// be read, or a locale file is not valid JSON.
 pub fn load_catalog_from_dir(locales_root: &std::path::Path) -> Result<Catalog> {
     use std::fs;
     let mut cat = Catalog::new();
@@ -772,9 +794,8 @@ pub fn load_catalog_from_dir(locales_root: &std::path::Path) -> Result<Catalog> 
                 parts.clear();
             }
             let ns = parts.join(".");
-            let body = match fs::read_to_string(&file) {
-                Ok(b) => b,
-                Err(_) => continue,
+            let Ok(body) = fs::read_to_string(&file) else {
+                continue;
             };
             let json: serde_json::Value = match serde_json::from_str(&body) {
                 Ok(v) => v,
@@ -833,6 +854,10 @@ fn flatten_into_catalog(cat: &mut Catalog, locale: &str, ns: &str, value: &serde
 
 /// SPEC-16.4: render `messages.d.ts` from a loaded catalog. Deterministic:
 /// locales and keys are sorted before emit.
+///
+/// # Errors
+///
+/// Returns `I18N-LOAD` when the output file cannot be written.
 pub fn write_messages_dts(cat: &Catalog, out_path: &std::path::Path) -> Result<()> {
     use std::fmt::Write as _;
     let mut out = String::new();

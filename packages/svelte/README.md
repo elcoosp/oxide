@@ -45,7 +45,7 @@ export default defineConfig({
 ```svelte
 <!-- src/routes/+page.svelte -->
 <script lang="ts">
-  export let data: { framework: string }
+  let { data }: { data: { framework: string } } = $props()
 </script>
 
 <main>
@@ -104,11 +104,11 @@ pipeline promotes to HTTP 500.
 ```svelte
 <!-- src/islands/counter.svelte -->
 <script lang="ts">
-  export let initial = 0
-  let n = initial
+  let { initial = 0 }: { initial?: number } = $props()
+  let n = $state(initial)
 </script>
 
-<button on:click={() => n++}>{n}</button>
+<button onclick={() => n++}>{n}</button>
 ```
 
 ```svelte

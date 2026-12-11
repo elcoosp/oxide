@@ -105,6 +105,11 @@ pub struct CollectionEntry {
 
 /// Scan a collection directory. Entries are sorted by slug for determinism.
 /// Hidden files (`.` or `_` prefix) and non-`.md`/`.mdx` files are ignored.
+///
+/// # Errors
+///
+/// Fails when the collection directory does not exist or is not readable, or
+/// when an entry file cannot be read (`AST-ENTRY`).
 pub fn scan_collection(cfg: &CollectionConfig) -> Result<Collection> {
     if !cfg.dir.is_dir() {
         return Err(crate::OxideError(Box::new(
@@ -318,12 +323,15 @@ pub fn check_references(coll: &Collection) -> Vec<Diagnostic> {
             {
                 continue;
             }
-            let lower = target.to_ascii_lowercase();
-            let is_doc = lower.ends_with(".md") || lower.ends_with(".mdx");
+            let path_part = target.split('#').next().unwrap_or(&target);
+            let is_doc = std::path::Path::new(path_part)
+                .extension()
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("mdx")
+                });
             if !is_doc {
                 continue;
             }
-            let path_part = target.split('#').next().unwrap_or(&target);
             let stem = std::path::Path::new(path_part)
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -503,6 +511,10 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 /// Serialize the index as pretty JSON. Byte-stable across runs.
+///
+/// # Errors
+///
+/// Returns `AST-IDX` when the index cannot be serialized to JSON.
 pub fn search_index_to_json(idx: &SearchIndex) -> Result<String> {
     serde_json::to_string_pretty(idx)
         .map_err(|e| err("AST-IDX", format!("index serialization failed: {e}")))

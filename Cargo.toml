@@ -68,6 +68,16 @@ verter_core = "0.0.1-beta.1"
 # V2-C04 (§V2-C04 spike): the native Svelte compiler — crates.io latest
 # (0.1.4, 2026-03-16). Same string-boundary rule: it pins oxc 0.118.
 svelte-compiler = "0.1.4"
+# C04 re-opened (rsvelte arm): baseballyama/rsvelte's Svelte compiler —
+# parity-gated against official svelte 5.59.1 (`rsvelte_svelte_compile::
+# VERSION`), active upstream, but NOT on crates.io (`publish = false`) and
+# pinning its own forked oxc stack. Git-pinned by full rev like the C02
+# solidjs-compiler arm below; the seam is string in / string out, so no
+# oxc type crosses. Runes-only upstream — legacy files are classified
+# CMP-SVT-002 by the adapter and fall back to the Node pool under `auto`.
+# Mutually exclusive with `svelte-compiler` (`native-svelte` vs
+# `native-svelte-rsvelte`; enforced in `native/mod.rs`).
+rsvelte_svelte_compile = { git = "https://github.com/baseballyama/rsvelte", rev = "73e43d6692691bcac63455ced4325ba69b1b5909" }
 # V2-C05 (§V2-C05 spike): the React Compiler port — crates.io latest
 # (0.143.0, 2026-08-03; fresh). It pins the oxc 0.143 stack while the
 # workspace transforms ride oxc 0.155; the seam hands it source text and

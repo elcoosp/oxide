@@ -60,12 +60,17 @@ impl ImageBackend for crate::RustImageBackend {
 /// Width wins when both are set (aspect preserved, §16.1 "intrinsic dimensions").
 fn target_dims(ow: u32, oh: u32, width: Option<u32>, height: Option<u32>) -> (u32, u32) {
     let (w, h) = match (width, height) {
+        // Integer form of round(oh*w/ow) (half-up, as f64::round does for
+        // positives) — avoids the float casts entirely; dims are u32 so
+        // the u64 products cannot overflow for real images.
         (Some(w), _) => (
             w,
-            (f64::from(oh) * f64::from(w) / f64::from(ow)).round() as u32,
+            u32::try_from((u64::from(oh) * u64::from(w) + u64::from(ow) / 2) / u64::from(ow))
+                .unwrap_or(u32::MAX),
         ),
         (None, Some(h)) => (
-            (f64::from(ow) * f64::from(h) / f64::from(oh)).round() as u32,
+            u32::try_from((u64::from(ow) * u64::from(h) + u64::from(oh) / 2) / u64::from(oh))
+                .unwrap_or(u32::MAX),
             h,
         ),
         (None, None) => (ow, oh),
@@ -222,7 +227,9 @@ fn encode_png_fallback(rgba: &image::RgbaImage) -> Result<Vec<u8>> {
 fn make_placeholder(rgba: &image::RgbaImage, kind: PlaceholderKind) -> String {
     let (ow, oh) = (rgba.width(), rgba.height());
     let w = PLACEHOLDER_WIDTH.min(ow).max(1);
-    let h = ((f64::from(oh) * f64::from(w) / f64::from(ow)).round() as u32).max(1);
+    let h = u32::try_from((u64::from(oh) * u64::from(w) + u64::from(ow) / 2) / u64::from(ow))
+        .unwrap_or(u32::MAX)
+        .max(1);
     let mut small = image::imageops::resize(rgba, w, h, FilterType::Triangle);
     if kind == PlaceholderKind::Blur {
         // Two blur passes (σ=2) ≈ the classic box-blur LQIP smear.

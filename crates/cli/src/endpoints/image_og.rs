@@ -3,7 +3,10 @@
 use crate::*;
 use oxide_fw_assets::init_font_registry;
 
-pub(crate) fn build_og_endpoint(rootp: &Path, cfg: &oxide_fw_config::OxideConfig) -> Option<std::sync::Arc<oxide_fw_server::OgEndpoint>> {
+pub(crate) fn build_og_endpoint(
+    rootp: &Path,
+    cfg: &oxide_fw_config::OxideConfig,
+) -> Option<std::sync::Arc<oxide_fw_server::OgEndpoint>> {
     let fonts = init_font_registry(rootp, &cfg.og.font_paths);
     let backend = TakumiOgBackendImpl::new(fonts);
     Some(std::sync::Arc::new(oxide_fw_server::OgEndpoint {

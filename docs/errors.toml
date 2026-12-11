@@ -87,6 +87,14 @@ fix = "Use `live.transport: 'poll'` or change target"
 [AST-OG]
 message = "usvg parse failed: {e}"
 
+[AST-OG-001]
+message = "OG static prerender on target `{}` unexpectedly degraded"
+fix = "Report this as a bug in the capability matrix"
+
+[AST-OG-EMIT]
+message = "failed to generate OG image for route `{route_id}`: {error}"
+fix = "Inspect the OG generation error (site URL, template, fonts) and rebuild"
+
 [AST-QUERY]
 message = "asset specifier must be a non-empty path optionally followed by `?query`"
 
@@ -336,6 +344,10 @@ fix = "set framework.compilerBackend to 'auto' or 'node' to use the Node tooling
 
 [CMP-SVT-001]
 message = "native svelte compile failed for `{}`: {message} ({code})"
+fix = "set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool"
+
+[CMP-SVT-002]
+message = "native svelte compile failed for `{}`: legacy Svelte syntax is not supported by the rsvelte backend: {message} ({code})"
 fix = "set framework.compilerBackend to 'auto' or 'node' to use the Node tooling pool"
 
 [CMP-VUE-001]
@@ -613,6 +625,10 @@ message = "tokio rt: {e}"
 
 [JSH-V8KIND]
 message = "V8 backend incompatible with the server code (JSH-V8KIND)"
+
+[MIG-CONFIG]
+message = "automatic config migration could not map a config key in `{file}`: {error}; the key stays pending"
+fix = "Map the key by hand, or re-run `oxide migrate` after fixing the config file"
 
 [MIG-DETECT]
 message = "no migratable framework detected in {root} (the signature surface: package.json dependency names, next.config.*, nuxt.config.*, svelte.config.js with `kit`)"

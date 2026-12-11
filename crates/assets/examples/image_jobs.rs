@@ -35,13 +35,10 @@ impl ImageCas for MemoryCas {
 
 /// A fake encoder that counts starts (the acceptance's "count via a fake
 /// backend") and holds its lane for a beat so overlap is visible.
-fn fake_encode(
-    counter: Arc<AtomicUsize>,
-    payload: &'static str,
-) -> oxide_fw_assets::Result<Vec<u8>> {
+fn fake_encode(counter: &Arc<AtomicUsize>, payload: &'static str) -> Vec<u8> {
     counter.fetch_add(1, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(3));
-    Ok(payload.as_bytes().to_vec())
+    payload.as_bytes().to_vec()
 }
 
 fn main() {
@@ -71,7 +68,7 @@ fn main() {
                 let outcome = jobs
                     .run(key, true, {
                         let encodes = Arc::clone(&encodes);
-                        move || fake_encode(encodes, "avif bytes")
+                        move || Ok(fake_encode(&encodes, "avif bytes"))
                     })
                     .await
                     .expect("the shared encode answers");
@@ -121,7 +118,7 @@ fn main() {
         );
         let second = jobs
             .run("images/hero.webp@512", false, {
-                move || fake_encode(Arc::new(AtomicUsize::new(0)), "webp bytes")
+                move || Ok(fake_encode(&Arc::new(AtomicUsize::new(0)), "webp bytes"))
             })
             .await
             .expect("the retry succeeds");

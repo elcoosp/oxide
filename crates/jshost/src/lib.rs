@@ -4075,10 +4075,16 @@ impl NodeHost {
         let dir = std::env::temp_dir().join(format!("oxide-jshost-{}", env!("CARGO_PKG_VERSION")));
         let _ = std::fs::create_dir_all(&dir);
         let files: &[(&str, &str)] = &[
-            ("oxide-worker.mjs", include_str!("../worker/oxide-worker.mjs")),
+            (
+                "oxide-worker.mjs",
+                include_str!("../worker/oxide-worker.mjs"),
+            ),
             ("solid-babel.mjs", include_str!("../worker/solid-babel.mjs")),
             ("tsx-loader.mjs", include_str!("../worker/tsx-loader.mjs")),
-            ("register-hooks.mjs", include_str!("../worker/register-hooks.mjs")),
+            (
+                "register-hooks.mjs",
+                include_str!("../worker/register-hooks.mjs"),
+            ),
             ("data-ox-src.mjs", include_str!("../worker/data-ox-src.mjs")),
         ];
         for (name, contents) in files {

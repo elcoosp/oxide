@@ -35,6 +35,11 @@ normalize() {
 build_and_render() {
   local backend="$1" outdir="$2"
   rm -rf "$outdir"; mkdir -p "$outdir"
+  # Cold build per backend: the app's own dist/.oxide must go too, or the
+  # second build reuses the first backend's artifacts and the diff below
+  # compares a build against itself (the false-green this harness caught
+  # on the rsvelte swap, 2026-12-11).
+  rm -rf "$APP/dist" "$APP/.oxide"
   (cd "$APP" && OXIDE_COMPILER_BACKEND="$backend" "$BIN" build >/dev/null 2>&1) || {
     echo "BUILD FAILED ($backend)"; return 1; }
   (cd "$APP" && OXIDE_COMPILER_BACKEND="$backend" "$BIN" render / 2>/dev/null) \
@@ -47,7 +52,7 @@ build_and_render() {
 
 echo "== compiler equivalence: $FW =="
 if [[ ! -x "$BIN" ]]; then
-  echo "oxide binary missing at $BIN — build with: cargo build --release -p oxide-fw-cli --features native-solid,native-vue,native-svelte,native-react-compiler"
+  echo "oxide binary missing at $BIN — build with: cargo build --release -p oxide-fw-cli --features native-solid,native-vue,native-svelte-rsvelte,native-react-compiler"
   exit 3
 fi
 build_and_render node   /tmp/equiv-$FW-node   || exit 4
