@@ -103,3 +103,6 @@ ship.toml
 
 oxide-macos-*
 oxide-linux-*
+
+# oxide build-generated tsconfig (per-app build artifact)
+**/.oxide-tsconfig.json
