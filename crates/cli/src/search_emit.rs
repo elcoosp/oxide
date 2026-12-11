@@ -28,18 +28,16 @@ pub(crate) fn collection_document(
     let title = fm
         .get("title")
         .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| entry.slug.clone());
+        .map_or_else(|| entry.slug.clone(), str::to_string);
     let tags = fm
         .get("tags")
         .and_then(serde_json::Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(serde_json::Value::as_str)
                 .map(str::to_string)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let lang = fm
         .get("lang")
         .and_then(serde_json::Value::as_str)
@@ -88,7 +86,7 @@ fn strip_inline_markdown(s: &str) -> String {
     while i < chars.len() {
         let c = chars[i];
         match c {
-            '`' => i += 1, // code-span markers vanish, the text stays
+            '`' | '*' | '_' => i += 1, // code-span / emphasis markers vanish, the text stays
             '!' if i + 1 < chars.len() && chars[i + 1] == '[' => {
                 if let Some(alt) = bracket_group_text(&chars, i + 1) {
                     out.push_str(&alt);
@@ -109,7 +107,6 @@ fn strip_inline_markdown(s: &str) -> String {
                     i += 1;
                 }
             }
-            '*' | '_' => i += 1, // emphasis markers vanish
             _ => {
                 out.push(c);
                 i += 1;
