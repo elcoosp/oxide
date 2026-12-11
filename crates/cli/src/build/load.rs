@@ -7,14 +7,14 @@
 //! fails on unknown native plugins, scans + refines the route tree and builds
 //! the framework stack. Returns the fully-seeded [`BuildCtx`].
 
+#[cfg(feature = "search")]
+use crate::emit_search_engine_index;
 use crate::{
     BuildCtx, PathBuf, Writer, apply_config_patch, build_cache, emit_content_search_indexes,
     emit_snapshot_lint, find_config_file, fire_lifecycle_hook, framework_shim, load_config_strict,
     plugin_declares_any, refine_render_modes_from_ast, resolve_cache_handler_via_plugin,
     scan_routes_with_plugins,
 };
-#[cfg(feature = "search")]
-use crate::emit_search_engine_index;
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_load<'w>(

@@ -423,8 +423,12 @@ mod tests {
         assert_eq!(s.loop_lag_us, 7_500, "the probe's last overshoot");
         // rss_mb: the sandbox has statm; a nonzero resident set is a
         // sanity bound, not a pin on the exact value.
+        // The RSS probe reads /proc/self/statm (Linux); elsewhere it
+        // legitimately reports 0, so only the sane upper bound pins.
+        #[cfg(target_os = "linux")]
+        assert!(s.rss_mb > 0, "rss reads in a sane MiB range: {}", s.rss_mb);
         assert!(
-            s.rss_mb > 0 && s.rss_mb < 64 * 1024,
+            s.rss_mb < 64 * 1024,
             "rss reads in a sane MiB range: {}",
             s.rss_mb
         );

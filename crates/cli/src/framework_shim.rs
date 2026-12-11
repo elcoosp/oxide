@@ -1860,7 +1860,10 @@ mod tests {
         // The relative specifier became the absolute file URL of the REAL
         // source (canonicalized through `..`), the bare one is untouched.
         assert!(
-            out.contains(&format!("\"file://{}\"", comp.display())),
+            out.contains(&format!(
+                "\"file://{}\"",
+                comp.canonicalize().unwrap().display()
+            )),
             "relative import re-anchored: {out}"
         );
         assert!(
@@ -1886,17 +1889,18 @@ mod tests {
         let out = absolutize_relative_imports(js, &src);
         // The missing file falls back to lexical resolution (no canonicalize
         // hit), still producing an absolute file:// URL.
+        let base = dir.path().canonicalize().unwrap();
         assert!(
             out.contains(&format!(
                 "\"file://{}\"",
-                dir.path().join("gone-away.mjs").display()
+                base.join("gone-away.mjs").display()
             )),
             "missing relative file still lexically anchored: {out}"
         );
         assert!(
             out.contains(&format!(
                 "\"file://{}\"",
-                dir.path().join("side-effect.mjs").display()
+                base.join("side-effect.mjs").display()
             )),
             "side-effect import anchored: {out}"
         );

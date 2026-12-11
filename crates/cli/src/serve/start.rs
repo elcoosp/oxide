@@ -1,5 +1,7 @@
 //! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
+#[cfg(feature = "search")]
+use crate::build_search_endpoint;
 use crate::{
     BoxedResponse, CliInspector, DispatchDeps, PathBuf, PprShellStore, PprShells,
     SwappableRouteTree, Writer, build_action_dispatcher, build_dispatch_swappable,
@@ -10,8 +12,6 @@ use crate::{
     populate_dev_component_source, refine_render_modes_from_ast, resolve_cache_handler_via_plugin,
     scan_routes, set_session_ttl, start_server,
 };
-#[cfg(feature = "search")]
-use crate::build_search_endpoint;
 
 /// A handle over a started server, so tests can shut it down deterministically.
 /// Optional dev-server feature flags (§13.5).

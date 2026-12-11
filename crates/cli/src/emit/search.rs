@@ -1,8 +1,8 @@
 //! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::{Path, Writer};
 #[cfg(feature = "search")]
 use crate::{OxideError, search_emit};
+use crate::{Path, Writer};
 
 /// Emit a search index per configured content collection (§16.5). Writes
 /// `<dist>/content/<name>.index.json` — a deterministic JSON document the

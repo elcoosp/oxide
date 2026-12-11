@@ -445,15 +445,15 @@ pub(crate) use emit::{
     persist_diagnostics, scan_message_keys, stamp_i18n_locales,
 };
 mod endpoints;
+#[cfg(feature = "search")]
+pub(crate) use emit::{emit_search_engine_index, refresh_search_index};
+#[cfg(feature = "search")]
+pub(crate) use endpoints::build_search_endpoint;
 pub(crate) use endpoints::{
     AssetsImageBackend, TakumiOgBackendImpl, build_action_dispatcher, build_endpoint_dispatcher,
     build_image_endpoint, build_js_server_fn_dispatcher, build_middleware_dispatcher,
     build_og_endpoint, build_socket_dispatcher, cfg_socket_routes,
 };
-#[cfg(feature = "search")]
-pub(crate) use endpoints::build_search_endpoint;
-#[cfg(feature = "search")]
-pub(crate) use emit::{emit_search_engine_index, refresh_search_index};
 mod hooks;
 pub(crate) use hooks::{
     apply_config_patch, build_css_transform_hook, build_js_plugin_generate_bundle_hook,

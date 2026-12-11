@@ -131,7 +131,7 @@ fn links_resolve_the_real_package_root_not_the_node_modules_link() {
     );
     assert_eq!(
         link.watch_root,
-        pkg.join("src"),
+        pkg.canonicalize().expect("fixture exists").join("src"),
         "the watch root is the package's source tree"
     );
 }
@@ -152,7 +152,9 @@ fn watcher_roots_gain_the_linked_packages_source_dirs() {
         watcher.roots
     );
     assert!(
-        watcher.roots.contains(&pkg.join("src")),
+        watcher
+            .roots
+            .contains(&pkg.canonicalize().expect("fixture exists").join("src")),
         "the linked package's source dir is watched: {:?}",
         watcher.roots
     );
