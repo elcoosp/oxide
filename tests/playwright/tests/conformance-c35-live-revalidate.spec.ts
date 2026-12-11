@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, symlinkSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,13 +29,35 @@ let server: ChildProcess | undefined
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' }, live: { routes: ['/live'] } }))
+  // Live opt-in is per-route (page.server.ts `live: true` below); the
+  // top-level `live` section carries hub knobs only, no routes list.
+  writeFixture('oxide.config.ts', `import react from '@oxide-fw/react'
+import { defineConfig } from '@oxide-fw/core'
+export default defineConfig({
+  framework: react({ ssr: 'real' }),
+  routes: { dir: 'src/routes' },
+  adapter: 'binary',
+})
+`)
   writeFixture('src/routes/live/page.tsx', 'export default ({ data }) => <div data-live>{data?.n}</div>')
   writeFixture('src/routes/live/page.server.ts',
-    `export const config = { render: 'dynamic', live: true, revalidate: { tags: ['atlas:live'] } }\n` +
+    `import { defineAction } from '@oxide-fw/core/server'\n` +
+      `export const config = { render: 'dynamic', live: true }\n` +
       `let n = 0\n` +
-      `export const load = async () => ({ n: ++n })\n`,
+      `export const load = async () => ({ n: ++n })\n` +
+      `export const actions = {\n` +
+      `  bump: defineAction({\n` +
+      `    run: async ({ revalidate }) => {\n` +
+      `      revalidate.path('/live')\n` +
+      `      return { ok: true }\n` +
+      `    },\n` +
+      `  }),\n` +
+      `}\n`,
   )
+    // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
+  // smoke app's installed node_modules (the temp root has no ancestors
+  // with the packages, so SSR imports would fall back to the shell).
+  symlinkSync(join(repoRoot, 'examples/smoke-app-react', 'node_modules'), join(proj, 'node_modules'), 'junction')
   execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3218'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
   const deadline = Date.now() + 30_000
@@ -52,8 +74,14 @@ test('a live route update arrives after revalidate', async ({ page, request }) =
   await page.goto(`${base}/live`)
   const first = await page.locator('[data-live]').textContent()
   expect(first).toBeTruthy()
-  // Trigger the tag revalidation the live route depends on.
-  const trig = await request.post(`${base}/_oxide/revalidate`, { data: { tag: 'atlas:live' } })
+  // Trigger the revalidation the live route depends on: the bump
+  // action calls revalidate.path('/live'), which fans out to the live
+  // hub's path-tagged subscribers (the mechanism the ox-live fixture
+  // and the in-process live pins drive).
+  const trig = await request.post(`${base}/live?/bump`, {
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    form: {},
+  })
   expect(trig.ok()).toBe(true)
   // The open tab receives the fresh data (the §V2.2 <200 ms G2 target; allow
   // headroom for the SSE round-trip under the shared runner).

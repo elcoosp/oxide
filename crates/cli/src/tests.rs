@@ -14155,7 +14155,14 @@ async fn build_identity_advertises_and_rejects_stale_on_the_wire() {
         "export default () => null;",
     )
     .unwrap();
-    write_config(&root, r#"{ "adapter": "react" }"#);
+    // The stack is handed oxide.config.ts explicitly (below), so write
+    // that file — write_config's oxide.config.json is not what the
+    // framework loader imports on this path.
+    std::fs::write(
+        root.join("oxide.config.ts"),
+        "export default { framework: { adapter: 'react' } }\n",
+    )
+    .unwrap();
 
     // ---- Phase 1: the stage + the advertise + the bootstrap --------------
     let stack = crate::framework_shim::build_framework_stack(

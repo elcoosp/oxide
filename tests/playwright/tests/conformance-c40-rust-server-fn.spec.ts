@@ -8,7 +8,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, symlinkSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,7 +28,20 @@ let server: ChildProcess | undefined
 test.beforeAll(async () => {
   test.setTimeout(120_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' }, rustFns: true }))
+  // No `rustFns` config key exists: native server functions are
+  // discovered from *.server.rs sources + a cdylib Cargo project
+  // (phase_native), which the Cargo.toml fixture below provides.
+  writeFixture('oxide.config.ts', `import react from '@oxide-fw/react'
+import { defineConfig } from '@oxide-fw/core'
+export default defineConfig({
+  framework: react({ ssr: 'real' }),
+  routes: { dir: 'src/routes' },
+  adapter: 'binary',
+})
+`)
+  writeFixture('Cargo.toml',
+    `[package]\nname = "c40-fixture"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\npath = "src/routes/index/rust.server.rs"\n\n[dependencies]\noxide-rustfn = { path = "${join(repoRoot, 'crates', 'rustfn')}" }\n`,
+  )
   writeFixture('src/routes/index/page.tsx', 'export default () => null')
   // A Rust server function: the host loads it as a cdylib and exports it over
   // `/_oxide/fn/<id>`. The ABI is bytes-in / bytes-out (§V2-F08).
@@ -36,6 +49,10 @@ test.beforeAll(async () => {
     `#[oxide_fw::server_fn(name = "rust-hello")]\n` +
       `pub fn rust_hello(who: &str) -> String { format!("hello from rust, {}", who) }\n`,
   )
+    // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
+  // smoke app's installed node_modules (the temp root has no ancestors
+  // with the packages, so SSR imports would fall back to the shell).
+  symlinkSync(join(repoRoot, 'examples/smoke-app-react', 'node_modules'), join(proj, 'node_modules'), 'junction')
   execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3220'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
   const deadline = Date.now() + 30_000

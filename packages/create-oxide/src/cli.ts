@@ -246,7 +246,10 @@ export const FRAMEWORK_RUNTIME_DEPS: Record<Framework, Record<string, string>> =
     'solid-js': '^2.0.0-rc.14',
     '@solidjs/web': '^2.0.0-rc.14',
     'babel-preset-solid': '^1.9.16',
-    '@babel/core': '^8.0.9',
+    // ^7 (not ^8): babel-preset-solid peers @babel/core ^7.0.0 and the
+    // scaffold installs with npm, which refuses the ^8 peer conflict
+    // (pnpm-based workspaces tolerate it; npm does not).
+    '@babel/core': '^7.0.0',
   },
 };
 

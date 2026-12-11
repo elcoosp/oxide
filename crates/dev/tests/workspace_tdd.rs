@@ -20,7 +20,9 @@
 //!   onto the real tree, so graph nodes and watcher events agree.
 
 use oxide_fw_dev::Watcher;
-use oxide_fw_dev::workspace::{LinkedPackage, ManifestWorkspaceLinks, WorkspaceLinks, real_path};
+use oxide_fw_dev::workspace::{LinkedPackage, ManifestWorkspaceLinks, WorkspaceLinks};
+#[cfg(unix)]
+use oxide_fw_dev::workspace::real_path;
 use std::path::{Path, PathBuf};
 
 /// Build the fixture workspace the spec names: `apps/web` (the app) and

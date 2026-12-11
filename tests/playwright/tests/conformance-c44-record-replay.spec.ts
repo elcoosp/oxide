@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync} from 'node:fs'
+import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, symlinkSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,9 +29,20 @@ let server: ChildProcess | undefined
 test.beforeAll(async () => {
   test.setTimeout(90_000)
   if (!existsSync(oxideBin)) throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
-  writeFixture('oxide.config.json', JSON.stringify({ framework: { adapter: 'react' } }))
+  writeFixture('oxide.config.ts', `import react from '@oxide-fw/react'
+import { defineConfig } from '@oxide-fw/core'
+export default defineConfig({
+  framework: react({ ssr: 'real' }),
+  routes: { dir: 'src/routes' },
+  adapter: 'binary',
+})
+`)
   writeFixture('src/routes/index/page.tsx', 'export default () => null')
   writeFixture('src/routes/index/page.server.ts', `export const config = { render: 'dynamic' }\nexport const load = async () => ({ msg: 'replay-me' })\n`)
+    // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
+  // smoke app's installed node_modules (the temp root has no ancestors
+  // with the packages, so SSR imports would fall back to the shell).
+  symlinkSync(join(repoRoot, 'examples/smoke-app-react', 'node_modules'), join(proj, 'node_modules'), 'junction')
   execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
   // Record pass: capture the response under OXIDE_RECORD.
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3221'], {
