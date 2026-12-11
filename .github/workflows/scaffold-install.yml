@@ -105,6 +105,10 @@ jobs:
           OXIDE_BIN: ${{ github.workspace }}/target/release/oxide
         run: |
           $OXIDE_BIN --version
+          # The scaffolded app's scripts call bare `oxide` (the
+          # @oxide-fw/cli dep is deleted above so no postinstall download
+          # runs) — put the locally built binary on PATH for this step.
+          export PATH="${{ github.workspace }}/target/release:$PATH"
           npm run build
 
       - name: Boot + curl
@@ -112,6 +116,7 @@ jobs:
         env:
           OXIDE_BIN: ${{ github.workspace }}/target/release/oxide
         run: |
+          export PATH="${{ github.workspace }}/target/release:$PATH"
           npm run start &
           for i in $(seq 1 60); do
             sleep 1
