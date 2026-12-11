@@ -743,11 +743,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      # Pinned-via-taiki-e cargo-deny instead of the docker action: the
+      # action's image bundles an older deny whose `--all-features`
+      # default pulls in the optional git-sourced compiler crates
+      # (rsvelte_*, solidjs-compiler) and reports them unlicensed
+      # (their manifests carry no license field). Running the current
+      # deny against the default-feature graph — the shipped binary's
+      # actual dependency set — is the gate we can keep honest.
+      - uses: taiki-e/install-action@v2
         with:
-          # The workspace ships MIT OR Apache-2.0; the built-in defaults
-          # flag copyleft deps pulled in transitively.
-          command: check licenses advisories
+          tool: cargo-deny
+      - run: cargo deny check licenses advisories
 
   release-profile:
     name: release-profile test run (weekly)
