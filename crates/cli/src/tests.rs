@@ -14157,12 +14157,33 @@ async fn build_identity_advertises_and_rejects_stale_on_the_wire() {
     .unwrap();
     // The stack is handed oxide.config.ts explicitly (below), so write
     // that file — write_config's oxide.config.json is not what the
-    // framework loader imports on this path.
+    // framework loader imports on this path. Shape mirrors the smoke
+    // apps: the react factory carries the render descriptor the
+    // loader requires (`framework.render`).
     std::fs::write(
         root.join("oxide.config.ts"),
-        "export default { framework: { adapter: 'react' } }\n",
+        "import react from '@oxide-fw/react'\nimport { defineConfig } from '@oxide-fw/core'\nexport default defineConfig({ framework: react({ ssr: 'real' }), routes: { dir: 'src/routes' }, adapter: 'binary' })\n",
     )
     .unwrap();
+    // The temp root has no installed packages: link the workspace
+    // @oxide-fw/{react,core} the config factory imports (the same
+    // symlink pattern bundle_edge_entry_accepts_mdx uses for react).
+    {
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("workspace root");
+        let oxide_fw = root.join("node_modules/@oxide-fw");
+        std::fs::create_dir_all(&oxide_fw).unwrap();
+        for pkg in ["react", "core"] {
+            let src = workspace.join("packages").join(pkg);
+            let dst = oxide_fw.join(pkg);
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&src, &dst).unwrap();
+            #[cfg(not(unix))]
+            copy_dir_recursive_for_test(&src, &dst).expect("copy workspace package");
+        }
+    }
 
     // ---- Phase 1: the stage + the advertise + the bootstrap --------------
     let stack = crate::framework_shim::build_framework_stack(
@@ -14278,7 +14299,8 @@ async fn build_identity_advertises_and_rejects_stale_on_the_wire() {
     // construction). The bake runs after the stamp, and the shells live
     // outside the covered set (dist/client, dist/server, routes.manifest),
     // so the id stays the recomputed value above.
-    let shell = std::fs::read_to_string(dist.join("index.html")).expect("the prerendered shell");
+    let shell = std::fs::read_to_string(dist.join("prerendered/index.html"))
+        .expect("the prerendered shell");
     assert!(
         shell.contains(&format!("build:\"{stamped}\"")),
         "the prerendered shell carries the stamped build id"

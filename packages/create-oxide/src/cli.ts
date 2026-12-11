@@ -146,7 +146,11 @@ export const meta = defineMeta(({ data }) => ({ title: data.message }))
 
 export function layoutComponent(framework: Framework): string {
   if (framework === 'vue') {
-    return `<script setup></script>
+    // A comment body keeps the block a real <script> for
+    // @vue/compiler-sfc (an empty one reads as "no <script> tags").
+    return `<script setup lang="ts">
+// Layout shell: the slot below renders the matched page.
+</script>
 
 <template>
   <slot />
