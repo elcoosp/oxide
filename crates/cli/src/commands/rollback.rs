@@ -11,7 +11,7 @@
 //! still lands and the output says a restart is required instead of
 //! pretending the signal was delivered.
 
-use crate::*;
+use crate::{PathBuf, Writer};
 
 /// `oxide rollback` — repoint `dist/` at a retained generation (§V2-F10
 /// step 4) and hang the running serve up so its promote picks the
@@ -90,7 +90,7 @@ fn signal_running_serve(rootp: &std::path::Path, w: Writer<'_>) -> anyhow::Resul
     let quiet = |mut cmd: std::process::Command| {
         cmd.stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        cmd.status().map(|s| s.success()).unwrap_or(false)
+        cmd.status().is_ok_and(|s| s.success())
     };
     let mut probe = std::process::Command::new("kill");
     probe.arg("-0").arg(&pid);

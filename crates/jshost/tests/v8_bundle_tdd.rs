@@ -35,7 +35,7 @@ async fn v8_evaluates_a_real_bundle_route_module() {
             },
             CallInput {
                 payload: serde_json::json!({}),
-                headers: Default::default(),
+                headers: std::collections::BTreeMap::default(),
                 has_body: false,
                 request_id: "v8-bundle-test".into(),
                 route: None,

@@ -55,8 +55,7 @@ static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 fn unique_nonce() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_nanos());
     let seq = NONCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     format!("{pid}-{nanos}-{seq}", pid = std::process::id())
 }

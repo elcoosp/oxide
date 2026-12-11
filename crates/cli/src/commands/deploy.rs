@@ -11,15 +11,14 @@
 //! the release the pointer names is never pruned — the rollback-safety
 //! rule) and `--rollback` runs [`rollback`] (the one small pointer write).
 
-use crate::*;
+use crate::{PathBuf, Writer};
 
 /// The deploy instant: epoch millis of "now". The engine takes it as a
 /// parameter (the pins freeze it); the CLI hands the wall clock.
 fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Build the `DeployStore` for a target string: `dir:/path` constructs the

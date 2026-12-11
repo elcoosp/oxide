@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, PathBuf, Writer, url_path_from_rel, walk_files};
 
 /// Derive the request URL from a prerender output path. `prerendered/index.html`
 /// → `/`; `prerendered/blog/hello.html` → `/blog/hello`; `prerendered/foo.html`

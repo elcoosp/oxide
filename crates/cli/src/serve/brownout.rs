@@ -111,13 +111,14 @@ impl BrownoutWiring {
             .ok()
             .filter(|n| n.is_finite() && *n >= 1.0)
             .map(|n| n * 100.0))
-        .map(|pct| {
+        .map_or(DEFAULT_STALE_CEILING_PCT, |pct| {
             // One documented rounding at the config boundary: the percent
             // is an integer; every consumer compares in exact integer
             // math.
-            u64::try_from(pct.round() as u128).unwrap_or(u64::MAX)
-        })
-        .unwrap_or(DEFAULT_STALE_CEILING_PCT);
+            // `pct` is >= 100 here (the filter above keeps n >= 1.0), so
+            // the decimal spelling is a plain unsigned integer text.
+            pct.round().to_string().parse::<u64>().unwrap_or(u64::MAX)
+        });
         Some(Self {
             governor: Arc::new(Governor::new()),
             stale_ceiling_pct: ceiling_pct,
@@ -364,11 +365,13 @@ mod tests {
     #[test]
     fn ceiling_parses_to_the_percent_form() {
         let metrics = Arc::new(Metrics::new());
-        let mut cfg = BrownoutConfig::default();
         // The config default is `enabled: false` (the inert posture) — the
         // wiring constructs only for an enabled config, so this pin opts in
         // explicitly (the arm below flips it back off).
-        cfg.enabled = true;
+        let mut cfg = BrownoutConfig {
+            enabled: true,
+            ..Default::default()
+        };
         let w =
             BrownoutWiring::from_config(&cfg, None, metrics.clone()).expect("enabled: true wires");
         assert_eq!(

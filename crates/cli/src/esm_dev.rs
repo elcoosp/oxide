@@ -52,8 +52,8 @@ pub const PREBUNDLE_DIR: &str = ".oxide/esm-prebundle";
 /// what `serve_css_module` exports over the wire.
 ///
 /// Called:
-///   - At dev boot (cmd_dev), so the first SSR request works.
-///   - On a `.module.css` change (watcher's StyleSwap branch), so SSR sees
+///   - At dev boot (`cmd_dev`), so the first SSR request works.
+///   - On a `.module.css` change (watcher's `StyleSwap` branch), so SSR sees
 ///     the new map on the next request while the CLIENT injects the new
 ///     style via the existing /@css/ reload.
 ///
@@ -62,13 +62,13 @@ pub const PREBUNDLE_DIR: &str = ".oxide/esm-prebundle";
 /// (which produces an unstyled SSR element, matching prior behaviour for
 /// that file — never a hard failure of the whole page).
 pub fn precompute_css_modules(root: &Path) -> anyhow::Result<()> {
+    use oxide_fw_assets::{CssBackend, CssInput, CssKind};
     let src = root.join("src");
     if !src.is_dir() {
         return Ok(());
     }
     let out = root.join(".oxide").join("css-modules");
     std::fs::create_dir_all(&out)?;
-    use oxide_fw_assets::{CssBackend, CssInput, CssKind};
     let backend = oxide_fw_assets::LightningCssBackend;
     let mut stack = vec![src.clone()];
     while let Some(dir) = stack.pop() {
@@ -91,10 +91,10 @@ pub fn precompute_css_modules(root: &Path) -> anyhow::Result<()> {
             let Ok(code) = std::fs::read_to_string(&p) else {
                 continue;
             };
-            let rel_path = p
-                .strip_prefix(&src)
-                .map(|r| r.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| fname.to_string());
+            let rel_path = p.strip_prefix(&src).map_or_else(
+                |_| fname.to_string(),
+                |r| r.to_string_lossy().replace('\\', "/"),
+            );
             let input = CssInput {
                 code,
                 // Same `file` the client `serve_css_module` passes —
@@ -226,33 +226,33 @@ pub fn mapped_hmr_error(
 ) -> oxide_fw_diagnostics::Diagnostic {
     use oxide_fw_dev::frames::FrameMapper;
     let mut diag = diag;
-    if diag.frames.is_empty() {
-        if let Some(key) = src_rel_key(rootp, changed) {
-            // The module head the map can speak for: the lowered output's
-            // first lines are the injected runtime import (no mapped
-            // token), so the honest head position is the first one the
-            // store answers — found through the store itself, never
-            // guessed. A module whose map answers nowhere (or no store)
-            // attaches at the literal head and stays `mapped: false`.
-            let mut line = 1;
-            if let Some(store) = module_maps {
-                if let Ok(maps) = store.lock() {
-                    for l in 1..=8u32 {
-                        if maps.original_of(&key, l, 1).is_some() {
-                            line = l;
-                            break;
-                        }
-                    }
+    if diag.frames.is_empty()
+        && let Some(key) = src_rel_key(rootp, changed)
+    {
+        // The module head the map can speak for: the lowered output's
+        // first lines are the injected runtime import (no mapped
+        // token), so the honest head position is the first one the
+        // store answers — found through the store itself, never
+        // guessed. A module whose map answers nowhere (or no store)
+        // attaches at the literal head and stays `mapped: false`.
+        let mut line = 1;
+        if let Some(store) = module_maps
+            && let Ok(maps) = store.lock()
+        {
+            for l in 1..=8u32 {
+                if maps.original_of(&key, l, 1).is_some() {
+                    line = l;
+                    break;
                 }
             }
-            diag.frames = vec![oxide_fw_diagnostics::StackFrame {
-                file: key,
-                line,
-                column: 1,
-                function: None,
-                mapped: false,
-            }];
         }
+        diag.frames = vec![oxide_fw_diagnostics::StackFrame {
+            file: key,
+            line,
+            column: 1,
+            function: None,
+            mapped: false,
+        }];
     }
     match module_maps {
         Some(store) => match store.lock() {
@@ -366,11 +366,8 @@ pub async fn serve_pool_compiled_module(
             .with_header("cache-control", "no-cache")
     };
     let abs = state.root.join("src").join(rel_path);
-    let src = match std::fs::read_to_string(&abs) {
-        Ok(s) => s,
-        Err(_) => {
-            return fail(format!("source not found: src/{rel_path}"));
-        }
+    let Ok(src) = std::fs::read_to_string(&abs) else {
+        return fail(format!("source not found: src/{rel_path}"));
     };
     // The F02 dev warn rides the pool-compiled transform too (the Solid
     // `.tsx` arm is JSX; the SFC sources' surface is empty and no-ops).
@@ -410,7 +407,7 @@ pub async fn serve_pool_compiled_module(
     });
     let req = oxide_fw_jshost::CallInput {
         payload,
-        headers: Default::default(),
+        headers: BTreeMap::default(),
         has_body: false,
         request_id: format!("esm-sfc:{rel_path}"),
         route: None,
@@ -513,6 +510,7 @@ pub fn generate_esm_boot_entry(
     islands: &BTreeMap<String, oxide_fw_config::IslandSpec>,
     framework: &str,
 ) -> anyhow::Result<PathBuf> {
+    use std::fmt::Write as _;
     let out = root.join(BOOT_ENTRY_PATH);
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
@@ -533,19 +531,19 @@ pub fn generate_esm_boot_entry(
     let mut src = String::new();
     src.push_str("// Generated by `oxide dev` (native ESM mode). Do not edit.\n");
     src.push_str("import ");
-    src.push_str(&format!("{hot_url:?}"));
+    let _ = write!(src, "{hot_url:?}");
     src.push_str(";\n");
     // The main client barrel is best-effort: it pulls in React via hydration
     // glue, which is only available once Phase 1b's prebundle lands. When it's
     // missing the HMR runtime still installs (from the hot.ts import above).
     if let Some(client_url) = lookup.get("@oxide-fw/core/client") {
         src.push_str("import ");
-        src.push_str(&format!("{client_url:?}"));
+        let _ = write!(src, "{client_url:?}");
         src.push_str(";\n");
     }
     for url in components.values() {
         src.push_str("import ");
-        src.push_str(&format!("{url:?}"));
+        let _ = write!(src, "{url:?}");
         src.push_str(";\n");
     }
     // Wire the CONFIGURED framework's client adapter. The previous hard-
@@ -571,17 +569,13 @@ pub fn generate_esm_boot_entry(
     if let Some(adapter_spec) = adapter_specifier
         && let Some(adapter_url) = lookup.get(adapter_spec.as_str())
     {
-        src.push_str(&format!(
-            "import {{ clientAdapter }} from {adapter_url:?};\n"
-        ));
+        let _ = writeln!(src, "import {{ clientAdapter }} from {adapter_url:?};");
     }
-    let boot_fn_url = lookup
-        .get("@oxide-fw/core/client/boot")
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| "@oxide-fw/core/client/boot".to_string());
-    src.push_str(&format!(
-        "import {{ bootWithRouter }} from {boot_fn_url:?};\n"
-    ));
+    let boot_fn_url = lookup.get("@oxide-fw/core/client/boot").map_or_else(
+        || "@oxide-fw/core/client/boot".to_string(),
+        std::string::ToString::to_string,
+    );
+    let _ = writeln!(src, "import {{ bootWithRouter }} from {boot_fn_url:?};");
     // Island imports must come BEFORE the map — `import` at statement
     // position only. Emitting them inside the object literal is a syntax
     // error ("Unexpected token '{'" at the first island line).
@@ -595,12 +589,12 @@ pub fn generate_esm_boot_entry(
     for (name, spec) in islands {
         let path: &str = spec.src();
         let sym = format!("__island_{name}");
-        src.push_str(&format!("import {sym} from {path:?};\n"));
+        let _ = writeln!(src, "import {sym} from {path:?};");
     }
     src.push_str("const __modules = {\n");
     for name in islands.keys() {
         let sym = format!("__island_{name}");
-        src.push_str(&format!("  {name:?}: {sym},\n"));
+        let _ = writeln!(src, "  {name:?}: {sym},");
     }
     src.push_str("};\n");
 
@@ -950,7 +944,7 @@ pub fn effective_prebundle_list(
 pub fn prebundle_cjs_deps(root: &Path, packages: &[String]) -> anyhow::Result<()> {
     let out_dir = root.join(PREBUNDLE_DIR);
     std::fs::create_dir_all(&out_dir)?;
-    copy_framework_dist(root, &out_dir)?;
+    copy_framework_dist(root, &out_dir);
 
     if packages.is_empty() {
         return Ok(());
@@ -990,7 +984,7 @@ pub fn prebundle_cjs_deps(root: &Path, packages: &[String]) -> anyhow::Result<()
     Ok(())
 }
 
-fn copy_framework_dist(root: &Path, out_dir: &Path) -> anyhow::Result<()> {
+fn copy_framework_dist(root: &Path, out_dir: &Path) {
     let mut copied_any = false;
 
     let mut copy_pkg = |src: &Path, name: &str| -> anyhow::Result<()> {
@@ -1036,7 +1030,6 @@ fn copy_framework_dist(root: &Path, out_dir: &Path) -> anyhow::Result<()> {
              will 404. Run `pnpm --filter @oxide-fw/core build` first."
         );
     }
-    Ok(())
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -1140,7 +1133,7 @@ fn rewrite_imports(
 /// keeps its relative SFC imports verbatim, and when a CHILD component
 /// changes the re-imported page module must fetch the child with a fresh
 /// query or the browser's ESM cache serves the stale instance. The ESM
-/// handler strips the query before dispatching (path_of), so the URLs are
+/// handler strips the query before dispatching (`path_of`), so the URLs are
 /// served by the same pool-compile path.
 fn is_js_specifier(spec: &str) -> bool {
     if !(spec.starts_with("./") || spec.starts_with("../")) {
@@ -1167,7 +1160,7 @@ fn is_js_specifier(spec: &str) -> bool {
 }
 
 /// §1.3: resolve a relative js specifier to `/src/<rel>?t=<mtime>`. The
-/// watcher publishes a ModuleUpdate for every importer of the changed
+/// watcher publishes a `ModuleUpdate` for every importer of the changed
 /// file; when that importer is re-imported, the fresh bytes contain the
 /// new `?t=` here, so the browser re-evaluates the dep instead of serving
 /// its cached module. Together these close the stale-binding gap.
@@ -1205,25 +1198,25 @@ fn normalize_lexical(path: &std::path::Path) -> std::path::PathBuf {
 
 fn resolve_js_candidate(joined: &std::path::Path) -> Option<std::path::PathBuf> {
     let joined = normalize_lexical(joined);
-    if let Ok(p) = std::fs::canonicalize(&joined) {
-        if p.is_file() {
-            return Some(p);
-        }
+    if let Ok(p) = std::fs::canonicalize(&joined)
+        && p.is_file()
+    {
+        return Some(p);
     }
     for ext in SRC_RESOLVE_EXTENSIONS {
         let cand = std::path::PathBuf::from(format!("{}{}", joined.display(), ext));
-        if let Ok(p) = std::fs::canonicalize(&cand) {
-            if p.is_file() {
-                return Some(p);
-            }
+        if let Ok(p) = std::fs::canonicalize(&cand)
+            && p.is_file()
+        {
+            return Some(p);
         }
     }
     for ext in SRC_RESOLVE_INDEX_EXTENSIONS {
         let cand = joined.join(format!("index{ext}"));
-        if let Ok(p) = std::fs::canonicalize(&cand) {
-            if p.is_file() {
-                return Some(p);
-            }
+        if let Ok(p) = std::fs::canonicalize(&cand)
+            && p.is_file()
+        {
+            return Some(p);
         }
     }
     None
@@ -1351,8 +1344,7 @@ pub(crate) fn warn_pure_on_props(state: &EsmDevState, rel_key: &str, source: &st
         let fresh = state
             .warned_pure_on_props
             .lock()
-            .map(|mut warned| warned.insert(key))
-            .unwrap_or(false);
+            .is_ok_and(|mut warned| warned.insert(key));
         if fresh {
             tracing::warn!(
                 code = ISL_PURE_ON_PROPS,
@@ -1450,14 +1442,14 @@ fn resolve_src_rel(src_root: &std::path::Path, rel_path: &str) -> Option<String>
 
 fn path_of(url: &str) -> &str {
     let url = if let Some(rest) = url.strip_prefix("http://") {
-        rest.find('/').map(|i| &rest[i..]).unwrap_or("/")
+        rest.find('/').map_or("/", |i| &rest[i..])
     } else if let Some(rest) = url.strip_prefix("https://") {
-        rest.find('/').map(|i| &rest[i..]).unwrap_or("/")
+        rest.find('/').map_or("/", |i| &rest[i..])
     } else {
         url
     };
-    let p = url.split_once('?').map(|(p, _)| p).unwrap_or(url);
-    p.split_once('#').map(|(p, _)| p).unwrap_or(p)
+    let p = url.split_once('?').map_or(url, |(p, _)| p);
+    p.split_once('#').map_or(p, |(p, _)| p)
 }
 
 fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
@@ -1489,12 +1481,9 @@ fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
     let resolved = resolve_src_rel(&state.root.join("src"), rel_path);
     let rel_path = resolved.as_deref().unwrap_or(rel_path);
     let abs = state.root.join("src").join(rel_path);
-    let src = match std::fs::read_to_string(&abs) {
-        Ok(s) => s,
-        Err(_) => {
-            return OxideResponse::new(404, format!("source not found: src/{rel_path}"))
-                .with_header("content-type", "text/plain; charset=utf-8");
-        }
+    let Ok(src) = std::fs::read_to_string(&abs) else {
+        return OxideResponse::new(404, format!("source not found: src/{rel_path}"))
+            .with_header("content-type", "text/plain; charset=utf-8");
     };
     // The F02 dev warn rides the transform: the served source is the
     // props surface (the manifest key is the root-relative spelling the
@@ -1524,10 +1513,10 @@ fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
             // spelling the §13.4 frames use — the publish sites map their
             // diagnostics through it. A store-less module keeps its
             // frames honest at the generated position.
-            if let Some(map) = srcmap {
-                if let Ok(mut maps) = state.module_maps.lock() {
-                    maps.insert(path_for_compiler.clone(), map);
-                }
+            if let Some(map) = srcmap
+                && let Ok(mut maps) = state.module_maps.lock()
+            {
+                maps.insert(path_for_compiler.clone(), map);
             }
             code
         }
@@ -1626,13 +1615,10 @@ fn serve_source_file(state: &EsmDevState, rel_path: &str) -> OxideResponse {
 /// function's *body* never reaches the browser — only a network proxy.
 fn serve_server_fn_module(state: &EsmDevState, rel_path: &str) -> OxideResponse {
     let abs = state.root.join("src").join(rel_path);
-    let src = match std::fs::read_to_string(&abs) {
-        Ok(s) => s,
-        Err(_) => {
-            return OxideResponse::new(404, format!("server module not found: src/{rel_path}"))
-                .with_header("content-type", "text/plain; charset=utf-8")
-                .with_header("cache-control", "no-cache");
-        }
+    let Ok(src) = std::fs::read_to_string(&abs) else {
+        return OxideResponse::new(404, format!("server module not found: src/{rel_path}"))
+            .with_header("content-type", "text/plain; charset=utf-8")
+            .with_header("cache-control", "no-cache");
     };
     // Same secret the prod build uses — so the client stub's `.id` matches
     // the SSR-side `.id` and hydration sees no mismatch. The dev server
@@ -1670,12 +1656,9 @@ fn serve_server_fn_module(state: &EsmDevState, rel_path: &str) -> OxideResponse 
 
 fn serve_css_module(state: &EsmDevState, rel_path: &str) -> OxideResponse {
     let abs = state.root.join("src").join(rel_path);
-    let source = match std::fs::read_to_string(&abs) {
-        Ok(s) => s,
-        Err(_) => {
-            return OxideResponse::new(404, format!("css not found: src/{rel_path}"))
-                .with_header("content-type", "text/plain; charset=utf-8");
-        }
+    let Ok(source) = std::fs::read_to_string(&abs) else {
+        return OxideResponse::new(404, format!("css not found: src/{rel_path}"))
+            .with_header("content-type", "text/plain; charset=utf-8");
     };
     // Tailwind entry: SSR-side disk-scan already emits the full generated
     // CSS via a <link>. The module itself is a no-op so the browser does not
@@ -1867,7 +1850,6 @@ fn lang_for(path: &str) -> &'static str {
     match ext {
         "tsx" => "tsx",
         "jsx" => "jsx",
-        "ts" | "mts" | "cts" => "ts",
         "js" | "mjs" | "cjs" => "js",
         _ => "ts",
     }
@@ -2770,7 +2752,7 @@ mod integration_tests {
             None
         );
         assert_eq!(
-            src_rel_key(tmp.path(), &std::path::Path::new("/elsewhere/x.ts")),
+            src_rel_key(tmp.path(), std::path::Path::new("/elsewhere/x.ts")),
             None
         );
     }

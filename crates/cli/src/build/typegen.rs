@@ -1,11 +1,11 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_typegen — routes.d.ts + i18n message catalogs
+//! `phase_typegen` — routes.d.ts + i18n message catalogs
 //! (spec WP-A01 phase 2). Regenerates `.oxide/types/routes.d.ts` (locale-aware
 //! overloads under i18n) and the `messages.d.ts` + per-locale/per-route catalog
 //! emission of §16-D.
 
-use crate::*;
+use crate::{BuildCtx, scan_message_keys};
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) fn phase_typegen(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {

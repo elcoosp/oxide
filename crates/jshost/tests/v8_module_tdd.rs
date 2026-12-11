@@ -10,7 +10,7 @@ use oxide_fw_jshost::{CallInput, EntryRef, JsHost, PoolConfig, V8Host};
 fn input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "v8-test".into(),
         route: None,
@@ -72,7 +72,7 @@ async fn v8_surfaces_a_missing_export() {
     std::fs::write(&module, "export const x = 1;\n").unwrap();
 
     let pool = V8Host::new().render_pool(PoolConfig::default()).unwrap();
-    let err = match pool
+    let Err(err) = pool
         .call(
             EntryRef {
                 kind: "render".into(),
@@ -82,9 +82,8 @@ async fn v8_surfaces_a_missing_export() {
             input(serde_json::json!({})),
         )
         .await
-    {
-        Ok(_) => panic!("missing export must error"),
-        Err(e) => e,
+    else {
+        panic!("missing export must error");
     };
     assert_eq!(err.0.code, "JSH-V8");
     assert!(
@@ -106,7 +105,7 @@ async fn v8_surfaces_a_throwing_export() {
     .unwrap();
 
     let pool = V8Host::new().render_pool(PoolConfig::default()).unwrap();
-    let err = match pool
+    let Err(err) = pool
         .call(
             EntryRef {
                 kind: "render".into(),
@@ -116,9 +115,8 @@ async fn v8_surfaces_a_throwing_export() {
             input(serde_json::json!({})),
         )
         .await
-    {
-        Ok(_) => panic!("throwing export must error"),
-        Err(e) => e,
+    else {
+        panic!("throwing export must error");
     };
     assert!(err.0.message.contains("kaboom"), "msg: {}", err.0.message);
 }

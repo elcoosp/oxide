@@ -13,7 +13,6 @@ repository.workspace = true
 [dependencies]
 tracing = { workspace = true }
 oxide-fw-diagnostics = { workspace = true }
-oxide-fw-graph = { workspace = true }
 oxide-fw-compiler = { workspace = true }
 # V2-F14 (the PWA worker emitter): the emitter plans over the typed
 # `sw:`/`offline:` keys the config crate owns — the CLI forwards the
@@ -116,9 +115,18 @@ required-features = ["bench-util"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-# V2-A02 finish: this crate now inherits the workspace lint policy
-# (`[workspace.lints]` rust warnings=deny, clippy pedantic=warn) — the
-# dedicated hygiene pass + `cargo clippy --fix` cleared every pedantic
-# finding in this crate's own sources, so the bare-table opt-out is retired.
-[lints]
-workspace = true
+# The workspace lint policy, spelled out instead of `workspace = true`
+# because cargo forbids overriding inherited lints (`cannot override
+# workspace.lints`): rust warnings deny + clippy pedantic warn, exactly
+# as `[workspace.lints]` in the root manifest — keep the two in sync.
+# Documented exception: `too_many_lines` is allowed because the
+# bundler's pipeline functions (`bundle_impl`, the Rolldown backend's
+# scan/write workers, the minifier, the prebundler) are single
+# match/loop bodies mirroring the pipeline stages arm-for-arm;
+# splitting them is a tracked refactor, not a lint fix.
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "allow"

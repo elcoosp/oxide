@@ -86,7 +86,7 @@ fn main() {
         ["axios", "react", "vue"]
             .iter()
             .map(|s| (*s).to_string())
-            .collect(),
+            .collect::<BTreeSet<_>>(),
         "react (two modules) dedups; contact's first-party module reaches nothing"
     );
 
@@ -94,7 +94,7 @@ fn main() {
     //    function the attest could call per-route if it ever needed the
     //    split (it does not; `reached_packages` is the one-read aggregate).
     let home_reached = packages_reached(&manifest.routes["home"].modules);
-    println!("\nhome route's own reached set: {:?}", home_reached);
+    println!("\nhome route's own reached set: {home_reached:?}");
 
     // 4. The intersection the attest's `filter_reached` performs: a mock
     //    lockfile lists five packages; only the three the bundle reached

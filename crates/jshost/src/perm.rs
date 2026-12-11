@@ -1,6 +1,6 @@
 //! V2-F19: the per-route capability permission policy substrate.
 //!
-//! Pure Rust — no V8, no deno_core, no tokio. The [`PermissionSet`] is the
+//! Pure Rust — no V8, no `deno_core`, no tokio. The [`PermissionSet`] is the
 //! typed grant a route declares (`config.permissions` /
 //! `export const permissions` in `page.server.ts`); [`host_allowed`] is the
 //! host-match predicate the `op_oxide_fetch` boundary check calls. The V8-
@@ -252,6 +252,9 @@ fn route_perms() -> &'static std::sync::RwLock<std::collections::HashMap<String,
 /// `declares_permissions`; the typed grant is parsed from the export's
 /// value). A route with no declaration is left absent — the caller seeds
 /// the unrestricted default for it.
+///
+/// # Panics
+/// Panics if the registry lock is poisoned (a thread panicked while holding it).
 pub fn set_route_permissions(route: &str, grant: PermissionSet) {
     route_perms()
         .write()
@@ -263,6 +266,8 @@ pub fn set_route_permissions(route: &str, grant: PermissionSet) {
 /// the Node advisory's read). Returns `None` when the route has no
 /// declaration (the unrestricted default applies).
 #[must_use]
+/// # Panics
+/// Panics if the registry lock is poisoned (a thread panicked while holding it).
 pub fn route_permissions(route: &str) -> Option<PermissionSet> {
     route_perms().read().unwrap().get(route).cloned()
 }
@@ -274,6 +279,8 @@ pub fn route_permissions(route: &str) -> Option<PermissionSet> {
 /// conservative posture. A host no registered grant denies produces no
 /// warn (the common case: most routes declare no permissions).
 #[must_use]
+/// # Panics
+/// Panics if the registry lock is poisoned (a thread panicked while holding it).
 pub fn any_route_denies_net(host: &str) -> bool {
     let regs = route_perms().read().unwrap();
     regs.values().any(|g| !g.is_net_allowed(host))
@@ -500,7 +507,7 @@ mod tests {
 
     /// The full `PermissionSet` round-trips through serde — the
     /// config-file shape (`{ net, env, fs }`, camelCase is the config
-    /// layer's concern; the substrate uses snake_case field names the
+    /// layer's concern; the substrate uses `snake_case` field names the
     /// typed config re-serializes).
     #[test]
     fn permission_set_round_trips() {

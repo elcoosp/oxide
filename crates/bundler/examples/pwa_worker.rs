@@ -110,7 +110,7 @@ fn main() {
     let sw = SwConfig::default();
 
     // 1. Plan: shells + every hashed asset, sorted and deduped — plus
-    //    the resolved fallback (the r9-K3 contract: the fallback ALWAYS
+    //    the resolved fallback (the offline-fallback contract: the fallback ALWAYS
     //    rides the install fetch, shell or not).
     let plan = plan_precache(&manifest, &sw, &offline, &shells);
     println!("build id:         {}", plan.build_id);

@@ -52,6 +52,9 @@ pub struct PrebundleResult {
 /// Bundle every entry in `packages` from CJS to ESM in `out_dir`, one file
 /// per package. See the module docs for why one-per-package and why
 /// inter-package externals.
+///
+/// # Errors
+/// Propagates failures from creating `out_dir`, resolving entry packages, and writing bundles (via `anyhow`).
 pub fn prebundle_cjs_to_esm(
     root: &Path,
     packages: &[String],
@@ -76,17 +79,17 @@ pub fn prebundle_cjs_to_esm(
         ..oxc_resolver::ResolveOptions::default()
     });
 
-    let mut resolved: Vec<(String, PathBuf)> = Vec::new();
+    let mut entries: Vec<(String, PathBuf)> = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     for pkg in packages {
         match resolver.resolve(root, pkg) {
-            Ok(r) => {
+            Ok(hit) => {
                 // Follow the CJS re-export wrapper (`react/jsx-runtime.js`
                 // -> `./cjs/react-jsx-runtime.development.js`) so Rolldown's
                 // CJS interop can see the `exports.X = ...` statements and
                 // emit real named ESM exports.
-                let entry = resolve_through_wrapper(r.path());
-                resolved.push((pkg.clone(), entry));
+                let entry = resolve_through_wrapper(hit.path());
+                entries.push((pkg.clone(), entry));
             }
             Err(e) => failures.push((pkg.clone(), format!("resolve: {e:?}"))),
         }
@@ -108,7 +111,7 @@ pub fn prebundle_cjs_to_esm(
     // to the IR renderer. A single multi-entry bundle (entries keep their
     // map-expected filenames, shared internals become one chunk) keeps
     // exactly one runtime instance across all of them.
-    let svelte_family: Vec<(String, PathBuf)> = resolved
+    let svelte_family: Vec<(String, PathBuf)> = entries
         .iter()
         .filter(|(pkg, _)| pkg == "svelte" || pkg.starts_with("svelte/"))
         .cloned()
@@ -135,7 +138,7 @@ pub fn prebundle_cjs_to_esm(
     let _ = std::fs::create_dir_all(&cache_dir);
 
     let mut work: Vec<(String, PathBuf, Vec<String>, String)> = Vec::new();
-    for (pkg, entry) in &resolved {
+    for (pkg, entry) in &entries {
         if svelte_family.iter().any(|(p, _)| p == pkg) {
             continue;
         }
@@ -154,9 +157,7 @@ pub fn prebundle_cjs_to_esm(
     }
 
     if !work.is_empty() {
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get().min(8))
-            .unwrap_or(4);
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let chunk_size = work.len().div_ceil(workers);
         let results: Vec<(String, Result<(), String>, String)> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -487,6 +488,7 @@ fn resolve_through_wrapper_impl(path: &Path, depth: u32) -> PathBuf {
 ///
 /// Idempotent: skips names the bundle already exports.
 fn augment_bundle_with_named_exports(bundle: &str, names: &[String]) -> String {
+    use std::fmt::Write as _;
     if names.is_empty() {
         return bundle.to_string();
     }
@@ -526,13 +528,11 @@ fn augment_bundle_with_named_exports(bundle: &str, names: &[String]) -> String {
 
     let mut out = String::with_capacity(bundle.len() + missing.len() * 60 + 100);
     out.push_str(&bundle[..default_idx]);
-    out.push_str(&format!("var __oxide_cjs_default = {expr};\n"));
-    out.push_str(&format!("export default __oxide_cjs_default{tail}"));
+    let _ = writeln!(out, "var __oxide_cjs_default = {expr};");
+    let _ = write!(out, "export default __oxide_cjs_default{tail}");
     out.push_str("\n// oxide: named exports extracted from the CJS source by oxide-fw-bundler\n");
     for name in missing {
-        out.push_str(&format!(
-            "export const {name} = __oxide_cjs_default.{name};\n"
-        ));
+        let _ = writeln!(out, "export const {name} = __oxide_cjs_default.{name};");
     }
     out
 }
@@ -564,6 +564,7 @@ fn augment_bundle_with_named_exports(bundle: &str, names: &[String]) -> String {
 /// Only specifiers listed in `externals` are rewritten; a `require` for
 /// anything else is left alone (and throws at runtime with a clear error).
 fn rewrite_require_calls(bundle: &str, externals: &[String]) -> String {
+    use std::fmt::Write as _;
     if externals.is_empty() {
         return bundle.to_string();
     }
@@ -594,7 +595,7 @@ fn rewrite_require_calls(bundle: &str, externals: &[String]) -> String {
 
     let mut with_imports = String::with_capacity(out.len() + imports.len() * 48);
     for (module_id, import_name) in &imports {
-        with_imports.push_str(&format!("import {import_name} from {module_id:?};\n"));
+        let _ = writeln!(with_imports, "import {import_name} from {module_id:?};");
     }
     with_imports.push_str(&out);
     with_imports
@@ -604,42 +605,6 @@ fn rewrite_require_calls(bundle: &str, externals: &[String]) -> String {
 /// Rolldown appends the extension).
 fn sanitized_stem(name: &str) -> String {
     name.replace('/', "-").replace('@', "")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitize_package_names() {
-        // The on-disk contract the dev server relies on: a prebundle entry is
-        // `<sanitized_stem(pkg)>.js` and is mapped from `/@prebundle/<stem>.js`.
-        let sanitized_filename = |name: &str| format!("{}.js", sanitized_stem(name));
-        assert_eq!(sanitized_filename("react"), "react.js");
-        assert_eq!(
-            sanitized_filename("react-dom/client"),
-            "react-dom-client.js"
-        );
-        assert_eq!(
-            sanitized_filename("react/jsx-runtime"),
-            "react-jsx-runtime.js"
-        );
-        assert_eq!(sanitized_filename("rangi/themes"), "rangi-themes.js");
-    }
-
-    #[test]
-    fn empty_packages_yields_empty_result() {
-        let tmp = tempfile::tempdir().unwrap();
-        let r = prebundle_cjs_to_esm(tmp.path(), &[], &tmp.path().join("out")).unwrap();
-        assert_eq!(r.bundled, [] as [std::string::String; 0]);
-        assert_eq!(
-            r.failures,
-            [] as [(std::string::String, std::string::String); 0]
-        );
-    }
-
-    // The test above will not actually bundle (no node_modules in a tempdir);
-    // the real bundling test is Playwright against a running dev server.
 }
 
 fn lockfile_stamp(root: &Path) -> u128 {
@@ -691,4 +656,40 @@ fn prebundle_cache_digest(
         hasher.update(&[0u8]);
     }
     hasher.finalize().to_hex().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_package_names() {
+        // The on-disk contract the dev server relies on: a prebundle entry is
+        // `<sanitized_stem(pkg)>.js` and is mapped from `/@prebundle/<stem>.js`.
+        let sanitized_filename = |name: &str| format!("{}.js", sanitized_stem(name));
+        assert_eq!(sanitized_filename("react"), "react.js");
+        assert_eq!(
+            sanitized_filename("react-dom/client"),
+            "react-dom-client.js"
+        );
+        assert_eq!(
+            sanitized_filename("react/jsx-runtime"),
+            "react-jsx-runtime.js"
+        );
+        assert_eq!(sanitized_filename("rangi/themes"), "rangi-themes.js");
+    }
+
+    #[test]
+    fn empty_packages_yields_empty_result() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = prebundle_cjs_to_esm(tmp.path(), &[], &tmp.path().join("out")).unwrap();
+        assert_eq!(r.bundled, [] as [std::string::String; 0]);
+        assert_eq!(
+            r.failures,
+            [] as [(std::string::String, std::string::String); 0]
+        );
+    }
+
+    // The test above will not actually bundle (no node_modules in a tempdir);
+    // the real bundling test is Playwright against a running dev server.
 }

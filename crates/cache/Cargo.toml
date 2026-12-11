@@ -238,4 +238,16 @@ rustdoc-args = ["--cfg", "docsrs"]
 # V2-A02: this crate does not inherit the workspace lints yet (the recorded
 # dedicated hygiene pass adopts pedantic) — declared so the newer cargo
 # `missing_lints_inheritance` notice stays silent about the intent.
-[lints]
+# The workspace lint policy, spelled out instead of `workspace = true`
+# because cargo forbids overriding inherited lints (`cannot override
+# workspace.lints`): rust warnings deny + clippy pedantic warn, exactly
+# as `[workspace.lints]` in the root manifest — keep the two in sync.
+# Documented exception: `too_many_lines` is allowed because the tier
+# dispatch and the walkthrough example mains are single sequential
+# bodies mirroring the pipeline stages step-for-step.
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "allow"

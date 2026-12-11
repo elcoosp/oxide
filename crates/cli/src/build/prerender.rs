@@ -1,12 +1,17 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_prerender — the §10.5 static-route prerender walk
+//! `phase_prerender` — the §10.5 static-route prerender walk
 //! (spec WP-A01 phase 2). Computes the nonce, walks every page route (the
 //! literal / runtime / absent `generateParams` arms), reuses unchanged
 //! outputs by source hash, runs `transformHtml`, archives the route tree
 //! and collects the L0 seed bodies + prerender records.
 
-use crate::*;
+use crate::{
+    BTreeMap, BuildCtx, PrerenderArgs, PrerenderTarget, PrerenderTargetsArgs, canonical_route_id,
+    l0_cache, param_name, pattern_of, plugin_render_head, prefixed_prerender_path,
+    prerender_locales, prerender_targets, route_source_hash, splice_nonce, try_reuse_prerender,
+    write_prerender,
+};
 
 /// V2-B01 tail: one page route's prerender dispatch answers, read off the
 /// boot-time [`oxide_fw_router::RouteContextTable`] row.
@@ -51,6 +56,7 @@ pub(crate) fn prerender_route_answers(
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_prerender(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
+    use oxide_fw_bundler::head::HeadProducer as _;
     let rootp = &cx.rootp;
     let dist = &cx.dist;
     let cfg = &cx.cfg;
@@ -191,7 +197,6 @@ pub(crate) async fn phase_prerender(cx: &mut BuildCtx<'_>) -> anyhow::Result<()>
         // once per entry (the head is route-shaped, not URL-shaped — the
         // same reading the plugin head's comment carries). Both prerender
         // arms below hand the same links to every target of the route.
-        use oxide_fw_bundler::head::HeadProducer as _;
         let head_links = head_producer.as_ref().and_then(|p| p.head_for(&route_id));
         match gen_params {
             oxide_fw_compiler::GenerateParamsResult::Literal(params) => {
@@ -203,7 +208,7 @@ pub(crate) async fn phase_prerender(cx: &mut BuildCtx<'_>) -> anyhow::Result<()>
                 for params_map in &params {
                     // Substitute params into the segment list to build a path.
                     let mut segs: Vec<String> = e.segments.clone();
-                    for s in segs.iter_mut() {
+                    for s in &mut segs {
                         if let Some(name) = param_name(s)
                             && let Some(v) = params_map.get(name)
                         {
@@ -329,7 +334,7 @@ pub(crate) async fn phase_prerender(cx: &mut BuildCtx<'_>) -> anyhow::Result<()>
                         let mut targets = Vec::with_capacity(params.len() * locales.len());
                         for params_map in &params {
                             let mut segs: Vec<String> = e.segments.clone();
-                            for s in segs.iter_mut() {
+                            for s in &mut segs {
                                 if let Some(name) = param_name(s)
                                     && let Some(v) = params_map.get(name)
                                 {
@@ -454,7 +459,7 @@ pub(crate) async fn phase_prerender(cx: &mut BuildCtx<'_>) -> anyhow::Result<()>
                 let explicit = e.render_mode.as_deref();
                 let mode_ok = match explicit {
                     Some("static") => true,
-                    Some("dynamic") | Some("isr") | Some("spa") | Some("islands") => false,
+                    Some("dynamic" | "isr" | "spa" | "islands") => false,
                     // `auto` (or unset) fall through to the server-module check.
                     _ => !e.has_server_module,
                 };

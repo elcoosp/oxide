@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, Writer};
 
 /// §16.3: write `manifest.webmanifest` when the config declares a
 /// `manifest` block. The emitted JSON is the standard web app manifest

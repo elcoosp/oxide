@@ -178,6 +178,13 @@ name = "status_sidecars"
 harness = false
 required-features = ["bench-util"]
 
+# V2-F12: criterion bench for the brownout hedger window + race seam
+# (the bench-util opt-in keeps plain `cargo test` off criterion).
+[[bench]]
+name = "hedger"
+harness = false
+required-features = ["bench-util"]
+
 # The search gate bench (R05: the §13.4 query-length cap refusal + the L1
 # hit) — needs the endpoint compiled in (the `search` feature) AND the
 # criterion harness (`bench-util`).

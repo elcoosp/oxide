@@ -197,7 +197,12 @@ fn endpoints_page_embeds_every_endpoint_row() {
             EndpointPlane::Data | EndpointPlane::Dev => {
                 row.path.starts_with("/__data") || row.path.starts_with("/__oxide")
             }
-            EndpointPlane::Ops => row.path.starts_with("/_oxide"),
+            // F49's cache posture probe rides its recorded path
+            // (`/-/health`, relocatable via `cache.postureProbePath`)
+            // instead of the `/_oxide` family — the one documented
+            // Ops exception (an external scrape convention, like
+            // `/healthz` elsewhere).
+            EndpointPlane::Ops => row.path.starts_with("/_oxide") || row.path == "/-/health",
         };
         assert!(ok, "{} does not sit on its plane's URL family", row.path);
     }
@@ -357,7 +362,7 @@ fn check_passes_on_the_committed_pages() {
         "docs are stale — regenerate with `cargo run -p oxide-fw-cli -- docs generate`:\n{}",
         drift
             .iter()
-            .map(|d| d.to_string())
+            .map(std::string::ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n")
     );

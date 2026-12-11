@@ -8,9 +8,9 @@ use super::*;
 /// Global async lock for tests that mutate process-global state
 /// (`OXIDE_ROOT`, `OXIDE_FORCE_BUILD`, `.oxide/` files).
 ///
-/// Why tokio::sync::Mutex and not std::sync::Mutex or serial_test:
+/// Why `tokio::sync::Mutex` and not `std::sync::Mutex` or `serial_test`:
 /// tests here are `#[tokio::test]` (current-thread runtime). A blocking
-/// mutex (parking_lot / std) parks the single OS thread the runtime
+/// mutex (`parking_lot` / std) parks the single OS thread the runtime
 /// needs to poll other futures, so two serialized tests deadlock forever:
 /// one holds the lock, the other parks the thread it would need to wake
 /// up. `tokio::sync::Mutex::lock().await` yields instead of parking —
@@ -91,7 +91,7 @@ fn write_config(root: &std::path::Path, json: &str) {
     .unwrap();
 }
 
-fn manifest_fixture(routes: serde_json::Value) -> String {
+fn manifest_fixture(routes: &serde_json::Value) -> String {
     serde_json::json!({ "build_id": "t1", "routes": routes, "assets": {} }).to_string()
 }
 
@@ -102,8 +102,9 @@ fn manifest_fixture(routes: serde_json::Value) -> String {
 static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn cli_render_dispatches_real_react_ssr() {
+    use std::fs;
     // CLI-level E2E: run `oxide render` against a real oxide.config.mjs that
     // imports the real @oxide-fw/react adapter. Assert the stdout HTML is the
     // output of react-dom/server, proving the full stack — clap parse →
@@ -113,7 +114,6 @@ async fn cli_render_dispatches_real_react_ssr() {
     // Requires Node 24 (or 22.18+) for native TS stripping, and pnpm-installed
     // workspace node_modules. Marked #[ignore] because it spawns a Node worker.
 
-    use std::fs;
     use std::path::PathBuf;
 
     // Locate workspace root via CARGO_MANIFEST_DIR = crates/cli.
@@ -126,7 +126,7 @@ async fn cli_render_dispatches_real_react_ssr() {
     // Write the config. `../src/real-adapter.ts` resolves to
     // packages/react/src/real-adapter.ts because the config is a direct
     // child of .tmp-e2e/.
-    let config_src = r#"import { createRealAdapter } from '../src/real-adapter.ts'
+    let config_src = r"import { createRealAdapter } from '../src/real-adapter.ts'
 import { createElement } from 'react'
 
 const Home = (props) =>
@@ -139,7 +139,7 @@ export default {
     componentFor: (route) => (route === 'routes/index' ? Home : undefined),
   }),
 }
-"#;
+";
     fs::write(&config_path, config_src).expect("write config");
 
     // Invoke `oxide render routes/index --root <e2e_dir>`.
@@ -183,7 +183,7 @@ struct CountingRenderer {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for CountingRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "counting"
     }
     async fn render(
@@ -203,7 +203,7 @@ struct FailingRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for FailingRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "failing"
     }
     async fn render(
@@ -237,7 +237,7 @@ fn test_request_with_cookie(
         method: method.into(),
         url: url.into(),
         headers: std::sync::Arc::new(headers),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: bytes::Bytes::new(),
         request_id: "dispatch-test-cookie".into(),
         trace: None,
@@ -252,7 +252,7 @@ fn test_request(method: &str, url: &str) -> oxide_fw_server::OxideRequest {
         method: method.into(),
         url: url.into(),
         headers: std::sync::Arc::new(Vec::new()),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: bytes::Bytes::new(),
         request_id: "dispatch-test".into(),
         trace: None,
@@ -272,7 +272,7 @@ struct PprRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for PprRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ppr"
     }
     async fn render(
@@ -370,8 +370,8 @@ fn swappable_route_tree_store_and_load_round_trip() {
     });
     let tree_a = std::sync::Arc::new(tree_a_inner);
 
-    let mut tree_b_inner = oxide_fw_router::RouteTree::new();
-    tree_b_inner.insert(oxide_fw_router::RouteEntry {
+    let mut second_tree = oxide_fw_router::RouteTree::new();
+    second_tree.insert(oxide_fw_router::RouteEntry {
         live: None,
         priority: None,
         id: oxide_fw_router::RouteId("routes/about".into()),
@@ -384,7 +384,7 @@ fn swappable_route_tree_store_and_load_round_trip() {
         slot: None,
         needs_parent: false,
     });
-    let tree_b = std::sync::Arc::new(tree_b_inner);
+    let tree_b = std::sync::Arc::new(second_tree);
 
     // Sanity: the two trees route differently, so the round-trip proves
     // something.
@@ -527,7 +527,7 @@ async fn dispatch_propagates_renderer_error_as_500() {
 
 // ------------------------------------------- loader dispatch (spec §9.1)
 
-/// A PageRenderer that records both call count and the LAST data value
+/// A `PageRenderer` that records both call count and the LAST data value
 /// it was handed. Used to prove the loader's output reached the renderer.
 struct DataCapturingRenderer {
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -545,7 +545,7 @@ impl DataCapturingRenderer {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for DataCapturingRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "data-capture"
     }
     async fn render(
@@ -561,7 +561,7 @@ impl oxide_fw_server::PageRenderer for DataCapturingRenderer {
     }
 }
 
-/// A LoaderRunner that returns a preprogrammed `LoaderOutput` and records
+/// A `LoaderRunner` that returns a preprogrammed `LoaderOutput` and records
 /// how many times it was called.
 struct ScriptedLoader {
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -601,7 +601,7 @@ impl ScriptedLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for ScriptedLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "scripted"
     }
     async fn run(
@@ -619,7 +619,7 @@ impl oxide_fw_server::LoaderRunner for ScriptedLoader {
     }
 }
 
-/// Build a one-entry RouteTree whose only route is `/index` with
+/// Build a one-entry `RouteTree` whose only route is `/index` with
 /// `has_server_module = true`. Test-only helper.
 fn tree_with_server_route() -> std::sync::Arc<oxide_fw_router::RouteTree> {
     let mut tree = oxide_fw_router::RouteTree::new();
@@ -923,8 +923,8 @@ async fn write_prerender_without_loader_uses_empty_data() {
 
 // ------------------------- prerender status sidecar (spec §V2-A07, TDD)
 
-/// Shared fixture for the sidecar pins: the PrerenderArgs shape the two
-/// write_prerender tests above use, parameterized by the loader/renderer.
+/// Shared fixture for the sidecar pins: the `PrerenderArgs` shape the two
+/// `write_prerender` tests above use, parameterized by the loader/renderer.
 /// `params`/`plugin_head` are caller-owned (the struct borrows them).
 fn sidecar_args<'a>(
     dist: &'a std::path::Path,
@@ -1115,9 +1115,9 @@ async fn write_prerender_200_removes_a_stale_status_sidecar() {
 ///
 /// `#[ignore]` because it spawns a Node worker and requires the workspace's
 /// `node_modules` (from `pnpm install`). Run with:
-///     cargo test -p oxide-fw-cli -- --ignored smoke_app
+///     cargo test -p oxide-fw-cli -- --ignored `smoke_app`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn smoke_app_renders_through_real_config() {
     // Locate the smoke-app relative to the workspace root (this crate is
     // crates/cli, so workspace = ../../).
@@ -1217,9 +1217,10 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
         match TcpStream::connect(addr).await {
             Ok(s) => break s,
             Err(e) => {
-                if std::time::Instant::now() >= deadline {
-                    panic!("connect to {addr} never succeeded after 3s: {e}");
-                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "connect to {addr} never succeeded after 3s: {e}"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
         }
@@ -1252,9 +1253,8 @@ async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
 /// (e.g. `<div id="root" data-reactroot="">` split at `data-reactro|ot`)
 /// is still found.
 fn body_of(raw: &str) -> String {
-    let body = match raw.split_once("\r\n\r\n") {
-        Some((_, b)) => b,
-        None => return String::new(),
+    let Some((_, body)) = raw.split_once("\r\n\r\n") else {
+        return String::new();
     };
     if raw.to_lowercase().contains("transfer-encoding: chunked") {
         decode_chunked(body)
@@ -1307,9 +1307,9 @@ fn decode_chunked(mut s: &str) -> String {
 ///
 /// `#[ignore]` because it spawns Node, binds a port, and requires the
 /// workspace `node_modules` (from `pnpm install`). Run with:
-///     cargo test -p oxide-fw-cli -- --ignored dev_server_serves_smoke
+///     cargo test -p oxide-fw-cli -- --ignored `dev_server_serves_smoke`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn dev_server_serves_smoke_app_over_http() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -1370,8 +1370,7 @@ async fn dev_server_serves_smoke_app_over_http() {
     // that chunk-level delivery reached the wire, not just the trait.
     assert!(
         !resp_home.to_lowercase().contains("content-length:"),
-        "streaming response must NOT set content-length; got:\n{}",
-        resp_home
+        "streaming response must NOT set content-length; got:\n{resp_home}"
     );
     // Chunked responses announce themselves; hyper uses this encoding
     // automatically when the body has unknown length.
@@ -1379,8 +1378,7 @@ async fn dev_server_serves_smoke_app_over_http() {
         resp_home
             .to_lowercase()
             .contains("transfer-encoding: chunked"),
-        "streaming response must use chunked transfer encoding; got:\n{}",
-        resp_home
+        "streaming response must use chunked transfer encoding; got:\n{resp_home}"
     );
     // §14.1 / §6.4: the smoke app declares `react({ ssr: 'real' })` with no
     // `componentFor`, so `createRealAdapter` resolves the page through the
@@ -1391,14 +1389,12 @@ async fn dev_server_serves_smoke_app_over_http() {
     let home_body = body_of(&resp_home);
     assert!(
         home_body.contains("data-reactroot"),
-        "home body should carry the framework root marker:\n{}",
-        home_body
+        "home body should carry the framework root marker:\n{home_body}"
     );
     assert!(
         !home_body.contains("data-ox-not-found"),
         "home must NOT be the not-found boundary — the route id must \
-         match the adapter's expected key:\n{}",
-        home_body
+         match the adapter's expected key:\n{home_body}"
     );
     // Health probe: the pipeline's built-in health path answers before
     // dispatch (spec §12.1). Cheap second request confirms the server
@@ -1416,15 +1412,13 @@ async fn dev_server_serves_smoke_app_over_http() {
     // `OxideResponse::stream` was set.
     assert!(
         resp_health.to_lowercase().contains("content-length:"),
-        "collected response must set content-length; got:\n{}",
-        resp_health
+        "collected response must set content-length; got:\n{resp_health}"
     );
     assert!(
         !resp_health
             .to_lowercase()
             .contains("transfer-encoding: chunked"),
-        "collected response must NOT use chunked encoding; got:\n{}",
-        resp_health
+        "collected response must NOT use chunked encoding; got:\n{resp_health}"
     );
 
     // ---- Request 2: dynamic route with a param ----
@@ -1443,13 +1437,11 @@ async fn dev_server_serves_smoke_app_over_http() {
     let blog_body = body_of(&resp_blog);
     assert!(
         !blog_body.contains("data-ox-not-found"),
-        "blog route must not hit the not-found boundary:\n{}",
-        blog_body
+        "blog route must not hit the not-found boundary:\n{blog_body}"
     );
     assert!(
         blog_body.contains("hello-smoke"),
-        "blog body should carry the URL param slug (rendered by the smoke-app's own page.tsx):\n{}",
-        blog_body
+        "blog body should carry the URL param slug (rendered by the smoke-app's own page.tsx):\n{blog_body}"
     );
 
     // Clean shutdown; the accept loop notices and the listener drops.
@@ -1464,10 +1456,10 @@ async fn dev_server_serves_smoke_app_over_http() {
 /// and the artifact lands at `dist/prerendered/index.html` with the user's
 /// own content.
 ///
-/// `#[ignore]` — spawns a Node worker, needs workspace node_modules, and
+/// `#[ignore]` — spawns a Node worker, needs workspace `node_modules`, and
 /// writes `dist/` under the fixture.
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn smoke_app_builds_its_own_pages() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -1555,8 +1547,7 @@ async fn smoke_app_builds_its_own_pages() {
         assert!(
             routes[id]
                 .get("render_mode")
-                .map(|v| v.is_null())
-                .unwrap_or(false),
+                .is_some_and(serde_json::Value::is_null),
             "`{id}` has a null render_mode: {}",
             routes[id]
         );
@@ -1599,15 +1590,15 @@ async fn smoke_app_builds_its_own_pages() {
 /// `dist/deploy/` with the stamped `deploy.json` (the DEP-BUILDID pointer
 /// never names a guess), the build-id file the stamp is taken from, and the
 /// emit-side artifacts the build summary promises (sitemap, web manifest,
-/// search index). The schema_stability pin caught the last drift of this
+/// search index). The `schema_stability` pin caught the last drift of this
 /// class (a config key the shipped schema refused); this pin guards the
 /// deploy half of the same end-to-end path.
 ///
-/// `#[ignore]` — spawns a Node worker, needs workspace node_modules, and
+/// `#[ignore]` — spawns a Node worker, needs workspace `node_modules`, and
 /// writes `dist/` under the fixture. Run with:
-///     cargo test -p oxide-fw-cli -- --ignored smoke_app
+///     cargo test -p oxide-fw-cli -- --ignored `smoke_app`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn smoke_app_build_emits_the_binary_deploy_bundle() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -1721,10 +1712,10 @@ async fn collect_response_body(mut resp: oxide_fw_server::OxideResponse) -> Vec<
 /// the streaming branch actually reaches the wire as chunked transfer.
 ///
 /// `#[ignore]` — spawns a Node worker, binds a port, requires workspace
-/// node_modules. Run with:
-///     cargo test -p oxide-fw-cli -- --ignored start_serves_smoke
+/// `node_modules`. Run with:
+///     cargo test -p oxide-fw-cli -- --ignored `start_serves_smoke`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn start_serves_smoke_app_over_http() {
     // Same fixture lookup as the other smoke-app E2Es.
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1771,22 +1762,19 @@ async fn start_serves_smoke_app_over_http() {
     );
     assert!(
         resp_home.contains(">Home</h1>"),
-        "home body carries the user's page content:\n{}",
-        resp_home
+        "home body carries the user's page content:\n{resp_home}"
     );
     // The renderer branch streams; `to_hyper_response` skips
     // content-length and hyper uses chunked transfer encoding.
     assert!(
         !resp_home.to_lowercase().contains("content-length:"),
-        "streaming response must NOT set content-length; got:\n{}",
-        resp_home
+        "streaming response must NOT set content-length; got:\n{resp_home}"
     );
     assert!(
         resp_home
             .to_lowercase()
             .contains("transfer-encoding: chunked"),
-        "streaming response must use chunked encoding; got:\n{}",
-        resp_home
+        "streaming response must use chunked encoding; got:\n{resp_home}"
     );
 
     // ---- Request 2: health (native prefix → collected) ----
@@ -1798,15 +1786,13 @@ async fn start_serves_smoke_app_over_http() {
     );
     assert!(
         resp_health.to_lowercase().contains("content-length:"),
-        "collected response must set content-length; got:\n{}",
-        resp_health
+        "collected response must set content-length; got:\n{resp_health}"
     );
     assert!(
         !resp_health
             .to_lowercase()
             .contains("transfer-encoding: chunked"),
-        "collected response must NOT use chunked encoding; got:\n{}",
-        resp_health
+        "collected response must NOT use chunked encoding; got:\n{resp_health}"
     );
 
     // ---- Request 3: dynamic blog route (loader + streaming) ----
@@ -1821,13 +1807,11 @@ async fn start_serves_smoke_app_over_http() {
     // 'Untitled'.
     assert!(
         resp_blog.contains("Hello hello-prod"),
-        "loader-derived title in production:\n{}",
-        resp_blog
+        "loader-derived title in production:\n{resp_blog}"
     );
     assert!(
         !resp_blog.contains("data-ox-not-found"),
-        "blog route must not hit the not-found boundary:\n{}",
-        resp_blog
+        "blog route must not hit the not-found boundary:\n{resp_blog}"
     );
 
     // Clean shutdown; the accept loop notices and the listener drops.
@@ -1866,7 +1850,7 @@ fn render_subcommand_parses_route_and_optional_flags() {
             assert_eq!(params, vec!["slug=hello".to_string()]);
             assert_eq!(data, r#"{"title":"Hi"}"#);
         }
-        other => panic!("expected Render, got {:?}", other),
+        other => panic!("expected Render, got {other:?}"),
     }
 }
 
@@ -1886,10 +1870,10 @@ fn render_subcommand_defaults_root_url_params_data() {
             assert_eq!(root, ".");
             assert_eq!(route, "routes/blog/[slug]");
             assert_eq!(url, None);
-            assert!(params.is_empty());
+            assert_eq!(params, [] as [std::string::String; 0]);
             assert_eq!(data, "{}");
         }
-        other => panic!("expected Render, got {:?}", other),
+        other => panic!("expected Render, got {other:?}"),
     }
 }
 
@@ -1903,7 +1887,7 @@ fn render_subcommand_accepts_root_flag_after_route() {
             assert_eq!(root, "/proj");
             assert_eq!(route, "routes/index");
         }
-        other => panic!("expected Render, got {:?}", other),
+        other => panic!("expected Render, got {other:?}"),
     }
 }
 
@@ -1917,7 +1901,7 @@ fn config_subcommand_parses_root_and_json_flag() {
             assert_eq!(root, "/some/root");
             assert!(json);
         }
-        other => panic!("expected Config, got {:?}", other),
+        other => panic!("expected Config, got {other:?}"),
     }
 }
 
@@ -1930,7 +1914,7 @@ fn config_subcommand_defaults_root_to_dot_and_json_false() {
             assert_eq!(root, ".");
             assert!(!json);
         }
-        other => panic!("expected Config, got {:?}", other),
+        other => panic!("expected Config, got {other:?}"),
     }
 }
 
@@ -1984,7 +1968,7 @@ async fn analyze_over_budget_exits_one() {
     std::fs::create_dir_all(&client_dir).unwrap();
     std::fs::write(
         client_dir.join("client.manifest.json"),
-        manifest_fixture(serde_json::json!({
+        manifest_fixture(&serde_json::json!({
             "routes/page": { "entry_chunk": "e.js", "preload": [], "css": [], "js_bytes": 200_000 }
         })),
     )
@@ -2005,7 +1989,7 @@ async fn analyze_within_budget_exits_zero() {
     std::fs::create_dir_all(&client_dir).unwrap();
     std::fs::write(
         client_dir.join("client.manifest.json"),
-        manifest_fixture(serde_json::json!({
+        manifest_fixture(&serde_json::json!({
             "routes/page": { "entry_chunk": "e.js", "preload": [], "css": [], "js_bytes": 100_000 }
         })),
     )
@@ -2036,7 +2020,7 @@ async fn why_lists_chunk_and_importers() {
     std::fs::create_dir_all(&client_dir).unwrap();
     std::fs::write(
         client_dir.join("client.manifest.json"),
-        manifest_fixture(serde_json::json!({
+        manifest_fixture(&serde_json::json!({
             "routes/page": { "entry_chunk": "entry.abc.js", "preload": [], "css": [], "js_bytes": 10 },
             "routes/blog/page": { "entry_chunk": "entry.def.js", "preload": [], "css": [], "js_bytes": 10 }
         })),
@@ -2072,7 +2056,7 @@ async fn why_reports_not_found() {
     std::fs::create_dir_all(&client_dir).unwrap();
     std::fs::write(
         client_dir.join("client.manifest.json"),
-        manifest_fixture(serde_json::json!({})),
+        manifest_fixture(&serde_json::json!({})),
     )
     .unwrap();
     let (code, out) = run_ok(&[
@@ -2169,9 +2153,9 @@ async fn doctor_reports_the_e08_item3_checks() {
 
 #[tokio::test]
 async fn add_appends_module_and_dedupes() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     // Pre-populate node_modules/<mod>/package.json so the contract-discovery
@@ -2305,7 +2289,7 @@ async fn cache_stats_inspect_clear_roundtrip() {
     let (code, out) = run_ok(&["oxide", "cache", "--root", root.to_str().unwrap(), "stats"]).await;
     assert_eq!(code, 0);
     assert!(out.contains("total_bytes: 768"), "{out}");
-    assert!(out.contains("2"), "file count: {out}");
+    assert!(out.contains('2'), "file count: {out}");
 
     let (code, out) = run_ok(&[
         "oxide",
@@ -2507,6 +2491,7 @@ async fn build_static_refuses_dynamic_route() {
 /// client router decodes (`normalizeInput` expects route/url/params/data).
 #[tokio::test]
 async fn data_endpoint_returns_odf_envelope() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (_d, root) = fixture_project();
     let started = start_server(
         root.to_str().unwrap(),
@@ -2518,7 +2503,6 @@ async fn data_endpoint_returns_odf_envelope() {
     wait_ready(started.addr).await;
 
     // Raw GET so we read the binary body as bytes.
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(started.addr).await.unwrap();
     stream
         .write_all(
@@ -2546,6 +2530,7 @@ async fn data_endpoint_returns_odf_envelope() {
 
 #[tokio::test]
 async fn start_serves_health_endpoint_then_shuts_down() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (_d, root) = fixture_project();
     let started = start_server(
         root.to_str().unwrap(),
@@ -2568,7 +2553,6 @@ async fn start_serves_health_endpoint_then_shuts_down() {
         }
     }
     let mut stream = stream.expect("server accepts connections");
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream
         .write_all(b"GET /_oxide/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .await
@@ -2633,7 +2617,7 @@ async fn test_command_gates_on_build_manifests() {
     std::fs::create_dir_all(&server).unwrap();
     std::fs::write(
         client.join("client.manifest.json"),
-        manifest_fixture(serde_json::json!({})),
+        manifest_fixture(&serde_json::json!({})),
     )
     .unwrap();
     std::fs::write(server.join("server.manifest.json"), "{}\n").unwrap();
@@ -2668,7 +2652,7 @@ async fn run_returns_exit_code_and_prints_buffer_to_stdout() {
 
 /// Wait until the started server actually accepts connections, then return.
 /// The dispatch closure records metrics on the first request, so racing the
-/// listen() call would lose that first observation.
+/// `listen()` call would lose that first observation.
 async fn wait_ready(addr: std::net::SocketAddr) {
     // Generous budget (10 s) for full-workspace parallel load; success
     // returns on the first accepted connection.
@@ -3705,7 +3689,7 @@ fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn smoke_app_emits_valid_js_in_every_chunk() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -3816,7 +3800,7 @@ async fn smoke_app_emits_valid_js_in_every_chunk() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn smoke_app_emits_island_markup_and_boot_script() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -3918,12 +3902,8 @@ async fn stream_error_recovery_after_shell_emits_boundary() {
     // `oxide_fw_server::RenderStream` is a boxed item stream.
     let src: oxide_fw_server::RenderStream = Box::pin(rx);
 
-    let body = crate::render_stream_with_recovery(
-        src,
-        Some("b1".to_string()),
-        Some("n0nce".to_string()),
-        "/".to_string(),
-    );
+    let body =
+        crate::render_stream_with_recovery(src, Some("b1".to_string()), Some("n0nce".to_string()));
     let collected: Vec<u8> = {
         use futures::StreamExt as _;
         let mut s = body;
@@ -3952,7 +3932,7 @@ struct ErrorMarkerRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for ErrorMarkerRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "error-marker"
     }
     async fn render(
@@ -3982,7 +3962,7 @@ struct Ox500FallbackRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for Ox500FallbackRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "ox500-fallback"
     }
     async fn render(
@@ -4071,6 +4051,7 @@ async fn live_render_omits_search_flag_when_unconfigured() {
 
 #[tokio::test]
 async fn live_render_injects_odf_payload_script() {
+    use base64::Engine as _;
     use std::sync::Arc;
 
     let tree = tree_with_server_route();
@@ -4122,7 +4103,6 @@ async fn live_render_injects_odf_payload_script() {
         !b64.is_empty(),
         "payload script carries base64 content: {body}"
     );
-    use base64::Engine as _;
     let raw = base64::engine::general_purpose::STANDARD
         .decode(&b64)
         .expect("payload is base64");
@@ -4658,7 +4638,7 @@ impl LocalsCapturingLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for LocalsCapturingLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "locals-capture"
     }
     async fn run(
@@ -5148,7 +5128,7 @@ async fn middleware_headers_ride_l0_hits() {
     // single-flight coalescing (`L0-coalesced`) if the first request's store
     // had not yet completed — both are the cached paths P0-5 fixed.
     assert!(
-        matches!(second_cache, Some("L0-hit") | Some("L0-coalesced")),
+        matches!(second_cache, Some("L0-hit" | "L0-coalesced")),
         "the second request is served from cache: {:?}",
         second.headers
     );
@@ -5185,7 +5165,7 @@ struct SlowRenderer {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for SlowRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "slow"
     }
     async fn render(
@@ -6659,10 +6639,13 @@ async fn the_health_opt_in_renders_the_live_posture_families() {
             stale_if_error: None,
             soft_tags: true,
         },
-        stored_at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("the wall clock runs")
-            .as_millis() as u64,
+        stored_at: u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the wall clock runs")
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX),
         etag: "\"v1\"".into(),
     };
     f.typed
@@ -7096,7 +7079,7 @@ fn test_request_with_header(
         method: method.into(),
         url: url.into(),
         headers: std::sync::Arc::new(headers),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: bytes::Bytes::new(),
         request_id: "dispatch-test-header".into(),
         trace: None,
@@ -7197,7 +7180,7 @@ async fn experiment_cohorts_get_separate_l0_entries_and_exposure_counters() {
         .find(|(k, _)| k.eq_ignore_ascii_case("x-oxide-fw-cache"))
         .map(|(_, v)| v.as_str());
     assert!(
-        matches!(a_again_cache, Some("L0-hit") | Some("L0-coalesced")),
+        matches!(a_again_cache, Some("L0-hit" | "L0-coalesced")),
         "cohort A's second request hits its own entry: {:?}",
         a_again.headers
     );
@@ -7275,8 +7258,7 @@ async fn minted_experiment_cookie_rides_the_response_and_never_the_cache() {
     // stable), so no experiment Set-Cookie on that response.
     let cookie = minted
         .as_ref()
-        .map(|v| v.split(';').next().unwrap_or(v).to_string())
-        .unwrap_or_default();
+        .map_or_default(|v| v.split(';').next().unwrap_or(v).to_string());
     let second = dispatch(test_request_with_cookie("GET", "/", &cookie)).await;
     let second_mint = second
         .headers
@@ -7413,7 +7395,7 @@ impl ConcurrencyProbe {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for ConcurrencyProbe {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "concurrency-probe"
     }
     async fn run(
@@ -7556,7 +7538,7 @@ async fn layout_then_page_sequential_when_page_calls_parent() {
 /// A runner that records each call's `(route, parent_data)` pair and
 /// reports peak concurrency like [`ConcurrencyProbe`].
 struct ParentDataProbe {
-    seen: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    seen: SeenLog,
     active: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     max_active: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -7864,7 +7846,7 @@ struct BufferedErrorMarkerRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for BufferedErrorMarkerRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "buffered-error-marker"
     }
     async fn render(
@@ -7884,7 +7866,7 @@ struct CleanBodyRenderer;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::PageRenderer for CleanBodyRenderer {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "clean-body"
     }
     async fn render(
@@ -8143,9 +8125,8 @@ async fn middleware_chain_runs_outer_to_inner_and_threads_locals() {
         first_locals.is_none()
             || first_locals
                 .and_then(|v| v.as_object())
-                .is_some_and(|o| o.is_empty()),
-        "outer middleware sees empty locals: {:?}",
-        first_locals
+                .is_some_and(serde_json::Map::is_empty),
+        "outer middleware sees empty locals: {first_locals:?}"
     );
     let second_locals = seen[1]
         .1
@@ -8281,7 +8262,7 @@ fn extract_hook_map_reads_only_the_object_form() {
 
 // ---- SPEC-16.6: session codec reaches `locals.session` ---------------------
 
-/// A LoaderRunner that captures the `locals.session` its load() saw.
+/// A `LoaderRunner` that captures the `locals.session` its `load()` saw.
 struct SessionCaptureLoader {
     last_session: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
 }
@@ -8296,7 +8277,7 @@ impl SessionCaptureLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for SessionCaptureLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "session-capture"
     }
     async fn run(
@@ -8436,15 +8417,15 @@ async fn session_codec_tampered_cookie_yields_empty_session() {
     // The loader saw an EMPTY session (no `session` key), never a 500.
     let s = captured.lock().unwrap();
     assert!(
-        s.is_null() || s.as_object().is_none_or(|o| o.is_empty()),
+        s.is_null() || s.as_object().is_none_or(serde_json::Map::is_empty),
         "tampered cookie → empty session, not error: {s:?}"
     );
 }
 
 #[tokio::test]
 async fn dev_writes_plugin_registry() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     fs::create_dir_all(root.join("src/routes")).unwrap();
@@ -8548,7 +8529,7 @@ async fn dev_fails_fast_on_unknown_native_plugin() {
 #[test]
 fn extract_img_w_spec_parses_png_with_widths() {
     use crate::extract_img_w_spec;
-    let line = r#"import hero from './hero.png?w=400,800,1200'"#;
+    let line = r"import hero from './hero.png?w=400,800,1200'";
     let (spec, widths) = extract_img_w_spec(line).expect("parse");
     assert_eq!(spec, "./hero.png?w=400,800,1200");
     assert_eq!(widths, vec![400, 800, 1200]);
@@ -8557,9 +8538,9 @@ fn extract_img_w_spec_parses_png_with_widths() {
 #[test]
 fn extract_img_w_spec_rejects_non_image() {
     use crate::extract_img_w_spec;
-    assert!(extract_img_w_spec(r#"import x from './doc.pdf?w=400'"#).is_none());
-    assert!(extract_img_w_spec(r#"import x from './hero.png'"#).is_none());
-    assert!(extract_img_w_spec(r#"import x from './hero.png?w=abc'"#).is_none());
+    assert!(extract_img_w_spec(r"import x from './doc.pdf?w=400'").is_none());
+    assert!(extract_img_w_spec(r"import x from './hero.png'").is_none());
+    assert!(extract_img_w_spec(r"import x from './hero.png?w=abc'").is_none());
 }
 
 // V2-C09 (SEC-08): `OXIDE_IMAGE_UNSIGNED` is the operator's explicit
@@ -8599,7 +8580,7 @@ fn the_unsigned_env_disables_the_image_endpoint_signing() {
 #[test]
 fn extract_img_w_spec_handles_jpeg() {
     use crate::extract_img_w_spec;
-    let line = r#"import x from './photo.jpeg?w=800'"#;
+    let line = r"import x from './photo.jpeg?w=800'";
     let (_spec, widths) = extract_img_w_spec(line).expect("parse");
     assert_eq!(widths, vec![800]);
 }
@@ -8608,9 +8589,9 @@ fn extract_img_w_spec_handles_jpeg() {
 
 #[tokio::test]
 async fn add_records_oxide_module() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     // Pre-populate node_modules/<mod>/package.json with an `oxide.module`
@@ -8648,8 +8629,8 @@ async fn add_records_oxide_module() {
 
 #[tokio::test]
 async fn add_records_plain_npm_package_with_note() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let mod_dir = root.join("node_modules/left-pad");
@@ -8679,9 +8660,9 @@ async fn add_records_plain_npm_package_with_note() {
 
 #[tokio::test]
 async fn audit_offline_without_cache_is_a_clear_error() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     // A minimal package-lock so the lockfile step passes.
@@ -8717,7 +8698,10 @@ async fn audit_json_mode_emits_stable_schema() {
         .unwrap_or_else(|e| panic!("not valid JSON: {e}; got: {out}"));
     assert!(v.get("root").is_some(), "root key: {v}");
     assert!(v.get("error").is_some(), "error key: {v}");
-    assert_eq!(v.get("exit_code").and_then(|x| x.as_u64()), Some(2));
+    assert_eq!(
+        v.get("exit_code").and_then(serde_json::Value::as_u64),
+        Some(2)
+    );
 }
 
 #[tokio::test]
@@ -8814,9 +8798,9 @@ async fn second_build_recomputes_nothing() {
 /// route's prerendered HTML exists with the module's marker.
 #[tokio::test]
 async fn module_route_is_injected_and_built() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let (_d, root) = fixture_project();
 
     // The module package on disk.
@@ -8960,7 +8944,7 @@ fn modules_loader_falls_back_to_routes_dir_convention() {
     // No `routes` field in the contract, so the loader falls back to
     // `<pkg>/routes/` (documented in the module doc comment).
     assert!(mods[0].routes_present());
-    assert!(mods[0].hooks.is_empty());
+    assert_eq!(mods[0].hooks, [] as [std::string::String; 0]);
     assert!(mods[0].entry.is_none(), "no `main` and no `entry` field");
 }
 
@@ -9014,9 +8998,9 @@ fn modules_loader_missing_package_is_skipped_not_fatal() {
 
 #[tokio::test]
 async fn add_reports_module_contributions() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     let mod_dir = root.join("node_modules/full-mod");
@@ -9062,9 +9046,9 @@ async fn add_reports_module_contributions() {
 
 #[tokio::test]
 async fn add_warns_on_adapter_mismatch() {
+    use std::fs;
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let _g = ENV_LOCK.lock().await;
-    use std::fs;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
     // Project configured with the binary adapter (default); a module that
@@ -9210,13 +9194,13 @@ async fn migrate_next_pages_router_gssp_is_never_converted() {
     std::fs::create_dir_all(root.join("pages/posts")).unwrap();
     std::fs::write(
         root.join("pages/posts/[id].tsx"),
-        r#"import { useRouter } from 'next/router';
+        r"import { useRouter } from 'next/router';
 export async function getServerSideProps(context) {
   const post = await fetchPost(context.params.id);
   return { props: { post } };
 }
 export default function Post({ post }) { return <main>{post.title}</main>; }
-"#,
+",
     )
     .unwrap();
 
@@ -9260,14 +9244,14 @@ async fn migrate_next_pages_router_redirect_is_not_silently_rewritten() {
     std::fs::create_dir_all(root.join("pages/admin")).unwrap();
     std::fs::write(
         root.join("pages/admin/index.tsx"),
-        r#"export async function getServerSideProps(ctx) {
+        r"export async function getServerSideProps(ctx) {
   if (!ctx.req.cookies.auth) {
     return { redirect: { destination: '/login', permanent: false } };
   }
   return { props: {} };
 }
 export default function Admin() { return <main>admin</main>; }
-"#,
+",
     )
     .unwrap();
 
@@ -9486,8 +9470,8 @@ async fn migrate_unknown_source_and_missing_marker() {
 /// `incremental: reused N …` line — the same line a user sees.
 #[tokio::test]
 async fn incremental_build_reuses_unchanged_prerenders() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let (_d, root) = fixture_project();
     // Two static pages so "touch one, reuse the other" is observable. The
     // fixture already has `src/routes/page.tsx` (index) and a `blog` route
@@ -9634,7 +9618,7 @@ fn collect_plugin_paths_includes_module_entries_per_hook() {
 
     // A hook not backed by any plugin/module is empty.
     let render_chunk = crate::collect_plugin_paths_for_hook(&root, &cfg, "renderChunk");
-    assert!(render_chunk.is_empty());
+    assert_eq!(render_chunk, [] as [std::string::String; 0]);
 }
 
 /// A `kind:js` plugin whose path is NOT present does not enter the
@@ -9664,8 +9648,8 @@ fn collect_plugin_paths_skips_missing_js_plugin_files() {
 /// snapshot's `dep_count` reflects it. A relative-only import records none.
 #[tokio::test]
 async fn build_records_resolver_edges_for_bare_imports() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let (_d, root) = fixture_project();
     // Fixture has a page importing nothing (both pages in `fixture_project`
     // are self-contained). Add a page that imports a bare package — this is
@@ -9690,8 +9674,7 @@ async fn build_records_resolver_edges_for_bare_imports() {
         .find(|n| {
             n["key"]
                 .as_str()
-                .map(|k| k.contains("src/routes/page.tsx"))
-                .unwrap_or(false)
+                .is_some_and(|k| k.contains("src/routes/page.tsx"))
         })
         .expect("page node recorded");
     // It recorded a Resolver edge for `react` and for `date-fns`. Those are
@@ -9720,8 +9703,8 @@ async fn build_records_resolver_edges_for_bare_imports() {
 // runtime; with it, the build completes normally.
 #[tokio::test]
 async fn build_records_plugin_options_for_plugin_entries_only() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let (_d, root) = fixture_project();
     // A plugin file that the config declares as `kind:js`. The module that
     // *is* this file records a PluginOptions edge; the page routes do not
@@ -9754,8 +9737,7 @@ async fn build_records_plugin_options_for_plugin_entries_only() {
     let plugin_node = nodes.iter().find(|n| {
         n["key"]
             .as_str()
-            .map(|k| k.contains("plugins/my-plugin.mjs"))
-            .unwrap_or(false)
+            .is_some_and(|k| k.contains("plugins/my-plugin.mjs"))
     });
     if let Some(n) = plugin_node {
         let dep_count = n["dep_count"].as_u64().unwrap_or(0);
@@ -9773,8 +9755,7 @@ async fn build_records_plugin_options_for_plugin_entries_only() {
         .find(|n| {
             n["key"]
                 .as_str()
-                .map(|k| k.contains("src/routes/page.tsx"))
-                .unwrap_or(false)
+                .is_some_and(|k| k.contains("src/routes/page.tsx"))
         })
         .expect("page node recorded");
     // The fixture's page imports nothing bare — dep_count should be exactly
@@ -9827,7 +9808,7 @@ impl oxide_fw_graph::Compute for FileComputeForTest {
         Ok(oxide_fw_graph::NodeOutput {
             hash: blake3::hash(&bytes),
             artifact: None,
-            deps: Default::default(),
+            deps: std::collections::BTreeSet::default(),
         })
     }
 }
@@ -9839,8 +9820,8 @@ impl oxide_fw_graph::Compute for FileComputeForTest {
 /// component must.
 #[tokio::test]
 async fn client_bundle_skips_only_when_its_own_inputs_change() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let (_d, root) = fixture_project();
     let build = |force: bool| {
         let root = root.clone();
@@ -9926,8 +9907,8 @@ fn find_literal_line_returns_none_for_absent_literal() {
 
 #[tokio::test]
 async fn build_records_per_route_chunk_hashes() {
-    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     use std::fs;
+    let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let (_d, root) = fixture_project();
     let (code, out) = run_ok(&["oxide", "build", "--root", root.to_str().unwrap()]).await;
     assert_eq!(code, 0, "build: {out}");
@@ -10220,8 +10201,7 @@ async fn l0_hit_rate_999_of_1000_dispatches() {
             .headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("x-oxide-fw-cache"))
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("");
+            .map_or("", |(_, v)| v.as_str());
         match cache {
             "L0-hit" | "L0-stale" => hits += 1,
             "L0-miss" => misses += 1,
@@ -10289,8 +10269,7 @@ async fn prerendered_500_serves_500_on_hit() {
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("x-oxide-fw-cache"))
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("");
+        .map_or("", |(_, v)| v.as_str());
     assert_eq!(
         cache, "L0-hit",
         "the request must have been served from L0 (got x-oxide-fw-cache={cache})"
@@ -10355,7 +10334,7 @@ async fn rewrite_hop_guard_returns_508_after_8_hops() {
 /// with the expected cache headers. TTL *expiry* is deliberately not
 /// exercised here: mutating a process-global cache would poison every
 /// other server test, and the `OXIDE_ASSET_CACHE_TTL_SECS` env is read
-/// once at OnceLock init. If a TTL regression test is wanted, it belongs
+/// once at `OnceLock` init. If a TTL regression test is wanted, it belongs
 /// in a fresh process (a `crates/server/tests/` integration test that
 /// boots with a low TTL env set before any other test in the binary).
 #[tokio::test]
@@ -10367,17 +10346,15 @@ async fn static_asset_cache_serves_byte_identical_body_on_repeat() {
     let req = test_request("GET", "/hello.css");
 
     let first = assets.serve(&req, "/hello.css");
-    let first = match first {
-        Some(r) => r,
-        None => panic!("first serve returned None"),
+    let Some(first) = first else {
+        panic!("first serve returned None");
     };
     let first_body = collect_response_body(first).await;
     assert_eq!(&first_body[..], b"body { color: red; }");
 
     let second = assets.serve(&req, "/hello.css");
-    let second = match second {
-        Some(r) => r,
-        None => panic!("second serve returned None — the cache poisoned it"),
+    let Some(second) = second else {
+        panic!("second serve returned None — the cache poisoned it");
     };
     let second_body = collect_response_body(second).await;
     assert_eq!(
@@ -10609,9 +10586,9 @@ async fn strip_close_and_append_settles_records_settle_stage() {
 /// `sw.enabled` over the produced client manifest), the prerendered-shell
 /// walk (`ShellSource` at the call site) and the `dist/sw.js` +
 /// `dist/pwa-register.js` writes. Tested directly (unit) rather than
-/// through `oxide build`: the build path needs node_modules for the
+/// through `oxide build`: the build path needs `node_modules` for the
 /// framework config, but the emitter is a pure function of
-/// (cfg, dist, client_manifest). The worker body itself is pinned in the
+/// (cfg, dist, `client_manifest`). The worker body itself is pinned in the
 /// bundler's `pwa_tdd` suite; these pins cover the call-site's own
 /// contract: the gate, the shell URLs' spelling and the register script.
 #[tokio::test]
@@ -10664,9 +10641,9 @@ async fn sw_emitter_emits_worker_and_register_over_the_bundler_seam() {
     );
     // The `routes` breadth (the default): EXACTLY the prerendered shells —
     // the navigation-fallback surface, never client chunks.
-    assert!(body.contains(r#"  '/',"#), "the shell is precached: {body}");
+    assert!(body.contains(r"  '/',"), "the shell is precached: {body}");
     assert!(
-        body.contains(r#"  '/offline',"#),
+        body.contains(r"  '/offline',"),
         "the produced offline fallback route is precached: {body}"
     );
     assert!(
@@ -10774,7 +10751,7 @@ async fn sw_emitter_precaches_the_prerendered_shell_urls() {
     emit_pwa_worker(&cfg, dist, &client_manifest, &mut buf).expect("emit ok");
 
     let body = std::fs::read_to_string(dist.join("sw.js")).unwrap();
-    for url in [r#"  '/',"#, r#"  '/about',"#, r#"  '/blog/hello',"#] {
+    for url in [r"  '/',", r"  '/about',", r"  '/blog/hello',"] {
         assert!(body.contains(url), "the shell {url} is precached: {body}");
     }
     assert!(
@@ -10815,28 +10792,28 @@ async fn sw_emitter_all_breadth_unions_the_manifest_assets() {
     // The `all` breadth: the shells PLUS every hashed asset the manifest
     // carries, in the head producer's `/client/<file>` spelling.
     assert!(
-        body.contains(r#"  '/',"#),
+        body.contains(r"  '/',"),
         "the shell rides `all` too: {body}"
     );
     assert!(
-        body.contains(r#"  '/client/index-abc.js',"#),
+        body.contains(r"  '/client/index-abc.js',"),
         "the entry chunk joins: {body}"
     );
     assert!(
-        body.contains(r#"  '/client/chunk-def.js',"#),
+        body.contains(r"  '/client/chunk-def.js',"),
         "the preload chunks join: {body}"
     );
     assert!(
-        body.contains(r#"  '/client/style-ghi.css',"#),
+        body.contains(r"  '/client/style-ghi.css',"),
         "the css joins: {body}"
     );
     assert!(
-        body.contains(r#"  '/client/logo-jkl.png',"#),
+        body.contains(r"  '/client/logo-jkl.png',"),
         "the manifest assets join: {body}"
     );
 }
 
-// --- The offline-fallback answerability audit (the r9-K3 contract's other
+// --- The offline-fallback answerability audit (the offline-fallback contract's other
 // --- half) --------------------------------------------------------------
 //
 // The bundler plan now guarantees the resolved `offline_fallback` joins
@@ -10884,7 +10861,7 @@ async fn sw_emitter_warns_when_the_fallback_is_not_answerable_by_the_build() {
     // is the build's honesty, not a refusal.
     let body = std::fs::read_to_string(dist.join("sw.js")).unwrap();
     assert!(
-        body.contains(r#"  '/nowhere',"#),
+        body.contains(r"  '/nowhere',"),
         "the fallback still rides the install fetch: {body}"
     );
 }
@@ -10914,7 +10891,7 @@ async fn sw_emitter_fallback_audit_stays_quiet_for_a_dist_artifact() {
     );
     let body = std::fs::read_to_string(dist.join("sw.js")).unwrap();
     assert!(
-        body.contains(r#"  '/maintenance',"#),
+        body.contains(r"  '/maintenance',"),
         "the fallback joins the precache set: {body}"
     );
 }
@@ -10995,33 +10972,19 @@ async fn dispatch_without_l0_never_emits_a_cache_header() {
 // ------------------------------ §16.6 / WP-D1: parallel-arm session persistence
 
 /// The parallel layout+page arm is the common case — page.server.ts does
-/// not call parent() by default — and it used to drop `out.session` because
-/// the page-loader arm copied data/meta/set_cookies/headers but not session.
+/// not call `parent()` by default — and it used to drop `out.session` because
+/// the page-loader arm copied `data/meta/set_cookies/headers` but not session.
 /// This test uses a tree with a real layout and a parentless page and a
 /// scripted loader that returns a session mutation, then asserts the
 /// response carries a Set-Cookie.
 #[tokio::test]
 async fn parallel_arm_persists_session_mutation() {
-    use std::sync::Arc;
-
-    // Layout's `layout.server.ts` must exist for `layout_module_paths` to
-    // be non-empty, which is what makes `run_parallel` true.
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("layout.server.ts"), "// stub").unwrap();
-
-    let renderer: Option<Arc<dyn oxide_fw_server::PageRenderer>> =
-        Some(Arc::new(DataCapturingRenderer::new()));
-    // The parallel arm calls the loader twice: once for the layout, once
-    // for the page (run_parallel && layout_module_paths.len() == 1 → the
-    // last-layout arm of the join). ScriptedLoader has a "called at most
-    // once" guard that other tests rely on; use a repeatable inline
-    // loader instead.
     struct RepeatableSessionLoader {
         session: serde_json::Value,
     }
     #[async_trait::async_trait]
     impl oxide_fw_server::LoaderRunner for RepeatableSessionLoader {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "repeatable-session"
         }
         async fn run(
@@ -11036,6 +10999,21 @@ async fn parallel_arm_persists_session_mutation() {
             })
         }
     }
+
+    use std::sync::Arc;
+
+    // Layout's `layout.server.ts` must exist for `layout_module_paths` to
+    // be non-empty, which is what makes `run_parallel` true.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("layout.server.ts"), "// stub").unwrap();
+
+    let renderer: Option<Arc<dyn oxide_fw_server::PageRenderer>> =
+        Some(Arc::new(DataCapturingRenderer::new()));
+    // The parallel arm calls the loader twice: once for the layout, once
+    // for the page (run_parallel && layout_module_paths.len() == 1 → the
+    // last-layout arm of the join). ScriptedLoader has a "called at most
+    // once" guard that other tests rely on; use a repeatable inline
+    // loader instead.
     let loader: Option<Arc<dyn oxide_fw_server::LoaderRunner>> =
         Some(Arc::new(RepeatableSessionLoader {
             session: serde_json::json!({ "user": "alice", "visits": 1 }),
@@ -11065,8 +11043,7 @@ async fn parallel_arm_persists_session_mutation() {
         .collect();
     assert!(
         cookies.iter().any(|c| c.starts_with("oxide_session=")),
-        "parallel arm persists the loader's session mutation as Set-Cookie: {:?}",
-        cookies
+        "parallel arm persists the loader's session mutation as Set-Cookie: {cookies:?}"
     );
 }
 
@@ -11079,7 +11056,7 @@ struct TraceCapturingLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for TraceCapturingLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "trace-capture"
     }
     async fn run(
@@ -11164,7 +11141,7 @@ async fn sw_emitter_precaches_the_offline_fallback() {
         "fallback constant: {body}"
     );
     assert!(
-        body.contains(r#"  '/offline',"#),
+        body.contains(r"  '/offline',"),
         "fallback route is precached: {body}"
     );
 }
@@ -11176,7 +11153,7 @@ async fn sw_emitter_precaches_the_offline_fallback() {
 struct CookieLoader;
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for CookieLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "cookie-loader"
     }
     async fn run(
@@ -11266,7 +11243,7 @@ async fn ppr_never_shells_a_middleware_cookie_response() {
 struct UnchangedSessionLoader;
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for UnchangedSessionLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "unchanged-session"
     }
     async fn run(
@@ -11327,8 +11304,7 @@ async fn __data_untouched_session_does_not_reissue_a_cookie() {
         .collect();
     assert!(
         set_cookies.is_empty(),
-        "an untouched session must not re-issue a cookie on /__data; got {:?}",
-        set_cookies
+        "an untouched session must not re-issue a cookie on /__data; got {set_cookies:?}"
     );
 }
 
@@ -11592,7 +11568,7 @@ async fn bundle_edge_entry_emits_edge_bundle_js() {
 ///
 /// The path is inserted under multiple key forms because the resolver and
 /// the bundler disagree about whether `/./` appears in the middle
-/// (precompile_entries produces `/tmp/x/./content.mdx` while the bundler
+/// (`precompile_entries` produces `/tmp/x/./content.mdx` while the bundler
 /// looks up `/tmp/x/content.mdx`). Both forms map to the same content,
 /// which is what the real `cmd_build` path needs too — see the comment
 /// below for why the real path does not currently hit this because
@@ -11647,7 +11623,7 @@ async fn bundle_edge_entry_uses_the_precompiled_map_for_mdx() {
 
 /// WP-J: integration-level check that a real `.mdx` file reachable from
 /// `src/edge.ts` compiles through the edge bundle. Requires
-/// `@mdx-js/mdx` + `react` resolvable from the workspace's node_modules and a
+/// `@mdx-js/mdx` + `react` resolvable from the workspace's `node_modules` and a
 /// working Node toolchain — hence `#[ignore]`. Run with:
 ///
 ///     cargo test -p oxide-fw-cli --lib bundle_edge_entry_accepts_mdx -- --ignored
@@ -11656,7 +11632,7 @@ async fn bundle_edge_entry_uses_the_precompiled_map_for_mdx() {
 /// the workspace). The historical failure mode is fixed: `compile_mdx` used to
 /// request `{ jsx: true }`, emitting literal JSX syntax rolldown rejects with
 /// `Unexpected JSX expression`; it now compiles to the automatic runtime
-/// (`react/jsx-runtime` calls, pure JS). The temp root gets a node_modules
+/// (`react/jsx-runtime` calls, pure JS). The temp root gets a `node_modules`
 /// symlink to the workspace `react` so the emitted jsx-runtime import
 /// resolves like it does in a real project.
 #[tokio::test]
@@ -11831,7 +11807,7 @@ async fn session_encode_contract_mutation_vs_untouched() {
 struct MutateSessionLoader;
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for MutateSessionLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "mutate-session-loader"
     }
     async fn run(
@@ -12076,18 +12052,18 @@ async fn cli_render_resolves_components_from_the_built_entry() {
 
     // The config: a bare `@oxide-fw/react` import. No `componentFor`, no
     // component imports — the literal §14.1 shape.
-    let config_src = r#"import react from '@oxide-fw/react'
+    let config_src = r"import react from '@oxide-fw/react'
 export default { framework: react({ compiler: true }) }
-"#;
+";
     fs::write(e2e_dir.join("oxide.config.mjs"), config_src).expect("write config");
 
     // The built route module: what the SSR adapter entry exports.
-    let route_src = r#"import { createElement } from 'react'
+    let route_src = r"import { createElement } from 'react'
 export default function ResolverPage(props) {
   return createElement('h1', { className: 'from-entry' },
     'RESOLVER-E2E: ' + String((props && props.data && props.data.name) || 'unknown'))
 }
-"#;
+";
     fs::write(e2e_dir.join("dist/server/routes/probe.js"), {
         fs::create_dir_all(e2e_dir.join("dist/server/routes")).ok();
         route_src
@@ -12096,9 +12072,9 @@ export default function ResolverPage(props) {
 
     // The adapter entry: the exact `routes` map shape a build emits
     // (verified against examples/smoke-app-react/dist/server/ssr/index.js).
-    let entry_src = r#"import * as probe from '../routes/probe.js'
+    let entry_src = r"import * as probe from '../routes/probe.js'
 export const routes = { 'routes/probe': probe }
-"#;
+";
     fs::write(e2e_dir.join("dist/server/ssr/index.js"), entry_src).expect("write entry");
 
     // A manifest naming the entry, so `resolve_ssr_entry` takes step (1).
@@ -12205,7 +12181,7 @@ async fn l0_never_caches_a_middleware_cookie_response() {
         .find(|(k, _)| k.eq_ignore_ascii_case("x-oxide-fw-cache"))
         .map(|(_, v)| v.as_str());
     assert!(
-        !matches!(cache, Some("L0-hit") | Some("L0-coalesced")),
+        !matches!(cache, Some("L0-hit" | "L0-coalesced")),
         "a middleware-cookie response must never be L0-cached; got {:?}",
         second.headers
     );
@@ -12330,9 +12306,9 @@ fn forward_action_set_cookies_copies_only_set_cookie() {
 /// Set-Cookie, the header must be on the final re-rendered response.
 ///
 /// Fires only when: (a) the route matches, (b) the route has
-/// `has_server_module = true`, (c) the module_path resolves to a real file,
+/// `has_server_module = true`, (c) the `module_path` resolves to a real file,
 /// (d) `action_from_query` returns `Some("setcookie")` from `?/setcookie`,
-/// and (e) the injected stub dispatcher returns 200 with a set_cookie.
+/// and (e) the injected stub dispatcher returns 200 with a `set_cookie`.
 #[tokio::test]
 async fn action_set_cookie_survives_200_rerender() {
     struct CookieDispatcher;
@@ -12433,9 +12409,9 @@ async fn action_set_cookie_survives_200_rerender() {
 /// needs `pnpm install` + `pnpm --filter @oxide-fw/core build` so
 /// `packages/core/dist/` exists and `ensure_dev_client_bundle` can populate
 /// `dist/client/`. Run with:
-///     cargo test -p oxide-fw-cli -- --ignored dev_server_serves_esm_urls_over_http
+///     cargo test -p oxide-fw-cli -- --ignored `dev_server_serves_esm_urls_over_http`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn dev_server_serves_esm_urls_over_http() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -12572,10 +12548,10 @@ async fn dev_server_serves_esm_urls_over_http() {
 /// package. That file is what `hot.ts` lazy-imports to upgrade
 /// `__oxide_refresh` from a full reload to an in-place update.
 ///
-/// `#[ignore]` — node_modules + binds a port, same as the other E2E
+/// `#[ignore]` — `node_modules` + binds a port, same as the other E2E
 /// dev-server tests.
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn dev_server_serves_react_refresh_prebundle() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -12660,9 +12636,9 @@ async fn dev_server_serves_react_refresh_prebundle() {
 /// clear message instead of failing on a fresh checkout.
 ///
 /// Run with:
-///     cargo test -p oxide-fw-cli -- --ignored dev_server_serves_website_with_tailwind_css
+///     cargo test -p oxide-fw-cli -- --ignored `dev_server_serves_website_with_tailwind_css`
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn dev_server_serves_website_with_tailwind_css() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -12680,15 +12656,12 @@ async fn dev_server_serves_website_with_tailwind_css() {
     // Guard on the build artifact the test depends on. `tailwind::precompute`
     // lives in `cmd_dev`, which this test bypasses — see the doc comment.
     let client_dir = website.join("dist/client");
-    let has_tailwind = std::fs::read_dir(&client_dir)
-        .ok()
-        .map(|entries| {
-            entries.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().to_string();
-                n.starts_with("tailwind-") && n.ends_with(".css")
-            })
+    let has_tailwind = std::fs::read_dir(&client_dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.starts_with("tailwind-") && n.ends_with(".css")
         })
-        .unwrap_or(false);
+    });
     assert!(
         has_tailwind,
         "requires a prior `pnpm --filter @oxide-fw/website build`; \
@@ -12771,7 +12744,7 @@ async fn dev_server_serves_website_with_tailwind_css() {
 
 /// A fixture project with one cookie-dynamic route (`routes/dash`), one
 /// fetch-only route (`routes/feed`, mode stays static but carries an
-/// UncachedFetch reason) and one static route (`routes/home`, no loader).
+/// `UncachedFetch` reason) and one static route (`routes/home`, no loader).
 fn why_fixture_project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_path_buf();
@@ -13133,7 +13106,10 @@ fn the_default_project_refuses_on_no_target() {
         &std::collections::BTreeSet::new(),
     );
     for t in oxide_fw_adapters::Target::ALL {
-        assert!(oxide_fw_adapters::check_config(&cfg.feature_report(facts), *t).is_empty());
+        assert_eq!(
+            oxide_fw_adapters::check_config(&cfg.feature_report(facts), *t),
+            [] as [oxide_fw_diagnostics::Diagnostic; 0]
+        );
     }
 }
 
@@ -13203,7 +13179,7 @@ fn capability_row_lines_cover_every_capability_in_order() {
         .collect();
     let expected: Vec<&str> = oxide_fw_adapters::Capability::ALL
         .iter()
-        .map(|c| c.as_str())
+        .map(oxide_fw_adapters::Capability::as_str)
         .collect();
     assert_eq!(ids, expected, "one line per capability, in order");
     // The static row's refusals the §18 rule turns into build failures:
@@ -13446,7 +13422,7 @@ fn integrity_verdict_fails_a_tampered_client_file() {
         IntegrityVerdict::Failed(report) => {
             assert_eq!(report.mismatched.len(), 1);
             assert_eq!(report.mismatched[0].file, "index-a1.js");
-            assert!(report.missing.is_empty());
+            assert_eq!(report.missing, [] as [std::string::String; 0]);
         }
         other => panic!("expected Failed, got {other:?}"),
     }
@@ -13476,7 +13452,7 @@ fn integrity_verdict_skips_without_a_manifest_or_map() {
     .unwrap();
     match integrity_verdict(empty.path()) {
         IntegrityVerdict::Skipped(reason) => {
-            assert_eq!(reason, "manifest carries no integrity map")
+            assert_eq!(reason, "manifest carries no integrity map");
         }
         other => panic!("expected Skipped, got {other:?}"),
     }
@@ -13874,7 +13850,7 @@ fn b64_decode(value: &str) -> Vec<u8> {
 /// and needs the workspace `node_modules`. CI runs it named, with
 /// `--test-threads=1` (the phases set process env the workers inherit).
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn replay_reproduces_a_recorded_request_without_network() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest
@@ -13985,9 +13961,18 @@ async fn replay_reproduces_a_recorded_request_without_network() {
     );
     // The non-deterministic sequences are captured.
     let seq = &record["sequences"];
-    assert!(!seq["nowMs"].as_array().expect("now").is_empty());
-    assert!(!seq["randoms"].as_array().expect("rand").is_empty());
-    assert!(!seq["uuids"].as_array().expect("uuid").is_empty());
+    assert_ne!(
+        seq["nowMs"].as_array().expect("now").as_slice(),
+        [] as [serde_json::Value; 0]
+    );
+    assert_ne!(
+        seq["randoms"].as_array().expect("rand").as_slice(),
+        [] as [serde_json::Value; 0]
+    );
+    assert_ne!(
+        seq["uuids"].as_array().expect("uuid").as_slice(),
+        [] as [serde_json::Value; 0]
+    );
 
     // ---- Phase 2: replay through the one definition ----------------------
     unsafe { std::env::remove_var("OXIDE_RECORD") };
@@ -14075,9 +14060,10 @@ async fn http_get_with_header(
         match TcpStream::connect(addr).await {
             Ok(s) => break s,
             Err(e) => {
-                if std::time::Instant::now() >= deadline {
-                    panic!("connect to {addr} never succeeded after 3s: {e}");
-                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "connect to {addr} never succeeded after 3s: {e}"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
         }
@@ -14119,7 +14105,7 @@ async fn http_get_with_header(
 /// `#[ignore]` like every e2e here: spawns Node workers, binds ports and
 /// needs the workspace `node_modules`. CI runs it named, single-threaded.
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn build_identity_advertises_and_rejects_stale_on_the_wire() {
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
@@ -14317,12 +14303,11 @@ impl SseDechunker {
                     if self.line.ends_with(b"\r\n") {
                         let text = String::from_utf8_lossy(&self.line);
                         match usize::from_str_radix(text.trim(), 16) {
-                            Ok(0) => self.state = SseState::Done,
+                            Ok(0) | Err(_) => self.state = SseState::Done,
                             Ok(size) => {
                                 self.pending = size;
                                 self.state = SseState::Data;
                             }
-                            Err(_) => self.state = SseState::Done,
                         }
                         self.line.clear();
                     }
@@ -14367,18 +14352,20 @@ async fn open_sse(
         match TcpStream::connect(addr).await {
             Ok(s) => break s,
             Err(e) => {
-                if std::time::Instant::now() >= deadline {
-                    panic!("connect to {addr} never succeeded after 3s: {e}");
-                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "connect to {addr} never succeeded after 3s: {e}"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
         }
     };
     let (mut r, mut w) = stream.into_split();
-    let extra = headers
-        .iter()
-        .map(|(k, v)| format!("{k}: {v}\r\n"))
-        .collect::<String>();
+    let extra = headers.iter().fold(String::new(), |mut acc, (k, v)| {
+        use std::fmt::Write as _;
+        let _ = write!(acc, "{k}: {v}\r\n");
+        acc
+    });
     let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{extra}Connection: close\r\n\r\n");
     w.write_all(req.as_bytes()).await.expect("write request");
     w.flush().await.expect("flush");
@@ -14438,10 +14425,10 @@ async fn sse_read_until(
         match tokio::time::timeout(std::time::Duration::from_millis(200), sock.read(&mut chunk))
             .await
         {
-            Ok(Ok(0)) => return text, // closed
+            Ok(Ok(0) | Err(_)) => return text, // closed
             Ok(Ok(n)) => de.feed(&chunk[..n]),
-            Ok(Err(_)) => return text, // closed by error
-            Err(_) => continue,        // quiet window; poll the deadline
+            // closed by error
+            Err(_) => {} // quiet window; poll the deadline
         }
     }
 }
@@ -14499,17 +14486,19 @@ async fn http_post_form(
         match TcpStream::connect(addr).await {
             Ok(s) => break s,
             Err(e) => {
-                if std::time::Instant::now() >= deadline {
-                    panic!("connect to {addr} never succeeded after 3s: {e}");
-                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "connect to {addr} never succeeded after 3s: {e}"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             }
         }
     };
-    let extra = headers
-        .iter()
-        .map(|(k, v)| format!("{k}: {v}\r\n"))
-        .collect::<String>();
+    let extra = headers.iter().fold(String::new(), |mut acc, (k, v)| {
+        use std::fmt::Write as _;
+        let _ = write!(acc, "{k}: {v}\r\n");
+        acc
+    });
     let req = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\n{extra}content-length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -14552,7 +14541,7 @@ async fn http_post_form(
 /// `#[ignore]` like every e2e here: spawns Node workers, binds ports and
 /// needs the workspace `node_modules`. CI runs it named, single-threaded.
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn live_pushes_snapshots_over_the_wire() {
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -14681,8 +14670,7 @@ async fn live_pushes_snapshots_over_the_wire() {
     let payloads2 = sse_data_payloads(&second_text);
     assert!(
         payloads2.len() >= 2,
-        "a NEW data frame arrived after the revalidate (fan-out): {}",
-        second_text
+        "a NEW data frame arrived after the revalidate (fan-out): {second_text}"
     );
     let second_raw = base64_decode_bytes(payloads2.last().expect("payloads2 checked non-empty"));
     let n2 = envelope_n(&second_raw).expect("the pushed frame decodes");
@@ -14714,7 +14702,7 @@ fn base64_decode_bytes(b64: &str) -> Vec<u8> {
 // suite runs in CI (`cargo nextest run --workspace`).
 // ---------------------------------------------------------------------------
 
-/// A one-entry RouteTree whose only route is `/api` with
+/// A one-entry `RouteTree` whose only route is `/api` with
 /// `RouteKind::Endpoint` — the tee pin's dispatch target.
 fn tree_with_endpoint_route() -> std::sync::Arc<oxide_fw_router::RouteTree> {
     let mut tree = oxide_fw_router::RouteTree::new();
@@ -14876,7 +14864,7 @@ async fn stream_reattach_route_rate_limits_per_ip() {
     // Hammer past the bucket's cap: the (REATTACH_RATE_MAX + 1)-th reattach
     // in the window answers `429` + `retry-after`.
     let mut last = None;
-    for _ in 0..(crate::serve::streams::REATTACH_RATE_MAX + 1) {
+    for _ in 0..=crate::serve::streams::REATTACH_RATE_MAX {
         last = Some(dispatch(test_request("GET", "/__oxide/stream/sid1")).await);
     }
     let resp = last.expect("loop ran at least once");
@@ -15042,7 +15030,7 @@ async fn unmarked_endpoint_response_keeps_the_pre_f07_shape() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn stream_resume_reattach_delivers_the_missed_bytes() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
@@ -15149,7 +15137,7 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
     drop(first); // the drop: the first connection dies mid-stream
     assert_eq!(
         seen,
-        expected[..offset as usize].to_vec(),
+        expected[..usize::try_from(offset).unwrap()].to_vec(),
         "the prefix the first pass saw is the body's own prefix"
     );
 
@@ -15204,8 +15192,7 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
         reattach_head
             .to_ascii_lowercase()
             .contains(&format!("content-range: bytes {offset}-")),
-        "the 206 names the reattach offset: {}",
-        reattach_head
+        "the 206 names the reattach offset: {reattach_head}"
     );
     // The body arrives chunked; strip the chunk-size framing the same way
     // a real client does (dechunk): sizes are hex lines, terminated by a
@@ -15275,7 +15262,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: drives the real CLI/server against a fixture (needs built workspace packages); runs under --ignored in CI"]
 async fn brownout_sheds_low_and_reports_the_level() {
     let _serial_guard = TEST_SERIAL_LOCK.lock().await;
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -15643,10 +15630,13 @@ async fn the_tier_posture_probe_renders_the_cache_health_json() {
             stale_if_error: None,
             soft_tags: true,
         },
-        stored_at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("the wall clock runs")
-            .as_millis() as u64,
+        stored_at: u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the wall clock runs")
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX),
         etag: "\"v1\"".into(),
     };
     f.typed
@@ -15774,7 +15764,7 @@ fn cache_posture_path_from_garbage_degrades_to_the_default() {
 fn cache_posture_path_without_any_layer_the_default_answers() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_posture_path_override(None);
     assert_eq!(
         crate::observability::cache_posture_path_with_config(None),
@@ -15790,7 +15780,7 @@ fn cache_posture_path_without_any_layer_the_default_answers() {
 fn cache_posture_path_override_wins_over_the_env_var() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // SAFETY: pre-runtime in the boot; the pin serializes behind the
     // state lock (the HEALTH_STATE_LOCK posture).
     unsafe { std::env::set_var("OXIDE_CACHE_POSTURE_PATH", "/-/env-path") };
@@ -15816,7 +15806,7 @@ fn cache_posture_path_override_wins_over_the_env_var() {
 fn apply_startup_env_threads_the_posture_path_flag_into_the_override() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cli = Cli::parse_from(["oxide", "dev", "--cache-posture-path", "/-/probe"]);
     apply_startup_env(&cli);
     assert_eq!(
@@ -15834,7 +15824,7 @@ fn apply_startup_env_threads_the_posture_path_flag_into_the_override() {
 fn apply_startup_env_threads_the_posture_path_flag_on_the_serve_boot() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let cli = Cli::parse_from(["oxide", "start", "--cache-posture-path", "off"]);
     apply_startup_env(&cli);
     assert_eq!(
@@ -15852,7 +15842,7 @@ fn apply_startup_env_threads_the_posture_path_flag_on_the_serve_boot() {
 fn cache_posture_path_config_baseline_answers_without_flag_or_env() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_posture_path_override(None);
     // SAFETY: the pin owns the spelling for its locked section.
     unsafe { std::env::remove_var("OXIDE_CACHE_POSTURE_PATH") };
@@ -15882,7 +15872,7 @@ fn cache_posture_path_config_baseline_answers_without_flag_or_env() {
 fn cache_posture_path_precedence_flag_then_env_then_config() {
     let _g = POSTURE_PATH_STATE_LOCK
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_posture_path_override(None);
     // The flag wins over the baseline.
     crate::observability::set_cache_posture_path_override(Some("/-/flag".into()));
@@ -16223,7 +16213,7 @@ async fn l0_conditional_inm_precedes_ims() {
             ("if-none-match".to_string(), "\"nope\"".to_string()),
             ("if-modified-since".to_string(), lm),
         ]),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: bytes::Bytes::new(),
         request_id: "dispatch-test-f55".into(),
         trace: None,
@@ -16358,7 +16348,9 @@ fn cache_plane_mount_from_none_is_off() {
 /// config, the mount stays off.
 #[test]
 fn cache_plane_mount_without_any_layer_stays_off() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_plane_mount_override(None);
     assert!(
         !crate::observability::cache_plane_mount_with_config(None),
@@ -16371,7 +16363,9 @@ fn cache_plane_mount_without_any_layer_stays_off() {
 /// env var in charge.
 #[test]
 fn cache_plane_mount_override_wins_over_the_env_var() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // SAFETY: pre-runtime in the boot; the pin serializes behind the
     // state lock (the POSTURE_PATH_STATE_LOCK posture).
     unsafe { std::env::set_var("OXIDE_CACHE_PLANE_MOUNT", "false") };
@@ -16392,7 +16386,9 @@ fn cache_plane_mount_override_wins_over_the_env_var() {
 /// The env layer: a truthy spelling mounts even with no config baseline.
 #[test]
 fn cache_plane_mount_env_truthy_mounts() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_plane_mount_override(None);
     // SAFETY: pin-local, behind the state lock.
     unsafe { std::env::set_var("OXIDE_CACHE_PLANE_MOUNT", "true") };
@@ -16409,7 +16405,9 @@ fn cache_plane_mount_env_truthy_mounts() {
 /// project's config being refused.
 #[test]
 fn cache_plane_mount_env_falsy_stops_only_the_env_layer() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_plane_mount_override(None);
     // SAFETY: pin-local, behind the state lock.
     unsafe { std::env::set_var("OXIDE_CACHE_PLANE_MOUNT", "off") };
@@ -16425,7 +16423,9 @@ fn cache_plane_mount_env_falsy_stops_only_the_env_layer() {
 /// a committed `false` baseline (the precedence the F48 family holds).
 #[test]
 fn cache_plane_mount_env_truthy_beats_config_false() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_plane_mount_override(None);
     // SAFETY: pin-local, behind the state lock.
     unsafe { std::env::set_var("OXIDE_CACHE_PLANE_MOUNT", "1") };
@@ -16441,7 +16441,9 @@ fn cache_plane_mount_env_truthy_beats_config_false() {
 /// off (both spellings are real choices — the F46 posture).
 #[test]
 fn cache_plane_mount_config_baseline_answers() {
-    let _g = MOUNT_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = MOUNT_STATE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::observability::set_cache_plane_mount_override(None);
     // SAFETY: pin hygiene — the env layer must start clean.
     unsafe { std::env::remove_var("OXIDE_CACHE_PLANE_MOUNT") };
@@ -17178,7 +17180,7 @@ fn serving_pools_evict_oldest_drops_the_oldest_generation_and_its_route() {
     let pools = crate::serve::generations::ServingPools::from_boot(
         "aaaaaaaaaaaaaaaa",
         fake_generation(),
-        std::time::Duration::from_secs(900),
+        std::time::Duration::from_mins(15),
         3,
     );
     assert!(
@@ -17223,6 +17225,7 @@ fn serving_pools_evict_oldest_drops_the_oldest_generation_and_its_route() {
 
 #[test]
 fn brownout_early_drop_fires_only_at_emergency() {
+    use oxide_fw_server::governor::Level;
     let cfg = oxide_fw_config::BrownoutConfig {
         enabled: true,
         ..Default::default()
@@ -17242,7 +17245,6 @@ fn brownout_early_drop_fires_only_at_emergency() {
         }))
         .unwrap_or_else(|_| panic!("the seam sets once"));
 
-    use oxide_fw_server::governor::Level;
     // Normal (the boot level): no drop, the skew window keeps its contract.
     assert_eq!(
         crate::serve::brownout::drain_one_early_drop(&wiring),
@@ -17437,7 +17439,7 @@ struct BigPayloadLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for BigPayloadLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "big-payload"
     }
     async fn run(
@@ -17458,7 +17460,7 @@ struct ProtoKeyLoader;
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for ProtoKeyLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "proto-key"
     }
     async fn run(
@@ -17876,14 +17878,13 @@ async fn ppr_seed_boot_store_serves_the_first_request_without_a_tap() {
 /// the page GET and the `/__data` data-plane call both land here, so the
 /// acceptance table can compare the two surfaces' locals.
 struct LocalsRecordingLoader {
-    seen: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    seen: SeenLog,
 }
 
+type SeenLog = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
 impl LocalsRecordingLoader {
-    fn new() -> (
-        Self,
-        std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
-    ) {
+    fn new() -> (Self, SeenLog) {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         (
             Self {
@@ -17896,7 +17897,7 @@ impl LocalsRecordingLoader {
 
 #[async_trait::async_trait]
 impl oxide_fw_server::LoaderRunner for LocalsRecordingLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "locals-recording"
     }
     async fn run(

@@ -1,12 +1,14 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_bundle_server — the SSR env bundle + the manifest reads
+//! `phase_bundle_server` — the SSR env bundle + the manifest reads
 //! (spec WP-A01 phase 2). Bundles the server env, enriches both manifests
 //! with layout chains, persists diagnostics, reads client/server manifests
 //! and derives the boot script URL/integrity, the manifest integrity map,
 //! the E04 head producer and the canonical build id.
 
-use crate::*;
+use crate::{
+    BuildCtx, enrich_manifest_layout_chains, manifest_integrity_for, persist_diagnostics, read_json,
+};
 use oxide_fw_bundler::Bundler as _;
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
@@ -86,12 +88,11 @@ pub(crate) async fn phase_bundle_server(cx: &mut BuildCtx<'_>) -> anyhow::Result
         client_manifest
             .get("integrity")
             .and_then(|v| v.as_object())
-            .map(|o| {
+            .map_or_default(|o| {
                 o.iter()
                     .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
                     .collect()
             })
-            .unwrap_or_default()
     } else {
         std::collections::BTreeMap::new()
     };

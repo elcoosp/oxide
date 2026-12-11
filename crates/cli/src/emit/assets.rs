@@ -1,4 +1,4 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
 pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     if !src.is_dir() {
@@ -41,12 +41,13 @@ pub(crate) fn extract_img_w_spec(line: &str) -> Option<(&str, Vec<u32>)> {
             if let Some(end) = after.find(q) {
                 let candidate = &after[..end];
                 if let Some((path, query)) = candidate.split_once("?w=") {
-                    let is_img = path.ends_with(".png")
-                        || path.ends_with(".jpg")
-                        || path.ends_with(".jpeg")
-                        || path.ends_with(".webp")
-                        || path.ends_with(".avif")
-                        || path.ends_with(".gif");
+                    let lower_path = path.to_ascii_lowercase();
+                    let is_img = lower_path.ends_with(".png")
+                        || lower_path.ends_with(".jpg")
+                        || lower_path.ends_with(".jpeg")
+                        || lower_path.ends_with(".webp")
+                        || lower_path.ends_with(".avif")
+                        || lower_path.ends_with(".gif");
                     if is_img {
                         let widths: Vec<u32> = query
                             .split(',')

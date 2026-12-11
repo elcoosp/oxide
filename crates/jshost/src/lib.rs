@@ -1,9 +1,9 @@
 #![doc = include_str!("../README.md")]
 
-//! oxide-fw-jshost — JsHost trait, NodeHost backend, ops, pools (spec §4, D2).
+//! oxide-fw-jshost — `JsHost` trait, `NodeHost` backend, ops, pools (spec §4, D2).
 //!
 //! Rust owns everything except user code and JS-only compilers (D1). The `JsHost`
-//! trait exposes render + tooling pools. Backends: `V8Host` (default, via deno_core)
+//! trait exposes render + tooling pools. Backends: `V8Host` (default, via `deno_core`)
 //! and `NodeHost` (child workers, same op protocol) — both pass the same conformance
 //! suite (§4.2). This workspace ships `NodeHost` (real child processes over a
 //! length-prefixed JSON+binary protocol on stdio) plus `ScriptedHost` for tests;
@@ -185,6 +185,9 @@ impl CallStream {
     /// overflow. A complete payload is not capped here — it is already a
     /// `Bytes` the worker chose to send whole; the cap is a chunked-stream
     /// defence.
+    ///
+    /// # Errors
+    /// Returns a `JSH-DEADLINE` error if the stream does not finish within 30s and a `JSH-OVERFLOW` error if it exceeds the collect cap; a failed chunk's own error is propagated as-is.
     pub async fn collect(&mut self) -> Result<Bytes> {
         const MAX_COLLECT_BYTES: usize = 8 * 1024 * 1024;
         // WP-B2 / P0-2: cap the *duration* too. A worker that stops
@@ -197,16 +200,13 @@ impl CallStream {
             CallStream::Chunked(rx) => {
                 let mut buf = Vec::new();
                 loop {
-                    let chunk = match tokio::time::timeout(COLLECT_DEADLINE, rx.recv()).await {
-                        Ok(next) => next,
-                        Err(_) => {
-                            return Err(crate::err(
-                                "JSH-DEADLINE",
-                                "chunked stream did not finish within 30s".to_string(),
-                            ));
-                        }
+                    let Ok(next) = tokio::time::timeout(COLLECT_DEADLINE, rx.recv()).await else {
+                        return Err(crate::err(
+                            "JSH-DEADLINE",
+                            "chunked stream did not finish within 30s".to_string(),
+                        ));
                     };
-                    let Some(chunk) = chunk else {
+                    let Some(chunk) = next else {
                         break;
                     };
                     let bytes = chunk?;
@@ -256,7 +256,15 @@ pub trait Pool: Send + Sync {
 
 /// The JS host trait (§4.2, D2).
 pub trait JsHost: Send + Sync {
+    /// Create a render pool from `cfg`.
+    ///
+    /// # Errors
+    /// Returns an error if the backend cannot create the pool (unavailable backend or spawn failure).
     fn render_pool(&self, cfg: PoolConfig) -> Result<Arc<dyn Pool>>;
+    /// Create a tooling pool from `cfg`.
+    ///
+    /// # Errors
+    /// Returns an error if the backend cannot create the pool (unavailable backend or spawn failure).
     fn tooling_pool(&self, cfg: PoolConfig) -> Result<Arc<dyn Pool>>;
     fn backend_name(&self) -> &'static str;
 }
@@ -323,6 +331,7 @@ pub enum Op {
 }
 
 impl Op {
+    #[must_use]
     pub fn from_u16(v: u16) -> Option<Self> {
         Some(match v {
             1 => Op::StreamWrite,
@@ -343,6 +352,7 @@ impl Op {
 }
 
 /// Wire name of an op (§4.5 table), for tracing and error messages.
+#[must_use]
 pub fn op_name(op: Op) -> &'static str {
     match op {
         Op::StreamWrite => "stream_write",
@@ -413,6 +423,9 @@ pub enum WorkerMsg {
 pub const MAX_FRAME_LEN: u32 = 64 * 1024 * 1024;
 
 /// Frame a message with a 4-byte little-endian length prefix.
+///
+/// # Errors
+/// Returns a `JSH-JSON` error if the message cannot be serialized, or a `JSH-FRAME` error if the encoded frame exceeds `MAX_FRAME_LEN`.
 pub fn frame(msg: &WorkerMsg) -> Result<Bytes> {
     let json = serde_json::to_vec(msg).map_err(|e| {
         err(
@@ -433,7 +446,8 @@ pub fn frame(msg: &WorkerMsg) -> Result<Bytes> {
     // PERF-12: `[4-byte len][1-byte kind][payload]`, len covers kind+payload.
     // Host→worker frames are always JSON (kind 0); the worker→host direction
     // may use kind 1 for raw chunk bytes.
-    let len = (json.len() + 1) as u32;
+    // Bounds-checked above (<= MAX_FRAME_LEN), so the conversion cannot fail.
+    let len = u32::try_from(json.len() + 1).unwrap_or(0);
     let mut out = Vec::with_capacity(5 + json.len());
     out.extend_from_slice(&len.to_le_bytes());
     out.push(0); // kind 0 = JSON
@@ -446,6 +460,11 @@ pub fn frame(msg: &WorkerMsg) -> Result<Bytes> {
 /// Incomplete trailing frames are left unconsumed (the caller keeps buffering).
 /// A declared length beyond [`MAX_FRAME_LEN`] is `JSH-FRAME`; a complete frame
 /// whose payload is not protocol JSON is `JSH-JSON`.
+///
+/// # Errors
+/// Returns a `JSH-FRAME` error for a malformed frame (zero declared length, length beyond `MAX_FRAME_LEN`, a truncated binary chunk, or an unknown frame kind) and a `JSH-JSON` error when a complete frame's payload is not protocol JSON.
+/// # Panics
+/// Panics if a binary chunk frame's payload is shorter than its 8-byte id header.
 pub fn unframe(buf: &[u8]) -> Result<(Vec<WorkerMsg>, usize)> {
     let mut msgs = Vec::new();
     let mut pos = 0usize;
@@ -510,19 +529,23 @@ pub fn unframe(buf: &[u8]) -> Result<(Vec<WorkerMsg>, usize)> {
 /// always prefers the same worker, so that worker's module cache stays warm
 /// for it. FNV-1a over the route bytes → `% n`. `None` route or `n == 0`
 /// yields no affinity (least-loaded dispatch).
+#[must_use]
 pub fn route_affinity(route: Option<&str>, n: usize) -> Option<usize> {
     if n == 0 {
         return None;
     }
     let route = route?;
-    let mut h: u64 = 0xcbf29ce484222325;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in route.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
     }
-    Some((h % n as u64) as usize)
+    // `h % n < n`, and `n` is a `usize`, so the back-conversion always fits.
+    let n64 = u64::try_from(n).unwrap_or(u64::MAX);
+    Some(usize::try_from(h % n64).unwrap_or(0))
 }
 
+#[must_use]
 pub fn choose_worker(loads: &[u64], affinity: Option<usize>) -> usize {
     if loads.is_empty() {
         return 0;
@@ -549,9 +572,9 @@ pub fn choose_worker(loads: &[u64], affinity: Option<usize>) -> usize {
 pub(crate) fn b64_decode(s: &str) -> Result<Vec<u8>> {
     fn val(c: u8) -> Option<u32> {
         match c {
-            b'A'..=b'Z' => Some((c - b'A') as u32),
-            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'A'..=b'Z' => Some(u32::from(c - b'A')),
+            b'a'..=b'z' => Some(u32::from(c - b'a' + 26)),
+            b'0'..=b'9' => Some(u32::from(c - b'0' + 52)),
             b'+' => Some(62),
             b'/' => Some(63),
             _ => None,
@@ -582,12 +605,20 @@ pub(crate) fn b64_decode(s: &str) -> Result<Vec<u8>> {
         // decoded bytes are be_bytes[1 .. 1+keep] regardless of quad length.
         let bytes = acc.to_be_bytes();
         let keep = quad.len() - 1; // 4→3, 3→2, 2→1 decoded bytes
-        out.extend_from_slice(&bytes[1..1 + keep]);
+        out.extend_from_slice(&bytes[1..=keep]);
     }
     Ok(out)
 }
 
 /// Nearest-rank percentile of a sorted sample; 0.0 for an empty sample.
+// The rank is clamped into `[1, len]` below, so the float->usize casts
+// cannot wrap or lose sign, and slice lengths are far below f64's exact
+// integer range — the pedantic cast lints are documented exceptions here.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -639,6 +670,7 @@ impl ScriptedPool {
     }
 
     /// Create a scripted pool whose calls fail with `JSH-NOSCRIPT` (default host).
+    #[must_use]
     pub fn without_handler(cfg: PoolConfig) -> Self {
         Self {
             handler: None,
@@ -2075,7 +2107,7 @@ globalThis.__oxideMiddlewareRun = async function (moduleUrl, input) {
 ///
 /// It carries the bootstrap (`V8_BOOTSTRAP`) as a `js_file` and the oxide ops.
 /// Both the snapshot build and the worker load construct it through this one
-/// function, so the extension **name and op order match exactly**. deno_core
+/// function, so the extension **name and op order match exactly**. `deno_core`
 /// rejects a snapshot loaded with a differently-named extension
 /// ("loaded in wrong order"), and a snapshot's op external-reference table is
 /// keyed by that order.
@@ -2220,7 +2252,7 @@ fn spawn_v8_worker(
                         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
                         None,
                     ));
-                let mut js = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let Ok(mut js) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // §4.4: a snapshot already holds the evaluated bootstrap
                     // (process/Buffer/oxide.*/__oxideDispatch) and its module
                     // graph. Loading it means the extension list and loader
@@ -2238,12 +2270,9 @@ fn spawn_v8_worker(
                         module_loader: Some(module_loader),
                         ..Default::default()
                     })
-                })) {
-                    Ok(r) => r,
-                    Err(_) => {
-                        let _ = init_tx.send(Err(err("JSH-V8", "JsRuntime::new panicked")));
-                        return;
-                    }
+                })) else {
+                    let _ = init_tx.send(Err(err("JSH-V8", "JsRuntime::new panicked")));
+                    return;
                 };
                 let _ = init_tx.send(Ok(()));
 
@@ -2352,7 +2381,7 @@ fn v8_module_url(path: &str) -> Result<String> {
     let abs = strip_verbatim(abs);
     deno_core::ModuleSpecifier::from_file_path(&abs)
         .map(|u| u.to_string())
-        .map_err(|_| err("JSH-V8", format!("not a file path: {}", abs.display())))
+        .map_err(|()| err("JSH-V8", format!("not a file path: {}", abs.display())))
 }
 
 /// §4.2 / §4.4: dispatch a call into the V8 runtime. Imports `entry.module`
@@ -2443,7 +2472,7 @@ async fn v8_dispatch(
         let streaming_loader = input
             .payload
             .get("__oxide_stream")
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
         let promise = js
             .execute_script("oxide:loader", script)
@@ -2798,7 +2827,7 @@ async fn v8_dispatch(
     Ok(CallStream::Complete(Bytes::from(bytes)))
 }
 
-/// V8 backend (§4.2 default, via deno_core).
+/// V8 backend (§4.2 default, via `deno_core`).
 ///
 /// One `JsRuntime` per worker thread, each pinned (`JsRuntime` is `!Send`);
 /// calls cross the thread boundary through an mpsc channel plus a shared
@@ -2846,6 +2875,7 @@ impl Default for V8Host {
 #[cfg(feature = "v8")]
 impl V8Host {
     /// A host with no snapshot — each worker evaluates the bootstrap fresh.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -2853,6 +2883,7 @@ impl V8Host {
     /// A host that restores `blob` in every worker (§4.4). The bytes are
     /// leaked once (they must outlive every worker thread, which V8 requires
     /// be `&'static`).
+    #[must_use]
     pub fn with_snapshot(blob: Vec<u8>) -> Self {
         Self {
             snapshot: Some(std::sync::Arc::new(blob)),
@@ -2866,6 +2897,7 @@ impl V8Host {
     /// §9.3/§11 (BUG-02): attach the cache tier. Mirrors
     /// `NodeHost::with_cache_handler`; the handler reaches each worker's
     /// `oxide.cacheGet/Set/Tag` ops through a thread-local installed at spawn.
+    #[must_use]
     pub fn with_cache_handler(
         mut self,
         handler: std::sync::Arc<dyn oxide_fw_cache::CacheHandler>,
@@ -2875,6 +2907,7 @@ impl V8Host {
     }
 
     /// PERF-05: attach the fetch handler each worker installs for the `fetch` op.
+    #[must_use]
     pub fn with_fetch_handler(mut self, handler: std::sync::Arc<dyn FetchHandler>) -> Self {
         self.fetch_handler = Some(handler);
         self
@@ -2883,6 +2916,7 @@ impl V8Host {
     /// §6.2 / §15: attach the plugin `transform` hook applied to every
     /// module the worker's `compile_module` op loads (so a plugin transform
     /// reaches the prerender path, not just the bundler).
+    #[must_use]
     pub fn with_transform_handler(mut self, handler: std::sync::Arc<dyn TransformHandler>) -> Self {
         self.transform_handler = Some(handler);
         self
@@ -2893,6 +2927,7 @@ impl V8Host {
     /// A corrupt/mismatched envelope is LOUD (stderr warn with `JSH-SNAPVER`
     /// naming expected vs found) and downgrades to no-snapshot — the caller
     /// still works (SPEC-01 completes the code-cache fallback ladder).
+    #[must_use]
     pub fn from_snapshot_file(path: &std::path::Path) -> Self {
         match Self::load_snapshot_envelope(path) {
             Ok(Some(blob)) => Self::with_snapshot(blob),
@@ -2910,11 +2945,13 @@ impl V8Host {
     /// Parse the `AppSnapshot` envelope written by `oxide build` (BUG-12).
     /// `Ok(None)` = file missing (no snapshot, not an error).
     /// `Err` = present-but-unusable (`JSH-SNAPVER`), including old raw blobs.
+    ///
+    /// # Errors
+    /// Returns a `JSH-SNAPVER` error when the envelope is present but unusable (unparseable, mismatched version, or an old raw blob); a missing file is `Ok(None)`, not an error.
     pub fn load_snapshot_envelope(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
         use base64::Engine as _;
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(_) => return Ok(None),
+        let Ok(bytes) = std::fs::read(path) else {
+            return Ok(None);
         };
         let env: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
             err(
@@ -2929,13 +2966,13 @@ impl V8Host {
         })?;
         let format = env
             .get("format")
-            .and_then(|v| v.as_u64())
+            .and_then(serde_json::Value::as_u64)
             .unwrap_or(u64::MAX);
         let version = env
             .get("oxide_version")
             .and_then(|v| v.as_str())
             .unwrap_or("<missing>");
-        if format != crate::SNAPSHOT_FORMAT as u64 || version != env!("CARGO_PKG_VERSION") {
+        if format != u64::from(crate::SNAPSHOT_FORMAT) || version != env!("CARGO_PKG_VERSION") {
             return Err(err(
                 "JSH-SNAPVER",
                 format!(
@@ -3058,7 +3095,7 @@ impl V8Pool {
     fn total_in_flight(&self) -> u64 {
         self.workers
             .read()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .map(|w| w.in_flight.load(Ordering::Relaxed))
             .sum()
@@ -3086,7 +3123,9 @@ impl V8Pool {
         transform_handler: Option<std::sync::Arc<dyn crate::TransformHandler>>,
     ) {
         let old = {
-            let guard = workers.read().unwrap_or_else(|p| p.into_inner());
+            let guard = workers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match guard.get(idx) {
                 Some(w) => Arc::clone(w),
                 None => return,
@@ -3101,19 +3140,18 @@ impl V8Pool {
         }
 
         // Spawn fresh worker BEFORE signalling the old one (§4.3).
-        let fresh = match spawn_v8_worker(snapshot, cache, fetch_handler, transform_handler) {
-            Ok(w) => w,
-            Err(_) => {
-                // Could not replace — clear the retire flag so the pool can
-                // dispatch to the old worker again. Not fatal.
-                old.retiring.store(false, Ordering::Release);
-                return;
-            }
+        let Ok(fresh) = spawn_v8_worker(snapshot, cache, fetch_handler, transform_handler) else {
+            // Could not replace — clear the retire flag so the pool can
+            // dispatch to the old worker again. Not fatal.
+            old.retiring.store(false, Ordering::Release);
+            return;
         };
 
         // Swap it in.
         {
-            let mut guard = workers.write().unwrap_or_else(|p| p.into_inner());
+            let mut guard = workers
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if idx < guard.len() {
                 guard[idx] = fresh;
             }
@@ -3141,7 +3179,10 @@ impl Pool for V8Pool {
         // load so `choose_worker` skips them in favour of the fresh replacement
         // (§4.3 warm replacement).
         let (loads, worker, worker_idx) = {
-            let guard = self.workers.read().unwrap_or_else(|p| p.into_inner());
+            let guard = self
+                .workers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.is_empty() {
                 return Err(err("JSH-POOL", "V8 pool has no workers"));
             }
@@ -3236,7 +3277,7 @@ impl Pool for V8Pool {
                     V8Pool::spawn_replacement(
                         workers, counters, worker_idx, snapshot, cache, fetch, transform,
                     )
-                    .await
+                    .await;
                 });
             }
             return Err(err(
@@ -3291,7 +3332,7 @@ impl Pool for V8Pool {
                         V8Pool::spawn_replacement(
                             workers, counters, worker_idx, snapshot, cache, fetch, transform,
                         )
-                        .await
+                        .await;
                     });
                 }
                 Ok(stream)
@@ -3301,7 +3342,10 @@ impl Pool for V8Pool {
 
     async fn call_all(&self, entry: EntryRef, req: CallInput) -> Vec<Result<CallStream>> {
         let workers = {
-            let guard = self.workers.read().unwrap_or_else(|p| p.into_inner());
+            let guard = self
+                .workers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.clone()
         };
         let mut out = Vec::new();
@@ -3349,7 +3393,11 @@ impl Pool for V8Pool {
     fn stats(&self) -> PoolStats {
         let waits = sorted_copy(&self.queue_waits);
         PoolStats {
-            workers: self.workers.read().unwrap_or_else(|p| p.into_inner()).len(),
+            workers: self
+                .workers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
             in_flight: self.total_in_flight(),
             completed: self.counters.completed.load(Ordering::Relaxed),
             failed: self.counters.failed.load(Ordering::Relaxed),
@@ -3361,7 +3409,10 @@ impl Pool for V8Pool {
     }
 
     fn abort_request(&self, request_id: &str) {
-        let guard = self.workers.read().unwrap_or_else(|p| p.into_inner());
+        let guard = self
+            .workers
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for w in guard.iter() {
             let mut pending = w.pending.lock().unwrap();
             let ids: Vec<u64> = pending
@@ -3466,12 +3517,12 @@ pub(crate) fn strip_verbatim(p: std::path::PathBuf) -> std::path::PathBuf {
 /// becomes `file:///C:/x/y.mjs`; `/tmp/x.mjs` becomes `file:///tmp/x.mjs`.
 /// This mirrors the JS-side `__oxidePathToUrl`; Node parses both args as
 /// module specifiers, and a bare `D:` prefix is otherwise read as a URL
-/// scheme (ERR_UNSUPPORTED_ESM_URL_SCHEME).
-fn path_to_file_url(p: &Path) -> Result<String> {
+/// scheme (`ERR_UNSUPPORTED_ESM_URL_SCHEME`).
+fn path_to_file_url(p: &Path) -> String {
     let s = p.to_string_lossy();
     // Already a URL — leave it.
     if s.starts_with("file://") {
-        return Ok(s.to_string());
+        return s.to_string();
     }
     // Forward slashes are the URL separator on every platform.
     let norm = s.replace('\\', "/");
@@ -3479,30 +3530,29 @@ fn path_to_file_url(p: &Path) -> Result<String> {
     let bytes = norm.as_bytes();
     let has_drive = bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic();
     if has_drive {
-        return Ok(format!("file:///{norm}"));
+        return format!("file:///{norm}");
     }
     // UNC path: `//server/share/x` -> `file://server/share/x`.
     if norm.starts_with("//") {
-        return Ok(format!("file:{norm}"));
+        return format!("file:{norm}");
     }
     // POSIX absolute: `/tmp/x` -> `file:///tmp/x`.
     if norm.starts_with('/') {
-        return Ok(format!("file://{norm}"));
+        return format!("file://{norm}");
     }
     // Relative path: anchor against the current dir. Node's CLI would
     // normally resolve this for us, but as a URL we must be absolute.
     let abs = std::env::current_dir()
         .ok()
-        .map(|d| d.join(p))
-        .unwrap_or_else(|| p.to_path_buf());
+        .map_or_else(|| p.to_path_buf(), |d| d.join(p));
     let abs_norm = abs.to_string_lossy().replace('\\', "/");
     let abs_bytes = abs_norm.as_bytes();
     let abs_has_drive =
         abs_bytes.len() >= 2 && abs_bytes[1] == b':' && abs_bytes[0].is_ascii_alphabetic();
     if abs_has_drive {
-        Ok(format!("file:///{abs_norm}"))
+        format!("file:///{abs_norm}")
     } else {
-        Ok(format!("file://{abs_norm}"))
+        format!("file://{abs_norm}")
     }
 }
 
@@ -3541,10 +3591,10 @@ fn spawn_child(
     // deprecated as of Node 22 and emits a warning on every worker
     // spawn. The shim and the loader are siblings of the worker script,
     // so all three ship together with the jshost crate.
-    let register_hooks = worker_script
-        .parent()
-        .map(|p| p.join("register-hooks.mjs"))
-        .unwrap_or_else(|| std::path::PathBuf::from("register-hooks.mjs"));
+    let register_hooks = worker_script.parent().map_or_else(
+        || std::path::PathBuf::from("register-hooks.mjs"),
+        |p| p.join("register-hooks.mjs"),
+    );
     // `--import` takes a module SPECIFIER: a bare Windows path
     // `C:\\...\\register-hooks.mjs` is parsed as URL scheme `c:` and
     // rejected with ERR_UNSUPPORTED_ESM_URL_SCHEME. Pass it as a `file://`
@@ -3556,7 +3606,7 @@ fn spawn_child(
     // OS is correct (Node's CLI resolves `C:\x\y.mjs` as a path on
     // Windows; the scheme confusion is specific to `--import` and
     // `import()`).
-    cmd.arg("--import").arg(path_to_file_url(&register_hooks)?);
+    cmd.arg("--import").arg(path_to_file_url(&register_hooks));
 
     cmd.arg(worker_script)
         .stdin(std::process::Stdio::piped())
@@ -3604,9 +3654,12 @@ pub struct NodePool {
 impl NodePool {
     /// §9.3: attach the Rust cache tier. Also propagates to workers spawned
     /// later by `replace_worker`, so a recycled worker keeps the handler.
-    pub fn with_cache_handler(self: &Arc<Self>, handler: Arc<dyn oxide_fw_cache::CacheHandler>) {
+    ///
+    /// # Panics
+    /// Panics if a worker's cache-handler lock is poisoned (a thread panicked while holding it).
+    pub fn with_cache_handler(self: &Arc<Self>, handler: &Arc<dyn oxide_fw_cache::CacheHandler>) {
         for w in &self.workers {
-            *w.cache.lock().unwrap() = Some(Arc::clone(&handler));
+            *w.cache.lock().unwrap() = Some(Arc::clone(handler));
         }
         // `replace_worker` swaps a worker's *pipes*, not the `Worker`
         // struct, so the handler on each worker survives a recycle without
@@ -3615,18 +3668,24 @@ impl NodePool {
 
     /// PERF-05: attach the fetch handler the worker's `fetch` op delegates to.
     /// Mirrors [`Self::with_cache_handler`].
-    pub fn with_fetch_handler(self: &Arc<Self>, handler: Arc<dyn FetchHandler>) {
+    ///
+    /// # Panics
+    /// Panics if a worker's fetch-handler lock is poisoned (a thread panicked while holding it).
+    pub fn with_fetch_handler(self: &Arc<Self>, handler: &Arc<dyn FetchHandler>) {
         for w in &self.workers {
-            *w.fetch.lock().unwrap() = Some(Arc::clone(&handler));
+            *w.fetch.lock().unwrap() = Some(Arc::clone(handler));
         }
     }
 
     /// §6.2 / §15: attach the plugin `transform` hook for the worker's
     /// `compile_module` op (prerender-path transforms). Mirrors
     /// [`Self::with_fetch_handler`].
-    pub fn with_transform_handler(self: &Arc<Self>, handler: Arc<dyn TransformHandler>) {
+    ///
+    /// # Panics
+    /// Panics if a worker's transform-handler lock is poisoned (a thread panicked while holding it).
+    pub fn with_transform_handler(self: &Arc<Self>, handler: &Arc<dyn TransformHandler>) {
         for w in &self.workers {
-            *w.transform.lock().unwrap() = Some(Arc::clone(&handler));
+            *w.transform.lock().unwrap() = Some(Arc::clone(handler));
         }
     }
 }
@@ -3644,6 +3703,9 @@ impl NodePool {
     ///
     /// Synchronous (runs `node --version` and forks via `std::process::Command`,
     /// converted with `tokio::process::Child::from`); must run inside a runtime.
+    ///
+    /// # Errors
+    /// Returns a `JSH-NODE` error if probing `node --version` fails, the worker script is missing, or spawning a worker child fails.
     pub fn spawn(
         node_bin: &str,
         worker_script: impl Into<PathBuf>,
@@ -3731,6 +3793,9 @@ impl NodePool {
     }
 
     /// PIDs reported via `Ready{pid}` per worker (None until the greeting arrives).
+    ///
+    /// # Panics
+    /// Panics if a worker's pid lock is poisoned (a thread panicked while holding it).
     pub fn worker_pids(&self) -> Vec<Option<u32>> {
         self.workers
             .iter()
@@ -4044,6 +4109,7 @@ impl NodeHost {
     }
 
     /// PERF-05: attach the `fetch` op handler.
+    #[must_use]
     pub fn with_fetch_handler(mut self, handler: Arc<dyn FetchHandler>) -> Self {
         self.fetch_handler = Some(handler);
         self
@@ -4051,6 +4117,7 @@ impl NodeHost {
 
     /// §9.3: attach a cache tier. Workers spawned by this host dispatch
     /// `cache_get` / `cache_set` / `cache_tag` to it.
+    #[must_use]
     pub fn with_cache_handler(mut self, handler: Arc<dyn oxide_fw_cache::CacheHandler>) -> Self {
         self.cache_handler = Some(handler);
         self
@@ -4058,6 +4125,7 @@ impl NodeHost {
 
     /// §6.2 / §15: attach the plugin `transform` hook a worker's
     /// `compile_module` op applies (reaching the prerender path).
+    #[must_use]
     pub fn with_transform_handler(mut self, handler: Arc<dyn TransformHandler>) -> Self {
         self.transform_handler = Some(handler);
         self
@@ -4066,6 +4134,7 @@ impl NodeHost {
     /// Locate the bundled worker script relative to this crate, materializing
     /// the embedded worker files into a versioned temp directory when running
     /// from a standalone prebuilt binary where `CARGO_MANIFEST_DIR` is absent.
+    #[must_use]
     pub fn worker_script_default() -> std::path::PathBuf {
         let manifest_worker =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("worker/oxide-worker.mjs");
@@ -4108,26 +4177,26 @@ impl JsHost for NodeHost {
     fn render_pool(&self, cfg: PoolConfig) -> Result<Arc<dyn Pool>> {
         let p = NodePool::spawn(&self.node_bin, self.worker_script.clone(), cfg)?;
         if let Some(h) = &self.cache_handler {
-            p.with_cache_handler(Arc::clone(h));
+            p.with_cache_handler(h);
         }
         if let Some(h) = &self.fetch_handler {
-            p.with_fetch_handler(Arc::clone(h));
+            p.with_fetch_handler(h);
         }
         if let Some(h) = &self.transform_handler {
-            p.with_transform_handler(Arc::clone(h));
+            p.with_transform_handler(h);
         }
         Ok(p as Arc<dyn Pool>)
     }
     fn tooling_pool(&self, cfg: PoolConfig) -> Result<Arc<dyn Pool>> {
         let p = NodePool::spawn(&self.node_bin, self.worker_script.clone(), cfg)?;
         if let Some(h) = &self.cache_handler {
-            p.with_cache_handler(Arc::clone(h));
+            p.with_cache_handler(h);
         }
         if let Some(h) = &self.fetch_handler {
-            p.with_fetch_handler(Arc::clone(h));
+            p.with_fetch_handler(h);
         }
         if let Some(h) = &self.transform_handler {
-            p.with_transform_handler(Arc::clone(h));
+            p.with_transform_handler(h);
         }
         Ok(p as Arc<dyn Pool>)
     }
@@ -4217,7 +4286,7 @@ fn spawn_reader(
                     }
                     let code = e.0.code.clone();
                     let message = e.0.message.clone();
-                    fail_all(&w, code, message);
+                    fail_all(&w, &code, &message);
                     return;
                 }
             };
@@ -4251,9 +4320,8 @@ fn spawn_reader(
                     }
                     fail_all(
                         &w,
-                        "JSH-CRASH".to_string(),
-                        "worker process exited before responding (§4.3 failure isolation)"
-                            .to_string(),
+                        "JSH-CRASH",
+                        "worker process exited before responding (§4.3 failure isolation)",
                     );
                     return;
                 }
@@ -4265,7 +4333,7 @@ fn spawn_reader(
 
 /// Fail every pending call (worker exit / protocol error). `streams` senders are
 /// dropped, which closes any chunked collector's stream.
-fn fail_all(worker: &Worker, code: String, message: String) {
+fn fail_all(worker: &Worker, code: &str, message: &str) {
     // §4.3 / P0-2(b): a worker that crashes mid-stream must produce an
     // **error**, not a clean end-of-stream with truncated bytes. Before
     // this fix, clearing the `streams` map dropped every `Sender` without
@@ -4280,16 +4348,16 @@ fn fail_all(worker: &Worker, code: String, message: String) {
             // Best-effort: a consumer that already went away dropped the
             // receiver; that stream is closed and has no one to notify.
             let _ = tx.try_send(Err(OxideError(Box::new(Diagnostic::error(
-                code.clone(),
-                message.clone(),
+                code.to_string(),
+                message.to_string(),
             )))));
         }
     }
     let mut pending = worker.pending.lock().unwrap();
     for (_, p) in pending.drain() {
         let _ = p.tx.send(Err(OxideError(Box::new(Diagnostic::error(
-            code.clone(),
-            message.clone(),
+            code.to_string(),
+            message.to_string(),
         )))));
     }
 }
@@ -4302,16 +4370,16 @@ fn resolve(worker: &Worker, id: u64, res: Result<CallStream>) {
 
 /// Open (or reuse) the chunked stream for `id`, resolving the pending call on
 /// first use so bytes flow while the worker is still sending.
-fn stream_sender(worker: &Worker, id: u64) -> Option<mpsc::Sender<Result<Bytes>>> {
+fn stream_sender(worker: &Worker, id: u64) -> mpsc::Sender<Result<Bytes>> {
     let mut guard = worker.streams.lock().unwrap();
     if let Some(tx) = guard.get(&id) {
-        return Some(tx.clone());
+        return tx.clone();
     }
     let (tx, rx) = mpsc::channel(16);
     guard.insert(id, tx.clone());
     drop(guard);
     resolve(worker, id, Ok(CallStream::Chunked(rx)));
-    Some(tx)
+    tx
 }
 
 /// PERF-03: drop a call's stream sender (consumer gone or call ended).
@@ -4332,6 +4400,8 @@ async fn op_dispatch(
     op: Op,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value> {
+    use base64::Engine as _;
+
     match op {
         Op::CacheGet => {
             let Some(cache) = cache else {
@@ -4388,17 +4458,19 @@ async fn op_dispatch(
                     "cache_set requires a `body_b64` (ODF) or `body` (JSON) field",
                 ));
             };
-            let tags: Vec<String> = args
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let ttl_secs = args.get("ttl").and_then(|v| v.as_u64()).unwrap_or(0);
-            let swr_secs = args.get("swr").and_then(|v| v.as_u64());
+            let tags: Vec<String> =
+                args.get("tags")
+                    .and_then(|v| v.as_array())
+                    .map_or_default(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    });
+            let ttl_secs = args
+                .get("ttl")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            let swr_secs = args.get("swr").and_then(serde_json::Value::as_u64);
             let entry = oxide_fw_cache::Entry {
                 body: bytes,
                 status: 200,
@@ -4412,8 +4484,7 @@ async fn op_dispatch(
                 },
                 stored_at: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0),
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                 etag: String::new(),
             };
             cache.set(key, entry).await?;
@@ -4426,7 +4497,10 @@ async fn op_dispatch(
             let Some(tag) = args.get("tag").and_then(|v| v.as_str()) else {
                 return Err(err("JSH-OP", "cache_tag requires a string `tag`"));
             };
-            let soft = args.get("soft").and_then(|v| v.as_bool()).unwrap_or(true);
+            let soft = args
+                .get("soft")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
             let n = cache.invalidate_tag(tag, soft).await?;
             Ok(serde_json::json!({ "invalidated": n }))
         }
@@ -4440,7 +4514,7 @@ async fn op_dispatch(
             let lang = match args.get("lang").and_then(|v| v.as_str()) {
                 Some("tsx") => "tsx",
                 Some("jsx") => "jsx",
-                Some("js") | Some("mjs") => "mjs",
+                Some("js" | "mjs") => "mjs",
                 _ => "ts",
             };
             // §6.2 / §15: run the plugin `transform` hook FIRST, before the
@@ -4492,7 +4566,6 @@ async fn op_dispatch(
             let odf = oxide_fw_odf::Value::from_json(value);
             let bytes = oxide_fw_odf::encode(&odf)
                 .map_err(|e| err("JSH-OP", format!("serialize: {}", e.0.message)))?;
-            use base64::Engine as _;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
             Ok(serde_json::json!({ "b64": b64 }))
         }
@@ -4552,12 +4625,11 @@ async fn op_dispatch(
             let headers: Vec<(String, String)> = args
                 .get("headers")
                 .and_then(|v| v.as_object())
-                .map(|m| {
+                .map_or_default(|m| {
                     m.iter()
                         .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             // Memoize GETs only (a POST with a body is already keyed by the
             // body hash, but a side-effecting request should not be replayed).
             let memo_key = (method == "GET").then(|| oxide_fw_cache::memo_key(&method, url, &body));
@@ -4569,7 +4641,6 @@ async fn op_dispatch(
                 return Ok(v);
             }
             let resp = handler.fetch(&method, url, &headers, &body).await?;
-            use base64::Engine as _;
             let out = serde_json::json!({
                 "status": resp.status,
                 "headers": resp.headers,
@@ -4593,7 +4664,7 @@ async fn op_dispatch(
             };
             let call_id = args
                 .get("call_id")
-                .and_then(|v| v.as_u64())
+                .and_then(serde_json::Value::as_u64)
                 .ok_or_else(|| err("JSH-OP", "stream_write requires a numeric `call_id`"))?;
             let data = args
                 .get("data_b64")
@@ -4603,7 +4674,9 @@ async fn op_dispatch(
                     base64::engine::general_purpose::STANDARD.decode(s).ok()
                 })
                 .unwrap_or_default();
-            let mut guard = streams.lock().unwrap_or_else(|p| p.into_inner());
+            let mut guard = streams
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match guard.get(&call_id) {
                 Some(tx) => {
                     if tx.try_send(Ok(Bytes::from(data))).is_err() {
@@ -4655,24 +4728,23 @@ fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
             if complete {
                 drop_stream(worker, id);
                 resolve(worker, id, Ok(CallStream::Complete(Bytes::from(body))));
-            } else if let Some(tx) = stream_sender(worker, id)
-                && tx.try_send(Ok(Bytes::from(body))).is_err()
-            {
-                drop_stream(worker, id); // collector gone
+            } else {
+                let tx = stream_sender(worker, id);
+                if tx.try_send(Ok(Bytes::from(body))).is_err() {
+                    drop_stream(worker, id); // collector gone
+                }
             }
         }
         WorkerMsg::CallChunkBin { id, data } => {
-            if let Some(tx) = stream_sender(worker, id)
-                && tx.try_send(Ok(Bytes::from(data))).is_err()
-            {
+            let tx = stream_sender(worker, id);
+            if tx.try_send(Ok(Bytes::from(data))).is_err() {
                 drop_stream(worker, id);
             }
         }
         WorkerMsg::CallChunk { id, data_b64 } => match b64_decode(&data_b64) {
             Ok(bytes) => {
-                if let Some(tx) = stream_sender(worker, id)
-                    && tx.try_send(Ok(Bytes::from(bytes))).is_err()
-                {
+                let tx = stream_sender(worker, id);
+                if tx.try_send(Ok(Bytes::from(bytes))).is_err() {
                     drop_stream(worker, id); // collector gone: stop buffering
                 }
             }
@@ -4700,6 +4772,8 @@ fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
             let streams = Arc::clone(&worker.streams);
             let worker = Arc::clone(worker);
             tokio::spawn(async move {
+                use tokio::io::AsyncWriteExt as _;
+
                 let (ok, data) = match op_dispatch(
                     cache.as_deref(),
                     fetch.as_deref(),
@@ -4720,7 +4794,6 @@ fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
                 let reply = WorkerMsg::OpResponse { id, ok, data };
                 if let Ok(bytes) = frame(&reply) {
                     let mut stdin = worker.stdin.lock().await;
-                    use tokio::io::AsyncWriteExt as _;
                     let _ = stdin.write_all(&bytes).await;
                     let _ = stdin.flush().await;
                 }
@@ -4894,6 +4967,8 @@ mod perf05_tests {
 
     #[tokio::test]
     async fn fetch_op_delegates_to_the_handler() {
+        use base64::Engine as _;
+
         let h = Echo;
         let args = serde_json::json!({ "url": "https://x.test/p", "method": "get" });
         let out = op_dispatch(None, Some(&h), None, None, None, Op::Fetch, &args)
@@ -4901,7 +4976,6 @@ mod perf05_tests {
             .expect("fetch ok");
         assert_eq!(out["status"], 200);
         assert_eq!(out["headers"][0][1], "GET");
-        use base64::Engine as _;
         let body = base64::engine::general_purpose::STANDARD
             .decode(out["body_b64"].as_str().unwrap())
             .unwrap();
@@ -5050,7 +5124,7 @@ mod p0_2_overflow_tests {
         use super::path_to_file_url;
         use std::path::Path;
 
-        /// The exact shapes the Node CLI / deno_core loader get wrong when the
+        /// The exact shapes the Node CLI / `deno_core` loader get wrong when the
         /// conversion is POSIX-only. Windows-shaped inputs are tested from any
         /// host — the function is pure string manipulation, so a macOS/Linux
         /// CI run catches a Windows regression before it ships.
@@ -5060,28 +5134,27 @@ mod p0_2_overflow_tests {
             assert_eq!(
                 path_to_file_url(Path::new(
                     r"C:\Users\runneradmin\AppData\Local\Temp\worker.mjs"
-                ))
-                .unwrap(),
+                )),
                 "file:///C:/Users/runneradmin/AppData/Local/Temp/worker.mjs"
             );
             // Windows drive, forward slashes.
             assert_eq!(
-                path_to_file_url(Path::new("D:/a/oxide/worker.mjs")).unwrap(),
+                path_to_file_url(Path::new("D:/a/oxide/worker.mjs")),
                 "file:///D:/a/oxide/worker.mjs"
             );
             // UNC share.
             assert_eq!(
-                path_to_file_url(Path::new(r"\\server\share\worker.mjs")).unwrap(),
+                path_to_file_url(Path::new(r"\\server\share\worker.mjs")),
                 "file://server/share/worker.mjs"
             );
             // POSIX absolute — must not regress the existing behaviour.
             assert_eq!(
-                path_to_file_url(Path::new("/tmp/worker.mjs")).unwrap(),
+                path_to_file_url(Path::new("/tmp/worker.mjs")),
                 "file:///tmp/worker.mjs"
             );
             // Already a URL — pass through untouched.
             assert_eq!(
-                path_to_file_url(Path::new("file:///C:/x/y.mjs")).unwrap(),
+                path_to_file_url(Path::new("file:///C:/x/y.mjs")),
                 "file:///C:/x/y.mjs"
             );
         }

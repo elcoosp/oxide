@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{OxideError, Path, Writer};
 
 /// §4.4: lint each route's server module for top-level side effects that
 /// break V8 snapshots — a `setTimeout`, `setInterval`, `new WebSocket` or

@@ -27,6 +27,10 @@ allow = [
     # without it `error[rejected]: failed to satisfy license requirements`
     # fails the cargo-deny job (run 43711433216).
     "NCSA",
+    # jpeg-encoder 0.7.1 (via takumi-raster -> takumi, oxide-fw-assets)
+    # declares `(MIT OR Apache-2.0) AND IJG` — the Independent JPEG
+    # Group license, permissive BSD-style terms for the JPEG codec.
+    "IJG",
 ]
 # High-confidence exceptions: crates whose license detection is noisy but
 # whose upstream licensing is unambiguous.

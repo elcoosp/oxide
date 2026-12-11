@@ -50,7 +50,7 @@ impl PrecompileKey {
             self.generate.as_str(),
             self.tool_version.as_str(),
         ] {
-            h.update(&(field.len() as u32).to_le_bytes());
+            h.update(&u32::try_from(field.len()).unwrap_or(u32::MAX).to_le_bytes());
             h.update(field.as_bytes());
         }
         h.finalize().to_hex().to_string()
@@ -200,13 +200,11 @@ impl PrecompileCache {
 
     /// Number of pointer files — the cached-entry count (for `oxide cache stats`).
     pub fn entry_count(&self) -> usize {
-        std::fs::read_dir(&self.ptr_dir)
-            .map(|rd| {
-                rd.flatten()
-                    .filter(|e| e.path().extension().is_some_and(|x| x == "ptr"))
-                    .count()
-            })
-            .unwrap_or(0)
+        std::fs::read_dir(&self.ptr_dir).map_or(0, |rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "ptr"))
+                .count()
+        })
     }
 }
 

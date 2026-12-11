@@ -58,10 +58,15 @@ jobs:
       - name: Pack npm packages into a local registry dir
         run: |
           mkdir -p /tmp/oxide-registry
-          cd packages/create-oxide  && npm pack --pack-destination /tmp/oxide-registry
-          cd ../core                && npm pack --pack-destination /tmp/oxide-registry
-          cd ../${{ matrix.framework }} && npm pack --pack-destination /tmp/oxide-registry
-          cd ../cli-npm             && npm pack --pack-destination /tmp/oxide-registry
+          # `pnpm pack`, not `npm pack`: pnpm rewrites `workspace:*` deps
+          # (e.g. @oxide-fw/vue -> @oxide-fw/core) to the real version in
+          # the tarball's package.json. `npm pack` leaves `workspace:*`
+          # verbatim, and the scaffolded app's `npm install` then dies
+          # EUNSUPPORTEDPROTOCOL "Unsupported URL Type workspace:".
+          cd packages/create-oxide  && pnpm pack --pack-destination /tmp/oxide-registry
+          cd ../core                && pnpm pack --pack-destination /tmp/oxide-registry
+          cd ../${{ matrix.framework }} && pnpm pack --pack-destination /tmp/oxide-registry
+          cd ../cli-npm             && pnpm pack --pack-destination /tmp/oxide-registry
           ls /tmp/oxide-registry
 
       - name: Scaffold the starter

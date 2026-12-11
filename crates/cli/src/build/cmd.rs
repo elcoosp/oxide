@@ -13,8 +13,11 @@
 //! `BuildCtx` fields; `scripts/split_selfcheck.py --phases` proves the
 //! concatenation equals the pre-split `cmd_build` body line-for-line.
 
-use super::*;
-use crate::*;
+use super::{
+    phase_bundle_client, phase_bundle_server, phase_emit, phase_load, phase_native, phase_plan,
+    phase_ppr_seed, phase_prerender, phase_seed_l0, phase_typegen,
+};
+use crate::Writer;
 
 /// The `oxide build` command (spec §10). Phase order is the pipeline contract:
 /// every phase's `expect` on its inputs names the phase that must run before it.

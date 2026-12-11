@@ -33,7 +33,7 @@ fn load_body(
 /// The minimal valid body — `framework.adapter` is required by the
 /// loader; every test's body wraps its section inside this shell.
 fn shell(inner: &str) -> String {
-    format!(r#"{{ "framework": {{ "adapter": "react" }}, {} }}"#, inner)
+    format!(r#"{{ "framework": {{ "adapter": "react" }}, {inner} }}"#)
 }
 
 // ---------------------------------------------------------------- shape
@@ -67,17 +67,14 @@ fn permissions_section_parses_camel_case() {
     let p = &cfg.config.permissions;
     assert_eq!(p.default, oxide_fw_jshost::perm::PermissionDefault::Deny);
     assert_eq!(
-        p.net.as_ref().map(Vec::as_slice),
+        p.net.as_deref(),
         Some(["api.stripe.com".to_string(), "*.internal".to_string()].as_slice())
     );
     assert_eq!(
-        p.env.as_ref().map(Vec::as_slice),
+        p.env.as_deref(),
         Some(["STRIPE_KEY".to_string()].as_slice())
     );
-    assert_eq!(
-        p.fs.as_ref().map(Vec::as_slice),
-        Some(["./data".to_string()].as_slice())
-    );
+    assert_eq!(p.fs.as_deref(), Some(["./data".to_string()].as_slice()));
 }
 
 #[test]
@@ -97,7 +94,7 @@ fn permissions_null_fields_are_unrestricted() {
 fn permissions_empty_array_is_deny_all_for_that_field() {
     let cfg = load_body(&shell(r#""permissions": { "net": [] }"#)).expect("parses");
     let p = &cfg.config.permissions;
-    assert_eq!(p.net.as_ref().map(Vec::as_slice), Some([].as_slice()));
+    assert_eq!(p.net.as_deref(), Some([].as_slice()));
 }
 
 // ----------------------------------------------------- CFG-PERM errors

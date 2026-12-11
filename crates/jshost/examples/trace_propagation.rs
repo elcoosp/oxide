@@ -105,12 +105,12 @@ fn walk_guard() {
     // An untraced call over a stale slot clears it the same way.
     set_trace_parent(Some(VALID.to_string()));
     let untraced = call_input(serde_json::json!({}), BTreeMap::new());
-    let _guard = TraceParentGuard::for_call(&untraced);
+    let guard = TraceParentGuard::for_call(&untraced);
     println!(
         "  untraced call over a stale slot: {:?}",
         current_trace_parent()
     );
-    drop(_guard);
+    drop(guard);
 }
 
 /// The append rule the `fetch` op ships: the slot's value joins every

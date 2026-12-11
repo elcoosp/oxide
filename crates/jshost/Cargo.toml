@@ -154,5 +154,18 @@ rustdoc-args = ["--cfg", "docsrs"]
 # V8-free half (`--no-default-features`, the Node worker pool) is
 # pedantic-clean (0 own findings); the V8 feature gates the libclang-only
 # targets that the CI rust/lint job lints on a V8-capable runner.
-[lints]
-workspace = true
+# The workspace lint policy, spelled out instead of `workspace = true`
+# because cargo forbids overriding inherited lints (`cannot override
+# workspace.lints`): rust warnings deny + clippy pedantic warn, exactly
+# as `[workspace.lints]` in the root manifest — keep the two in sync.
+# Documented exception: `too_many_lines` is allowed because the V8
+# host's dispatch functions (`op_dispatch`, the JsRuntime bootstrap, the
+# module loaders) are single match/thread bodies of 100-325 lines that
+# mirror the worker protocol arm-for-arm; splitting them is a tracked
+# refactor, not a lint fix. Every other pedantic lint stays denied.
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "allow"

@@ -44,7 +44,7 @@ fn opts(root: &Path, env: BundleEnv, entries: &[(&str, &str)]) -> BundleOptions 
         vendor_groups: Vec::new(),
         inline_dynamic_imports: false,
         resolve_conditions: None,
-        virtual_modules: Default::default(),
+        virtual_modules: BTreeMap::default(),
     }
 }
 

@@ -104,7 +104,11 @@ pub fn read_package_lock(root: &Path) -> anyhow::Result<Vec<InstalledPackage>> {
             continue;
         }
         // Skip the root workspace package that npm sometimes renames.
-        if entry.get("link").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if entry
+            .get("link")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
             continue;
         }
         out.push(InstalledPackage {
@@ -146,11 +150,14 @@ fn read_cache(root: &Path, pkgs: &[InstalledPackage]) -> Option<Vec<Advisory>> {
     // Freshness: parse the ISO-8601 timestamp back to SystemTime. A parse
     // failure is a miss (corrupt cache).
     let fetched: chrono::DateTime<chrono::Utc> = cache.fetched_at.parse().ok()?;
-    let fetched_ms = fetched.timestamp_millis().max(0) as u64;
-    let now_ms = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?
-        .as_millis() as u64;
+    let fetched_ms = fetched.timestamp_millis().max(0).cast_unsigned();
+    let now_ms = u64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
     if now_ms.saturating_sub(fetched_ms) > CACHE_TTL_HOURS * 3600 * 1000 {
         return None;
     }

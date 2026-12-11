@@ -1,6 +1,9 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    ActionDispatchArgs, ActionRunArgs, EndpointDispatchArgs, EndpointRunArgs, LoaderRunArgs,
+    MiddlewareDispatchArgs, Path,
+};
 
 /// §12.1 step 3: load `dist/client/` into the pipeline's static asset store so
 /// the shell's `<script type="module" src="/client/...">` resolves. Returns
@@ -253,12 +256,12 @@ impl oxide_fw_server::ActionDispatcher for ActionDispatcherImpl {
                     .collect(),
             }),
             Err(e) => {
-                let code = e.0.code.to_string();
+                let code = e.0.code.clone();
                 let status = if code.contains("NOT-FOUND") { 404 } else { 500 };
                 Err(oxide_fw_server::DispatchError {
                     status,
                     code: code.replace("JSH-ACTION", "ACT"),
-                    message: e.0.message.to_string(),
+                    message: e.0.message.clone(),
                 })
             }
         }
@@ -344,8 +347,8 @@ impl oxide_fw_server::EndpointDispatcher for EndpointDispatcherImpl {
             }
             Err(e) => Err(oxide_fw_server::EndpointRunError {
                 status: 500,
-                code: e.0.code.to_string().replace("JSH-ENDPOINT", "ENDPOINT"),
-                message: e.0.message.to_string(),
+                code: e.0.code.clone().replace("JSH-ENDPOINT", "ENDPOINT"),
+                message: e.0.message.clone(),
             }),
         }
     }
@@ -460,8 +463,8 @@ impl oxide_fw_server::MiddlewareDispatcher for MiddlewareDispatcherImpl {
             }),
             Err(e) => Err(oxide_fw_server::MiddlewareRunError {
                 status: 500,
-                code: e.0.code.to_string().replace("JSH-MIDDLEWARE", "MIDDLEWARE"),
-                message: e.0.message.to_string(),
+                code: e.0.code.clone().replace("JSH-MIDDLEWARE", "MIDDLEWARE"),
+                message: e.0.message.clone(),
             }),
         }
     }
@@ -501,8 +504,8 @@ impl oxide_fw_server::SocketDispatcher for SocketDispatcherImpl {
             }),
             Err(e) => Err(oxide_fw_server::SocketRunError {
                 status: 500,
-                code: e.0.code.to_string().replace("JSH-SOCKET", "SOCKET"),
-                message: e.0.message.to_string(),
+                code: e.0.code.clone().replace("JSH-SOCKET", "SOCKET"),
+                message: e.0.message.clone(),
             }),
         }
     }

@@ -1,12 +1,12 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_bundle_client — the client env bundle + its gates
+//! `phase_bundle_client` — the client env bundle + its gates
 //! (spec WP-A01 phase 2). Runs the incremental client bundle (§5-A env
 //! fingerprint skip) and the post-bundle gates: the V8 `node:` requirement
 //! scan (JSH-V8KIND), the forbidden server-export guard (CMP-GUARD) and
 //! the client secret scan (CMP-SECRET), then records the env fingerprint.
 
-use crate::*;
+use crate::{BuildCtx, build_cache, find_literal_line, persist_diagnostics};
 use oxide_fw_bundler::Bundler as _;
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
@@ -209,7 +209,7 @@ pub(crate) async fn phase_bundle_client(cx: &mut BuildCtx<'_>) -> anyhow::Result
                             // object/array export (`actions`, `config`, a route
                             // table) has a common name that appears in every
                             // chunk — only its literal *contents* leak.
-                            let rhs = after.split_once('=').map(|x| x.1).unwrap_or("");
+                            let rhs = after.split_once('=').map_or("", |x| x.1);
                             let mut in_str = false;
                             let mut lit = String::new();
                             let mut quote = '\0';
@@ -278,8 +278,8 @@ pub(crate) async fn phase_bundle_client(cx: &mut BuildCtx<'_>) -> anyhow::Result
                     {
                         diag = diag.at(oxide_fw_diagnostics::Location::file(
                             sp.to_string_lossy(),
-                            line_no as u32,
-                            col as u32,
+                            u32::try_from(line_no).unwrap_or(0),
+                            u32::try_from(col).unwrap_or(0),
                         ));
                         let frame =
                             oxide_fw_diagnostics::render_code_frame(&src, line_no, Some(col));

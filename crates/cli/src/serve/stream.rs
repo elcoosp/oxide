@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{CliInspector, StartedServer, start_server_inner_full};
 
 impl oxide_fw_server::InspectorSnapshot for CliInspector {
     fn state_json(&self) -> serde_json::Value {
@@ -21,6 +21,9 @@ impl oxide_fw_server::InspectorSnapshot for CliInspector {
 /// The dispatch returns a placeholder page from the router match — the JS host wiring
 /// (NodeHost/isolate render) lives in oxide-fw-jshost and plugs into this dispatch later.
 /// Production server entry (§12.1): no inspector is attached.
+///
+/// # Errors
+/// Returns an error when the production pipeline fails to construct or serve (config load, bind, or dispatch wiring).
 pub async fn start_server(
     root: &str,
     port: Option<u16>,
@@ -66,7 +69,7 @@ pub async fn start_server(
 pub fn render_stream_to_body_stream(
     src: oxide_fw_server::RenderStream,
 ) -> oxide_fw_server::BodyStream {
-    render_stream_with_recovery(src, None, None, String::new())
+    render_stream_with_recovery(src, None, None)
 }
 
 /// SPEC-11 / §10.2.5: the streaming bridge with mid-stream recovery.
@@ -85,7 +88,6 @@ pub(crate) fn render_stream_with_recovery(
     src: oxide_fw_server::RenderStream,
     boundary_id: Option<String>,
     nonce: Option<String>,
-    route_id: String,
 ) -> oxide_fw_server::BodyStream {
     let (tx, mut rx) =
         tokio::sync::mpsc::channel::<std::result::Result<bytes::Bytes, std::io::Error>>(8);
@@ -123,7 +125,6 @@ pub(crate) fn render_stream_with_recovery(
                 }
             }
         }
-        let _ = route_id;
         // `tx` drops here, closing the stream cleanly.
     });
     Box::pin(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)))

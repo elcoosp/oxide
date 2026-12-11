@@ -826,7 +826,16 @@ export function head(ctx: RenderCtx): HeadTags {
   const data = (ctx.data ?? {}) as Record<string, unknown>
   const base: HeadTags = {
     title: typeof data.title === 'string' ? data.title : undefined,
-    titleTemplate: '%s · Atlas',
+    // No template here: the title template belongs to the layout (via
+    // LAYOUT_HEAD or the pipeline-supplied `input.head`), not to the
+    // data-derived head. A hardcoded '%s · Atlas' default was the §22
+    // conformance app's branding leaking into every real app — it appended
+    // " · Atlas" to every page title that came through `loader:run` meta,
+    // and `mergeHead` lets this inner template win over the layout's.
+    // With `undefined`, the merge falls back to the outer template, so a
+    // route that sets its own `titleTemplate` (e.g. "%s") keeps it.
+    // (Same shape as the react adapter's `head()`.)
+    titleTemplate: undefined,
     meta: [
       { charset: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },

@@ -1,19 +1,19 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{AssetsImageBackend, Path, TakumiOgBackendImpl, build_secret};
 use oxide_fw_assets::init_font_registry;
 
 pub(crate) fn build_og_endpoint(
     rootp: &Path,
     cfg: &oxide_fw_config::OxideConfig,
-) -> Option<std::sync::Arc<oxide_fw_server::OgEndpoint>> {
+) -> std::sync::Arc<oxide_fw_server::OgEndpoint> {
     let fonts = init_font_registry(rootp, &cfg.og.font_paths);
     let backend = TakumiOgBackendImpl::new(fonts);
-    Some(std::sync::Arc::new(oxide_fw_server::OgEndpoint {
+    std::sync::Arc::new(oxide_fw_server::OgEndpoint {
         backend: std::sync::Arc::new(backend),
         jsx_component: cfg.og.jsx_component.clone(),
         use_jsx: cfg.og.use_jsx,
-    }))
+    })
 }
 
 pub(crate) fn build_image_endpoint(
@@ -68,7 +68,7 @@ pub(crate) fn build_image_endpoint(
         .collect();
 
     Some(std::sync::Arc::new(oxide_fw_server::ImageEndpoint {
-        jobs: build_image_jobs(rootp, cfg),
+        jobs: Some(build_image_jobs(rootp, cfg)),
         backend: std::sync::Arc::new(AssetsImageBackend),
         asset_root,
         signing_secret,
@@ -80,7 +80,9 @@ pub(crate) fn build_image_endpoint(
         // §16.1: a source larger than 32 MiB is almost certainly a mistake
         // or a hostile payload; the fetch refuses it.
         remote_max_bytes: 32 * 1024 * 1024,
-        result_cache: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        result_cache: std::sync::Arc::new(std::sync::Mutex::new(
+            std::collections::HashMap::default(),
+        )),
         max_concurrency: cfg.images.max_concurrency,
         in_flight: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         max_dimension: cfg.images.max_dimension,
@@ -97,12 +99,12 @@ pub(crate) fn build_image_endpoint(
 fn build_image_jobs(
     rootp: &Path,
     cfg: &oxide_fw_config::OxideConfig,
-) -> Option<std::sync::Arc<dyn oxide_fw_server::ImageJobRunner>> {
+) -> std::sync::Arc<dyn oxide_fw_server::ImageJobRunner> {
     let cpu = cfg.images.max_concurrency.max(1);
     let avif = (cpu / 2).max(1);
     let cas = oxide_fw_assets::DirImageCas::new(rootp.join(".oxide").join("image-cas"));
     let jobs = oxide_fw_assets::ImageJobs::with_lanes(cas, cpu, avif);
-    Some(std::sync::Arc::new(ImageJobsRunner(jobs)))
+    std::sync::Arc::new(ImageJobsRunner(jobs))
 }
 
 /// The adapter: the server's boxed-job seam over the engine's generic
@@ -140,7 +142,7 @@ impl oxide_fw_server::ImageJobRunner for ImageJobsRunner {
                     // reaches the engine (the sync prefix deflects it —
                     // the CAS stores bytes only).
                     content_type: format.unwrap_or("application/octet-stream"),
-                    cache_key: key.to_string(),
+                    cache_key: key.clone(),
                     placeholder: None,
                 }),
                 Err(e) => Err(e.to_string()),

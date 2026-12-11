@@ -33,7 +33,7 @@ use oxide_fw_jshost::{CallInput, CallStream, EntryRef, JsHost, PoolConfig, V8Hos
 fn call_input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "ex-a08".to_string(),
         route: None,
@@ -41,7 +41,7 @@ fn call_input(payload: serde_json::Value) -> CallInput {
 }
 
 /// The §8.4 payload shape `EndpointHost::run` builds (`module_path` is the
-/// EntryRef's module; the V8 arm imports it by `file://` URL).
+/// `EntryRef`'s module; the V8 arm imports it by `file://` URL).
 fn endpoint_payload(method: &str, url: &str, body_b64: &str) -> serde_json::Value {
     serde_json::json!({
         "method": method,
@@ -54,7 +54,7 @@ fn endpoint_payload(method: &str, url: &str, body_b64: &str) -> serde_json::Valu
 }
 
 /// The §8.1 payload shape `MiddlewareHost::run` builds.
-fn middleware_payload(locals: serde_json::Value) -> serde_json::Value {
+fn middleware_payload(locals: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "method": "GET",
         "url": "/admin",
@@ -80,7 +80,7 @@ fn main() {
         let endpoint = dir.path().join("users.route.mjs");
         std::fs::write(
             &endpoint,
-            r#"
+            r"
 export async function GET(request) {
   const url = new URL(request.url);
   return new Response(JSON.stringify({ hello: url.searchParams.get('name') ?? 'world' }), {
@@ -88,18 +88,18 @@ export async function GET(request) {
     headers: { 'content-type': 'application/json' },
   });
 }
-"#,
+",
         )
         .expect("write endpoint fixture");
         let middleware = dir.path().join("admin.middleware.mjs");
         std::fs::write(
             &middleware,
-            r#"
+            r"
 export function middleware(request, ctx) {
   if (ctx.locals.blocked) return { redirect: '/login', status: 307 };
   return { locals: { ...ctx.locals, user: 'ada' } };
 }
-"#,
+",
         )
         .expect("write middleware fixture");
         let module = endpoint.to_string_lossy().to_string();
@@ -164,7 +164,7 @@ export function middleware(request, ctx) {
                         module: mw_module.clone(),
                         export: "middleware".into(),
                     },
-                    call_input(middleware_payload(locals)),
+                    call_input(middleware_payload(&locals)),
                 )
                 .await
                 .expect("middleware call");

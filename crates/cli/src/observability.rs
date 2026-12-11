@@ -1,5 +1,5 @@
 //! The CLI's tracing setup (§20), split verbatim out of lib.rs by
-//! scripts/split_cli.py (V2-A01).
+//! `scripts/split_cli.py` (V2-A01).
 //!
 //! The subscriber's filter arrangement (V2-F26): the host filter
 //! (`RUST_LOG`, default `info`) is the registry's global filter by
@@ -48,9 +48,7 @@ pub(crate) fn init_tracing() {
     // default is human-readable. Each formatter is a distinct concrete layer
     // type, so the whole subscriber is built per branch (boxed as a
     // `Subscriber`).
-    let json = std::env::var("OXIDE_LOG")
-        .map(|v| v.eq_ignore_ascii_case("json"))
-        .unwrap_or(false);
+    let json = std::env::var("OXIDE_LOG").is_ok_and(|v| v.eq_ignore_ascii_case("json"));
 
     // V2-F24: the dev boot's log-feed capture. When the command is the
     // dev boot (`set_dev_mode` — the same gate the dev runtime rides,
@@ -147,8 +145,8 @@ pub(crate) fn init_tracing() {
         }};
     }
 
-    let subscriber: Box<dyn tracing::Subscriber + Send + Sync> = match endpoint {
-        Some(ep) => match build_otel_layer(&ep) {
+    let subscriber: Box<dyn tracing::Subscriber + Send + Sync> = if let Some(ep) = endpoint {
+        match build_otel_layer(&ep) {
             Ok(otel_layer) => build!(otel_layer),
             Err(e) => {
                 eprintln!(
@@ -156,8 +154,9 @@ pub(crate) fn init_tracing() {
                 );
                 build!(tracing_subscriber::layer::Identity::new())
             }
-        },
-        None => build!(tracing_subscriber::layer::Identity::new()),
+        }
+    } else {
+        build!(tracing_subscriber::layer::Identity::new())
     };
 
     let _ = tracing::subscriber::set_global_default(subscriber);
@@ -214,21 +213,21 @@ fn feed_level_override() -> Option<String> {
 /// never attaches the layer either way.
 pub(crate) fn feed_filter_level() -> Option<oxide_fw_server::LevelFloor> {
     if let Some(value) = feed_level_override() {
-        return feed_floor_from(value, "--log-feed-level");
+        return feed_floor_from(&value, "--log-feed-level");
     }
     match std::env::var("OXIDE_LOG_FEED_LEVEL") {
-        Ok(value) => feed_floor_from(value, "OXIDE_LOG_FEED_LEVEL"),
+        Ok(value) => feed_floor_from(&value, "OXIDE_LOG_FEED_LEVEL"),
         _ => None,
     }
 }
 
 /// The falsy-spellings gate + the parse, shared by the flag and the env
 /// var spellings; the notice names the source so a typo is findable.
-fn feed_floor_from(value: String, source: &str) -> Option<oxide_fw_server::LevelFloor> {
-    if matches!(value.as_str(), "" | "0" | "false" | "off") {
+fn feed_floor_from(value: &str, source: &str) -> Option<oxide_fw_server::LevelFloor> {
+    if matches!(value, "" | "0" | "false" | "off") {
         return None;
     }
-    let floor = oxide_fw_server::LevelFloor::parse(&value);
+    let floor = oxide_fw_server::LevelFloor::parse(value);
     if floor.is_none() {
         eprintln!(
             "oxide: {source}={value} is not a tracing level; the feed mirrors the host filter"
@@ -354,6 +353,7 @@ fn cache_hot_key_top_override() -> Option<usize> {
 /// [`CACHE_HOT_KEY_TOP_OVERRIDE`] slot is a command-level fact written
 /// pre-runtime by `apply_startup_env`; absent, the env var keeps its
 /// shell spelling (the `trace_log_enabled` shape).
+#[must_use]
 pub fn cache_hot_key_top() -> usize {
     if let Some(top) = cache_hot_key_top_override() {
         return top;
@@ -365,6 +365,7 @@ pub fn cache_hot_key_top() -> usize {
 /// The parse core behind [`cache_hot_key_top`]: `None` is the unset
 /// spelling. Pure — the pins drive it without touching the process env;
 /// the one env-read pin covers the real spelling.
+#[must_use]
 pub fn cache_hot_key_top_from(raw: Option<&str>) -> usize {
     let Some(raw) = raw else {
         return crate::framework_shim::CACHE_PLANE_HOT_KEY_TOP;
@@ -372,15 +373,14 @@ pub fn cache_hot_key_top_from(raw: Option<&str>) -> usize {
     if matches!(raw, "" | "0" | "false" | "off") {
         return crate::framework_shim::CACHE_PLANE_HOT_KEY_TOP;
     }
-    match raw.parse::<usize>() {
-        Ok(top) => top.min(crate::framework_shim::CACHE_HOT_KEY_CAPACITY),
-        Err(_) => {
-            eprintln!(
-                "oxide: OXIDE_CACHE_PLANE_HOT_KEY_TOP={raw} is not a window size; \
-                 the scrape keeps the default window"
-            );
-            crate::framework_shim::CACHE_PLANE_HOT_KEY_TOP
-        }
+    if let Ok(top) = raw.parse::<usize>() {
+        top.min(crate::framework_shim::CACHE_HOT_KEY_CAPACITY)
+    } else {
+        eprintln!(
+            "oxide: OXIDE_CACHE_PLANE_HOT_KEY_TOP={raw} is not a window size; \
+             the scrape keeps the default window"
+        );
+        crate::framework_shim::CACHE_PLANE_HOT_KEY_TOP
     }
 }
 
@@ -405,6 +405,7 @@ pub fn cache_hot_key_top_from(raw: Option<&str>) -> usize {
 /// The env layer's falsy spellings (`""`/`0`/`false`/`off`) stop THAT
 /// layer only: a committed baseline below still answers — an operator's
 /// empty spelling is not the project's config being refused.
+#[must_use]
 pub fn cache_hot_key_top_with_config(config_top: Option<u64>) -> usize {
     if let Some(top) = cache_hot_key_top_override() {
         return top;
@@ -476,6 +477,7 @@ fn cache_plane_coverage_override() -> Option<bool> {
 /// the [`CACHE_PLANE_COVERAGE_OVERRIDE`] slot is a command-level fact
 /// written pre-runtime by `apply_startup_env`; absent, the env var keeps
 /// its shell spelling (the `cache_hot_key_top` shape).
+#[must_use]
 pub fn cache_plane_coverage() -> bool {
     if let Some(on) = cache_plane_coverage_override() {
         return on;
@@ -487,11 +489,11 @@ pub fn cache_plane_coverage() -> bool {
 /// The parse core behind [`cache_plane_coverage`]: `None` is the unset
 /// spelling. Pure — the pins drive it without touching the process env;
 /// the one env-read pin covers the real spelling.
+#[must_use]
 pub fn cache_plane_coverage_from(raw: Option<&str>) -> bool {
     match raw {
-        None => false,
         Some("1" | "true" | "on") => true,
-        Some("" | "0" | "false" | "off") => false,
+        None | Some("" | "0" | "false" | "off") => false,
         Some(raw) => {
             eprintln!(
                 "oxide: OXIDE_CACHE_PLANE_COVERAGE={raw} is not a coverage spelling; \
@@ -522,6 +524,7 @@ pub fn cache_plane_coverage_from(raw: Option<&str>) -> bool {
 /// The env layer's falsy spellings (`""`/`0`/`false`/`off`) stop THAT
 /// layer only: a committed baseline below still answers — an operator's
 /// empty spelling is not the project's config being refused.
+#[must_use]
 pub fn cache_plane_coverage_with_config(config_metrics: Option<bool>) -> bool {
     if let Some(on) = cache_plane_coverage_override() {
         return on;
@@ -554,6 +557,7 @@ pub fn cache_plane_coverage_with_config(config_metrics: Option<bool>) -> bool {
 /// [`CACHE_PLANE_HEALTH_OVERRIDE`] slot is a command-level fact written
 /// pre-runtime by `apply_startup_env`; absent, the env var keeps its
 /// shell spelling (the [`cache_plane_coverage`] shape).
+#[must_use]
 pub fn cache_plane_health() -> bool {
     if let Some(on) = cache_plane_health_override() {
         return on;
@@ -565,11 +569,11 @@ pub fn cache_plane_health() -> bool {
 /// The parse core behind [`cache_plane_health`]: `None` is the unset
 /// spelling. Pure — the pins drive it without touching the process env;
 /// the one env-read pin covers the real spelling.
+#[must_use]
 pub fn cache_plane_health_from(raw: Option<&str>) -> bool {
     match raw {
-        None => false,
         Some("1" | "true" | "on") => true,
-        Some("" | "0" | "false" | "off") => false,
+        None | Some("" | "0" | "false" | "off") => false,
         Some(raw) => {
             eprintln!(
                 "oxide: OXIDE_CACHE_PLANE_HEALTH={raw} is not a health spelling; \
@@ -637,6 +641,7 @@ fn cache_plane_health_override() -> Option<bool> {
 /// The env layer's falsy spellings (`""`/`0`/`false`/`off`) stop THAT
 /// layer only: a committed baseline below still answers — an operator's
 /// empty spelling is not the project's config being refused.
+#[must_use]
 pub fn cache_plane_health_with_config(config_metrics: Option<bool>) -> bool {
     if let Some(on) = cache_plane_health_override() {
         return on;
@@ -664,6 +669,7 @@ pub fn cache_plane_health_with_config(config_metrics: Option<bool>) -> bool {
 /// [`CACHE_POSTURE_PATH_OVERRIDE`] slot is a command-level fact written
 /// pre-runtime by `apply_startup_env`; absent, the env var keeps its
 /// shell spelling (the [`cache_plane_health`] shape).
+#[must_use]
 pub fn cache_posture_path() -> String {
     if let Some(path) = cache_posture_path_override() {
         // The slot stores the flag's raw spelling (a command-level fact);
@@ -680,6 +686,7 @@ pub fn cache_posture_path() -> String {
 /// spelling (the recorded default answers). Pure — the pins drive it
 /// without touching the process env; the env-read pins cover the real
 /// spellings.
+#[must_use]
 pub fn cache_posture_path_from(raw: Option<&str>) -> String {
     const DEFAULT: &str = crate::framework_shim::CACHE_POSTURE_PROBE_PATH;
     match raw {
@@ -755,6 +762,7 @@ fn cache_posture_path_override() -> Option<String> {
 /// The env layer's falsy spellings (`""`/`0`/`false`/`off`) stop THAT
 /// layer only: a committed baseline below still answers — an operator's
 /// empty spelling is not the project's config being refused.
+#[must_use]
 pub fn cache_posture_path_with_config(config_path: Option<&str>) -> String {
     if let Some(path) = cache_posture_path_override() {
         return cache_posture_path_from(Some(&path));
@@ -777,11 +785,11 @@ pub fn cache_posture_path_with_config(config_path: Option<&str>) -> String {
 /// stderr notice naming the source, then the F40 doctrine (the boot is
 /// byte-identical when nothing meaningful was spelled). Pure — the pins
 /// drive it without touching the process env.
+#[must_use]
 pub fn cache_plane_mount_from(raw: Option<&str>) -> bool {
     match raw {
-        None => false,
         Some("1" | "true" | "on") => true,
-        Some("" | "0" | "false" | "off") => false,
+        None | Some("" | "0" | "false" | "off") => false,
         Some(raw) => {
             eprintln!(
                 "oxide: OXIDE_CACHE_PLANE_MOUNT={raw} is not a mount spelling; \
@@ -847,6 +855,7 @@ fn cache_plane_mount_override() -> Option<bool> {
 /// 4. the default-off shape — the boot is byte-identical when no layer
 ///    speaks (the F40 doctrine: the §11.2 plane answers only where the
 ///    boot opts in).
+#[must_use]
 pub fn cache_plane_mount_with_config(config_mount: Option<bool>) -> bool {
     if let Some(on) = cache_plane_mount_override() {
         return on;

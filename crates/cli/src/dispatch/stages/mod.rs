@@ -7,7 +7,7 @@
 //! short-circuit through [`oxide_fw_dispatch::Flow`]; the last (the sketch's
 //! `stage_render` + `stage_finish` pair) produces the final response.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx};
 
 mod prelude;
 pub(crate) use prelude::*;
@@ -43,10 +43,10 @@ pub(crate) async fn run_stages(
     if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_prelude(d, cx).await {
         return r;
     }
-    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_match(d, cx).await {
+    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_match(d, cx) {
         return r;
     }
-    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_route(d, cx).await {
+    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_route(d, cx) {
         return r;
     }
     if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_middleware(d, cx).await {
@@ -56,7 +56,7 @@ pub(crate) async fn run_stages(
     // L0 lookup (the spec's stage placement): the vary dimension lands
     // before the key is consumed, the locals land before the loaders and
     // the data route read them.
-    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_experiments(d, cx).await {
+    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_experiments(d, cx) {
         return r;
     }
     if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_data_route(d, cx).await {

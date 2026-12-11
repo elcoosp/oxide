@@ -159,6 +159,7 @@ pub struct ResolvedModule {
 
 impl ResolvedModule {
     /// True when the module contributes something the loader honors.
+    #[must_use]
     pub fn routes_present(&self) -> bool {
         self.routes_dir.as_ref().is_some_and(|p| p.is_dir())
     }
@@ -191,7 +192,7 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
     let middlewares = module
         .get("middlewares")
         .and_then(|a| a.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|x| {
                     let file = x.get("file")?.as_str()?.to_string();
@@ -202,13 +203,12 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
                     })
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     let types = module
         .get("types")
         .and_then(|a| a.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|x| {
                     let name = x.get("name")?.as_str()?.to_string();
@@ -216,13 +216,12 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
                     Some(ModuleType { name, dts })
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     let server_fns = module
         .get("serverFns")
         .and_then(|a| a.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|x| {
                     let file = x.get("file")?.as_str()?.to_string();
@@ -231,8 +230,7 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
                     })
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
 
     Some(Contract {
         routes: module
@@ -247,21 +245,19 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
         hooks: module
             .get("hooks")
             .and_then(|h| h.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         adapters: module
             .get("adapters")
             .and_then(|a| a.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         typegen: module
             .get("typegen")
             .and_then(|t| t.as_str())
@@ -276,17 +272,15 @@ fn read_contract(pkg_dir: &Path) -> Option<Contract> {
 
 /// Resolve a single package dir to a `ResolvedModule`. Public so `oxide add`
 /// can describe a module without running the full project scan.
+#[must_use]
 pub fn resolve_one(pkg_dir: &Path, name: String) -> Option<ResolvedModule> {
     let c = read_contract(pkg_dir)?;
-    let routes_dir = match c.routes {
-        Some(ref rel) => {
-            let p = pkg_dir.join(rel);
-            if p.is_dir() { Some(p) } else { None }
-        }
-        None => {
-            let p = pkg_dir.join("routes");
-            if p.is_dir() { Some(p) } else { None }
-        }
+    let routes_dir = if let Some(ref rel) = c.routes {
+        let p = pkg_dir.join(rel);
+        if p.is_dir() { Some(p) } else { None }
+    } else {
+        let p = pkg_dir.join("routes");
+        if p.is_dir() { Some(p) } else { None }
     };
     let entry = c.entry.map(|rel| pkg_dir.join(rel)).filter(|p| p.is_file());
     let typegen = c
@@ -330,6 +324,7 @@ pub fn resolve_one(pkg_dir: &Path, name: String) -> Option<ResolvedModule> {
 /// Unresolvable or contract-less modules are skipped with a stderr warning;
 /// the caller only ever sees modules that at least declare an
 /// `oxide.module`.
+#[must_use]
 pub fn load(rootp: &Path, cfg: &OxideConfig) -> Vec<ResolvedModule> {
     load_impl(rootp, cfg, true)
 }
@@ -338,6 +333,7 @@ pub fn load(rootp: &Path, cfg: &OxideConfig) -> Vec<ResolvedModule> {
 /// another loader (e.g. `build_js_plugin_hook`, called after `scan_routes`
 /// has already warned once) use this to avoid duplicate noise for the same
 /// module list.
+#[must_use]
 pub fn load_quiet(rootp: &Path, cfg: &OxideConfig) -> Vec<ResolvedModule> {
     load_impl(rootp, cfg, false)
 }
@@ -421,6 +417,7 @@ pub fn inject_routes(tree: &mut RouteTree, mods: &[ResolvedModule]) -> usize {
 /// `transform` no longer triggers the notice. Any other hook name still
 /// does — an honest signal that enabling it in config will not make it
 /// fire yet.
+#[must_use]
 pub fn has_unmerged_hooks(mods: &[ResolvedModule]) -> Vec<&ResolvedModule> {
     mods.iter()
         .filter(|m| m.hooks.iter().any(|h| h != "transform"))
@@ -469,6 +466,7 @@ pub fn enforce_adapters(mods: &[ResolvedModule], project_adapter: &str) -> Resul
 /// number of files written. A module's `typegen` file (the legacy
 /// `typegen` field) is copied as `<name>.d.ts` when no `types` entries
 /// exist — the same merge, retrofitted to the older contract.
+#[must_use]
 pub fn merge_types(root: &Path, mods: &[ResolvedModule]) -> usize {
     let types_dir = root.join(".oxide/types");
     let _ = std::fs::create_dir_all(&types_dir);
@@ -502,6 +500,7 @@ pub fn merge_types(root: &Path, mods: &[ResolvedModule]) -> usize {
 /// project's own `*.server.ts` files. The paths are filtered to existing
 /// files — a missing module server-fn is reported as a warning at build
 /// time, not a silent skip.
+#[must_use]
 pub fn collect_server_fns(mods: &[ResolvedModule]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for m in mods {
@@ -525,6 +524,7 @@ pub fn collect_server_fns(mods: &[ResolvedModule]) -> Vec<PathBuf> {
 /// The `scope` defaults to the module's own `/modules/<name>/` prefix so
 /// a module middleware only wraps the module's own routes unless the
 /// module explicitly opts into a broader scope.
+#[must_use]
 pub fn collect_middlewares(mods: &[ResolvedModule]) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for m in mods {
@@ -564,6 +564,7 @@ pub fn merge_config_defaults(cfg: &mut OxideConfig, mods: &[ResolvedModule]) {
 /// `oxide_fw_plugin::ModuleManifest`. One contract: the fields mirror
 /// `ModuleManifest` so the plugin registry and the loader agree on the
 /// shape (the loader writes the manifest, the registry reads it).
+#[must_use]
 pub fn to_manifest(m: &ResolvedModule) -> oxide_fw_plugin::ModuleManifest {
     use oxide_fw_plugin::{ModuleMiddlewareEntry, ModuleServerFnEntry, ModuleTypeEntry};
     oxide_fw_plugin::ModuleManifest {
@@ -573,18 +574,13 @@ pub fn to_manifest(m: &ResolvedModule) -> oxide_fw_plugin::ModuleManifest {
             .config_defaults
             .as_ref()
             .and_then(|v| v.as_object())
-            .map(|o| {
+            .map_or_default(|o| {
                 o.iter()
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect::<std::collections::BTreeMap<_, _>>()
-            })
-            .unwrap_or_default(),
+            }),
         plugins: Vec::new(),
-        routes: m
-            .routes_dir
-            .as_ref()
-            .map(|_| Vec::new())
-            .unwrap_or_default(),
+        routes: m.routes_dir.as_ref().map_or_default(|_| Vec::new()),
         middlewares: m
             .middlewares
             .iter()

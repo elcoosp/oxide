@@ -1,7 +1,7 @@
 //! TDD pins for the rebuild wipe (the V2-F09 dev-watch follow-up's
 //! emitter side: the engine owns the directory replacement, so a
 //! re-emission can never lose the race against the serving reader's
-//! OnCommit reloader).
+//! `OnCommit` reloader).
 //!
 //! The contracts pinned here:
 //! - [`wipe_dir_for_rebuild`] on a missing directory is
@@ -107,9 +107,11 @@ fn wipe_plus_rebuild_survives_a_live_watched_directory() {
         let expected = if round % 2 == 0 { 2 } else { 1 };
         match outcome {
             oxide_fw_search::ReloadOutcome::Swapped { docs } => {
-                assert_eq!(docs, expected, "round {round} swapped the fresh corpus")
+                assert_eq!(docs, expected, "round {round} swapped the fresh corpus");
             }
-            other => panic!("round {round}: expected Swapped, got {other:?}"),
+            other @ oxide_fw_search::ReloadOutcome::Unchanged => {
+                panic!("round {round}: expected Swapped, got {other:?}")
+            }
         }
         assert_eq!(hot.doc_count(), expected, "round {round} serves fresh");
     }

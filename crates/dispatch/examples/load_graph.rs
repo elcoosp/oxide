@@ -44,7 +44,7 @@ impl LoaderRunner for EchoRunner {
 }
 
 /// One node per entry: `(route id, needs_parent verdict)` — the verdict
-/// rides each layout's `LayoutLoadSpec` (the RouteContextTable's
+/// rides each layout's `LayoutLoadSpec` (the `RouteContextTable`'s
 /// token-exact `parent()` scan) and the page's own `RouteEntry`.
 fn node(route: &str, needs_parent: bool) -> LoadNode {
     LoadNode {
@@ -66,7 +66,7 @@ fn main() {
             node("routes/blog/layout", false),
             node("routes/blog/page", true),
         ];
-        let sequential_sum: f64 = (nodes.len() as f64) * 40.0;
+        let sequential_sum: f64 = nodes.iter().map(|_| 40.0f64).sum();
 
         let wall = Instant::now();
         let (result, outcomes) = run_load_graph_outcomes(Arc::clone(&runner), nodes, &[]).await;

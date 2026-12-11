@@ -1,7 +1,7 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_match — path normalization + route match (the sketch's
+//! `stage_match` — path normalization + route match (the sketch's
 //! `stage_match`): trailing-slash fold, BUG-01 path tag, §16.4 locale
 //! resolution, the PERF-01 `/__data` target detection, candidate match
 //! over the archived or live tree, status/label.
@@ -18,11 +18,11 @@
 //! must not grow a syntect/image link just to resolve a locale
 //! (CONVENTIONS §8).
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
-pub(crate) async fn stage_match(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
+pub(crate) fn stage_match(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     let req = &cx.req;
     let i18n_cfg = &d.i18n_cfg;
     let archived = &d.archived;

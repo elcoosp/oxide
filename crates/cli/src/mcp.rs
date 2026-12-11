@@ -73,6 +73,7 @@ fn arg_str<'a>(args: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 
 /// Every tool the server serves, in the stable `tools/list` order (spec
 /// names first, the dev-observability extras after).
+#[must_use]
 pub fn default_registry() -> Vec<Box<dyn McpTool>> {
     vec![
         Box::new(RoutesListTool),
@@ -179,7 +180,7 @@ pub struct GraphReport {
     pub server_manifest: Option<String>,
     pub routes: BTreeMap<String, String>,
     pub chunks: BTreeMap<String, usize>,
-    /// §5-A: the last build's DemandGraph snapshot, when one exists. `None`
+    /// §5-A: the last build's `DemandGraph` snapshot, when one exists. `None`
     /// before a first `oxide build`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<GraphSummary>,
@@ -232,6 +233,9 @@ pub struct ConfigGetReport {
 
 /// Serialize a tool's response into a text content block. Public so tests
 /// and downstream consumers can reuse it.
+///
+/// # Errors
+/// Returns `ErrorData::internal_error` when serializing `v` to JSON fails.
 pub fn json_result<T: Serialize>(v: &T) -> Result<CallToolResult, ErrorData> {
     let body = serde_json::to_string_pretty(v)
         .map_err(|e| ErrorData::internal_error(format!("serialize failed: {e}"), None))?;
@@ -571,7 +575,7 @@ impl McpTool for CacheInspectTool {
 }
 
 /// `graph.why` — module graph summary: every route's entry chunk plus
-/// per-chunk module counts, and the last build's DemandGraph snapshot.
+/// per-chunk module counts, and the last build's `DemandGraph` snapshot.
 struct GraphWhyTool;
 
 #[async_trait::async_trait]
@@ -747,7 +751,7 @@ impl McpTool for StateRecentTool {
                 let stages = row
                     .get("waterfall_ms")
                     .and_then(|w| w.as_array())
-                    .map(|arr| {
+                    .map_or_default(|arr| {
                         arr.iter()
                             .filter_map(|pair| {
                                 let arr = pair.as_array()?;
@@ -756,8 +760,7 @@ impl McpTool for StateRecentTool {
                                 Some((name, ms))
                             })
                             .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                    });
                 report.waterfalls.push(WaterfallEntry {
                     request_id: rid,
                     stages,
@@ -814,7 +817,7 @@ impl McpTool for ReplayRunTool {
                 "ok": report.ok,
                 "divergences": report.divergences,
                 "staleBuild": report.stale_build,
-                "exitCode": if report.ok { 0 } else { 1 },
+                "exitCode": i32::from(!report.ok),
             })),
             Ok(Err(e)) => json_result(&json!({
                 "ok": false,
@@ -886,6 +889,7 @@ pub struct OxideMcp {
 }
 
 impl OxideMcp {
+    #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self::with_policy(McpCx {
             root,
@@ -893,6 +897,7 @@ impl OxideMcp {
         })
     }
 
+    #[must_use]
     pub fn with_policy(cx: McpCx) -> Self {
         Self {
             cx,
@@ -902,6 +907,7 @@ impl OxideMcp {
 
     /// `tools/list` payload: the registry rendered into rmcp `Tool`s, in the
     /// registry's stable order.
+    #[must_use]
     pub fn registry_tools(&self) -> Vec<Tool> {
         self.tools
             .iter()
@@ -916,6 +922,9 @@ impl OxideMcp {
     /// Dispatch one tool call by name. Unknown names are
     /// `ErrorCode::METHOD_NOT_FOUND`; a `writes()` tool without the flag is
     /// an error RESULT (the caller reads the refusal), not a protocol error.
+    ///
+    /// # Errors
+    /// Returns `ErrorCode::METHOD_NOT_FOUND` for unknown tool names and the called tool's protocol errors unchanged; a `writes()` refusal without the flag is an error RESULT, not a protocol error (see the summary above).
     pub async fn dispatch(
         &self,
         name: &str,
@@ -973,8 +982,7 @@ impl ServerHandler for OxideMcp {
         let name = request.name.to_string();
         let args = request
             .arguments
-            .map(serde_json::Value::Object)
-            .unwrap_or_else(|| json!({}));
+            .map_or_else(|| json!({}), serde_json::Value::Object);
         let this = self.clone();
         async move { this.dispatch(&name, args).await }
     }
@@ -990,6 +998,9 @@ impl ServerHandler for OxideMcp {
 }
 
 /// Run the MCP server on stdio until EOF.
+///
+/// # Errors
+/// Returns an error when the stdio transport fails to serve or run until EOF.
 pub async fn serve_stdio(root: PathBuf, allow_write: bool) -> Result<()> {
     use rmcp::ServiceExt as _;
     let service = OxideMcp::with_policy(McpCx { root, allow_write })

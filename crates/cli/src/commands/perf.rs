@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{PathBuf, Writer, perf_bisect};
 
 /// `oxide perf bisect` (§V2-F18): find the first commit in the first-parent
 /// `good..bad` range whose metric regresses past the threshold. Candidates
@@ -17,6 +17,7 @@ pub(crate) async fn cmd_perf_bisect(
     runs: usize,
     w: Writer<'_>,
 ) -> anyhow::Result<i32> {
+    use perf_bisect::Probe as _;
     let _span = tracing::info_span!(
         "cli_perf_bisect",
         good = %good,
@@ -67,7 +68,6 @@ pub(crate) async fn cmd_perf_bisect(
     let mut probe = perf_bisect::BuildProbe::new(&rootp, metric);
     // `measure` is a trait method (`Probe`) — the trait must be in scope at
     // this call site, not only at the impl.
-    use perf_bisect::Probe as _;
     let good_owned = good.to_string();
     // `revs` rides the blocking closure by move (find_culprit walks it) AND
     // is printed after the join (`revs.len()` in the verdict) — the closure

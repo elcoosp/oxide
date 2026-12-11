@@ -408,32 +408,69 @@ mod check_backends_tests {
 mod args;
 pub use args::*;
 mod boot_entry;
-pub(crate) use boot_entry::*;
+pub(crate) use boot_entry::{
+    generate_island_boot_entry, inject_island_boot_script, jsx_import_source_for,
+};
 mod build;
-pub(crate) use build::*;
+pub(crate) use build::{
+    BuildCtx, build_secret, bundle_og_jsx_component, cmd_build, compute_og_jsx_cache_key,
+    evaluate_og_jsx_component, islands_for_boot, splice_nonce,
+};
 mod bundle_env;
-pub(crate) use bundle_env::*;
+pub(crate) use bundle_env::{BundleEnvArgs, bundle_env_options, default_ssr_externals};
 mod commands;
 pub use commands::*;
 mod config_load;
-pub(crate) use config_load::*;
+pub(crate) use config_load::{
+    config_rules_to_router, load_config_or_default, load_config_strict, param_name, pattern_of,
+    read_json, refine_render_modes_from_ast, scan_routes, walk_files,
+};
 mod data_route;
 pub use data_route::*;
 mod dev;
 pub use dev::*;
 mod dispatch;
-pub(crate) use dispatch::*;
+pub(crate) use dispatch::{
+    DispatchDeps, RequestCtx, RoutedGenerationHandles, SwappableRouteTree,
+    build_dispatch_swappable, build_params_json, forward_action_set_cookies, stages,
+};
+#[cfg(test)]
+pub(crate) use dispatch::{DispatchOpts, build_dispatch};
 mod emit;
-pub(crate) use emit::*;
+pub(crate) use emit::{
+    bundle_edge_entry, compile_edge_wasm, copy_tree, emit_config_bundle,
+    emit_content_search_indexes, emit_fonts, emit_og_images, emit_pwa_worker,
+    emit_sitemap_and_robots, emit_snapshot_blob, emit_snapshot_lint, emit_web_manifest,
+    extract_img_w_spec, extract_svg_react_spec, find_edge_entry, find_literal_line,
+    persist_diagnostics, scan_message_keys, stamp_i18n_locales,
+};
 mod endpoints;
-pub(crate) use endpoints::*;
+pub(crate) use endpoints::{
+    AssetsImageBackend, TakumiOgBackendImpl, build_action_dispatcher, build_endpoint_dispatcher,
+    build_image_endpoint, build_js_server_fn_dispatcher, build_middleware_dispatcher,
+    build_og_endpoint, build_socket_dispatcher, cfg_socket_routes,
+};
+#[cfg(feature = "search")]
+pub(crate) use endpoints::build_search_endpoint;
+#[cfg(feature = "search")]
+pub(crate) use emit::{emit_search_engine_index, refresh_search_index};
 mod hooks;
-pub(crate) use hooks::*;
+pub(crate) use hooks::{
+    apply_config_patch, build_css_transform_hook, build_js_plugin_generate_bundle_hook,
+    build_js_plugin_hook, build_js_plugin_load_hook, build_js_plugin_render_chunk_hook,
+    build_js_plugin_resolve_hook, build_js_plugin_transform_html_hook, build_transform_hook,
+    call_js_plugin_hook, collect_plugin_options, collect_plugin_paths_for_hook,
+    compose_transform_outputs, fire_lifecycle_hook, load_client_assets, merge_neutral_head,
+    neutral_head_to_html, normalize_route_meta, plugin_declares_any, plugin_render_head,
+    resolve_cache_handler_via_plugin,
+};
+#[cfg(test)]
+pub(crate) use hooks::{extract_hook_map, fold_plugin_map};
 // V2-F42: the observability module is public — the boot flag's override
 // slot and the §20 resolver's parse core are the window's consumer API
 // (the criterion bench and the walkthrough example ride them).
 pub mod observability;
-pub(crate) use observability::*;
+pub(crate) use observability::init_tracing;
 mod prerender;
 pub use prerender::*;
 pub use serve::*;

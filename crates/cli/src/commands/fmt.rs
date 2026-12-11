@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, PathBuf, Writer, which};
 
 /// `oxide check` (§19.1): config validation + route conventions diagnostics.
 /// V2-C11 (§V2-C11): resolve an external tool for a project — the
@@ -90,7 +90,7 @@ pub(crate) async fn cmd_fmt(root: &str, check: bool, w: Writer<'_>) -> anyhow::R
     };
     if let Some(tool) = resolve_tool("oxfmt", &rootp) {
         let ok = run_tool("fmt (oxfmt)", &tool, &args, &rootp, w)?;
-        return Ok(if ok { 0 } else { 1 });
+        return Ok(i32::from(!ok));
     }
     outln!(w, "fmt: `oxfmt` not found — falling back to `biome format`");
     if let Some(tool) = resolve_tool("biome", &rootp) {
@@ -103,7 +103,7 @@ pub(crate) async fn cmd_fmt(root: &str, check: bool, w: Writer<'_>) -> anyhow::R
         }
         biome_args.push(".");
         let ok = run_tool("fmt (biome format)", &tool, &biome_args, &rootp, w)?;
-        return Ok(if ok { 0 } else { 1 });
+        return Ok(i32::from(!ok));
     }
     outln!(
         w,

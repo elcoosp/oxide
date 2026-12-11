@@ -45,15 +45,21 @@ pub use rolldown_backend::RolldownBundler;
 
 pub type Result<T> = std::result::Result<T, OxideError>;
 
+// `msg: impl Into<String>` mirrors `Diagnostic::error`'s own signature
+// (callers pass both literals and `format!` strings); the pedantic
+// pass-by-value lint cannot see the generic consumption, so it is
+// allowed on this one constructor helper.
+#[allow(clippy::needless_pass_by_value)]
 pub fn err(code: &'static str, msg: impl Into<String>) -> OxideError {
+    let msg = msg.into();
     OxideError(Box::new(Diagnostic::error(code, msg)))
 }
 
-fn io_err(what: &str, e: std::io::Error) -> OxideError {
+fn io_err(what: &str, e: &std::io::Error) -> OxideError {
     err("BLD-IO", format!("{what}: {e}"))
 }
 
-fn json_err(e: serde_json::Error) -> OxideError {
+fn json_err(e: &serde_json::Error) -> OxideError {
     err("BLD-JSON", format!("manifest serialization failed: {e}"))
 }
 
@@ -216,6 +222,10 @@ impl CssTransformHook {
         Self(std::sync::Arc::new(f))
     }
 
+    /// Run the CSS transform hook.
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(
         &self,
         path: &str,
@@ -282,6 +292,10 @@ impl TransformHook {
     }
 
     /// Run the hook.
+    ///
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, id: &str, source: &str) -> Result<TransformOutput> {
         (self.0)(id, source)
     }
@@ -320,6 +334,10 @@ impl ResolveHook {
 
     /// Run the hook. `id` is the specifier (as written in the source),
     /// `from` is the importing file's absolute path.
+    ///
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, id: &str, from: &str) -> Result<Option<PathBuf>> {
         (self.0)(id, from)
     }
@@ -343,6 +361,10 @@ impl LoadHook {
     }
 
     /// Run the hook. `id` is the resolved absolute path.
+    ///
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, id: &str) -> Result<Option<String>> {
         (self.0)(id)
     }
@@ -394,6 +416,10 @@ impl RenderChunkHook {
     {
         Self(std::sync::Arc::new(f))
     }
+    /// Run the render-chunk hook.
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, file: &str, source: &str) -> Result<Option<String>> {
         (self.0)(file, source)
     }
@@ -427,6 +453,10 @@ impl GenerateBundleHook {
     {
         Self(std::sync::Arc::new(f))
     }
+    /// Run the generate-bundle hook.
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, files: &[String]) -> Result<Option<Vec<String>>> {
         (self.0)(files)
     }
@@ -459,6 +489,10 @@ impl TransformHtmlHook {
     {
         Self(std::sync::Arc::new(f))
     }
+    /// Run the transform-html hook.
+    /// # Errors
+    ///
+    /// The hook's own error, unchanged.
     pub fn call(&self, route_id: &str, html: &str) -> Result<Option<String>> {
         (self.0)(route_id, html)
     }
@@ -671,6 +705,10 @@ fn package_owning(module: &Path) -> Option<String> {
 
 /// The bundler trait (D3 isolation point; Rolldown slots in here).
 pub trait Bundler: Send + Sync {
+    /// Run a full bundle with `options`.
+    ///
+    /// # Errors
+    /// Returns an error when the backend fails to resolve, transform, or write its output (the backend's `BLD-*` codes reach the caller as-is).
     fn bundle(&self, options: &BundleOptions) -> Result<BundleOutput>;
 
     /// Incremental rebuild when the caller knows which files changed.
@@ -678,6 +716,9 @@ pub trait Bundler: Send + Sync {
     /// change whose scope is unknown). The default impl falls back to
     /// `bundle` so a non-incremental backend (`ChunkBundler`) still
     /// compiles and behaves correctly.
+    ///
+    /// # Errors
+    /// Propagates the error from `bundle` (the default impl) or the backend's own incremental-build error, unchanged.
     fn bundle_incremental(
         &self,
         options: &BundleOptions,
@@ -706,9 +747,8 @@ pub struct BundleOutput {
 pub fn scan_client_secrets(chunks: &[Chunk]) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for chunk in chunks {
-        let src = match std::fs::read_to_string(&chunk.file) {
-            Ok(s) => s,
-            Err(_) => continue,
+        let Ok(src) = std::fs::read_to_string(&chunk.file) else {
+            continue;
         };
         // A conservative textual scan: `process.env.NAME`. This is the
         // build-time shape a bundler would otherwise inline.
@@ -770,6 +810,9 @@ impl ChunkBundler {
     }
 
     /// Resolve a specifier (§6.2 step 1): relative, tsconfig `paths`, package `exports`.
+    ///
+    /// # Errors
+    /// Returns a `BLD-RESOLVE` error when `specifier` cannot be resolved from `from` for `env`.
     pub fn resolve(
         &self,
         specifier: &str,
@@ -783,6 +826,9 @@ impl ChunkBundler {
     /// Same as [`Self::resolve`] but with a `virtual_modules` table consulted
     /// before any disk resolution (SPEC-16.6). Callers that consume virtual
     /// modules (`.svg?react` and future `?w=` variants) use this entry point.
+    ///
+    /// # Errors
+    /// Returns a `BLD-RESOLVE` error when no virtual module matches `specifier` and disk resolution from `from` for `env` fails.
     pub fn resolve_with_virtual(
         &self,
         specifier: &str,
@@ -805,7 +851,7 @@ impl ChunkBundler {
     pub fn content_hash(parts: &[&[u8]]) -> String {
         let mut h = Hasher::new();
         for p in parts {
-            h.update(&(p.len() as u32).to_le_bytes());
+            h.update(&u32::try_from(p.len()).unwrap_or(u32::MAX).to_le_bytes());
             h.update(p);
         }
         h.finalize().to_hex().to_string()[..12].to_string()
@@ -821,6 +867,17 @@ impl ChunkBundler {
     }
 
     fn bundle_impl(&self, options: &BundleOptions) -> Result<BundleOutput> {
+        struct Built {
+            name: String,
+            kind: ChunkKind,
+            js_mods: Vec<PathBuf>,
+            imports: Vec<String>,
+            hash: String,
+            file: String,
+            css_files: Vec<(PathBuf, String)>, // (source path, output file)
+        }
+
+        use std::fmt::Write as _;
         let mut diagnostics: Vec<Diagnostic> = Vec::new();
         // §9.4 per-build secret. Empty from a test or an old caller → derive a
         // deterministic one from the entry set so successive runs in the same
@@ -1116,15 +1173,6 @@ impl ChunkBundler {
         let by_path: BTreeMap<PathBuf, &Module> =
             modules.iter().map(|m| (m.resolved.clone(), m)).collect();
 
-        struct Built {
-            name: String,
-            kind: ChunkKind,
-            js_mods: Vec<PathBuf>,
-            imports: Vec<String>,
-            hash: String,
-            file: String,
-            css_files: Vec<(PathBuf, String)>, // (source path, output file)
-        }
         let mut built: Vec<Built> = Vec::new();
         for name in &chunk_names {
             let members: Vec<&Module> = modules
@@ -1215,7 +1263,7 @@ impl ChunkBundler {
             .collect();
 
         // ----------------------------------------------------- 5. emit chunk files
-        std::fs::create_dir_all(&options.out_dir).map_err(|e| io_err("mkdir failed", e))?;
+        std::fs::create_dir_all(&options.out_dir).map_err(|e| io_err("mkdir failed", &e))?;
         // V2-E04: the final CSS bytes per emitted file, collected here so the
         // integrity pass below digests the exact bytes written (no re-read).
         let mut css_bodies: BTreeMap<String, String> = BTreeMap::new();
@@ -1228,7 +1276,7 @@ impl ChunkBundler {
             let mut module_maps: Vec<(oxc_sourcemap::OwnedSourceMap, u32)> = Vec::new();
             for dep in &b.imports {
                 if let Some(dep_file) = file_of.get(dep) {
-                    body.push_str(&format!("import \"./{dep_file}\";\n"));
+                    let _ = writeln!(body, "import \"./{dep_file}\";");
                 }
             }
             for p in &order {
@@ -1238,7 +1286,7 @@ impl ChunkBundler {
                 let m = &by_path[p];
                 let rewritten =
                     rewrite_imports(&m.source, &b.name, m, options, &chunk_of, &file_of, self);
-                let start_line = body.matches('\n').count() as u32;
+                let start_line = u32::try_from(body.matches('\n').count()).unwrap_or(u32::MAX);
                 let (lowered_code, lowered_map) = lower_module_to_js(
                     &rewritten,
                     &m.resolved,
@@ -1264,7 +1312,7 @@ impl ChunkBundler {
                 }
                 if !names.is_empty() {
                     let list: Vec<String> = names.into_iter().collect();
-                    body.push_str(&format!("\nexport {{ {} }};\n", list.join(", ")));
+                    let _ = writeln!(body, "\nexport {{ {} }};", list.join(", "));
                 }
             }
             let mut body = if options.minify {
@@ -1273,7 +1321,7 @@ impl ChunkBundler {
                 body
             };
             if options.sourcemap {
-                body.push_str(&format!("//# sourceMappingURL={}.map\n", b.file));
+                let _ = writeln!(body, "//# sourceMappingURL={}.map", b.file);
                 // V2-C06: a REAL chunk map, not the old `{}` stub (which was
                 // not a valid V3 document at all). The per-module compiler
                 // maps are stitched at their chunk line offsets; a minified
@@ -1300,10 +1348,10 @@ impl ChunkBundler {
                     map.to_json_string()
                 };
                 std::fs::write(options.out_dir.join(format!("{}.map", b.file)), map_json)
-                    .map_err(|e| io_err("sourcemap write failed", e))?;
+                    .map_err(|e| io_err("sourcemap write failed", &e))?;
             }
             std::fs::write(options.out_dir.join(&b.file), &body)
-                .map_err(|e| io_err("chunk write failed", e))?;
+                .map_err(|e| io_err("chunk write failed", &e))?;
             bodies.insert(b.file.clone(), body);
             // css files
             for (src_path, css_file) in &b.css_files {
@@ -1330,7 +1378,7 @@ impl ChunkBundler {
                     src.clone()
                 };
                 std::fs::write(options.out_dir.join(css_file), &css)
-                    .map_err(|e| io_err("css write failed", e))?;
+                    .map_err(|e| io_err("css write failed", &e))?;
                 css_bodies.insert(css_file.clone(), css);
             }
         }
@@ -1479,9 +1527,9 @@ impl ChunkBundler {
             };
             std::fs::write(
                 options.out_dir.join("client.manifest.json"),
-                serde_json::to_string_pretty(&manifest).map_err(json_err)? + "\n",
+                serde_json::to_string_pretty(&manifest).map_err(|e| json_err(&e))? + "\n",
             )
-            .map_err(|e| io_err("manifest write failed", e))?;
+            .map_err(|e| io_err("manifest write failed", &e))?;
             client_manifest = Some(manifest);
         } else {
             let mut routes = BTreeMap::new();
@@ -1508,25 +1556,26 @@ impl ChunkBundler {
                 "// Generated by oxide-fw-bundler — adapter entry (§6.4). Do not edit.\n",
             );
             for (i, (_, cname)) in entry_chunks.iter().enumerate() {
-                entry.push_str(&format!(
-                    "import * as route_{i} from \"../{}\";\n",
+                let _ = writeln!(
+                    entry,
+                    "import * as route_{i} from \"../{}\";",
                     file_of[cname]
-                ));
+                );
             }
             entry.push_str("\nexport const routes = {\n");
             for (i, (route, _)) in entry_chunks.iter().enumerate() {
-                entry.push_str(&format!("  \"{route}\": route_{i},\n"));
+                let _ = writeln!(entry, "  \"{route}\": route_{i},");
             }
             entry.push_str("};\n");
             let ssr_dir = options.out_dir.join("ssr");
-            std::fs::create_dir_all(&ssr_dir).map_err(|e| io_err("mkdir failed", e))?;
+            std::fs::create_dir_all(&ssr_dir).map_err(|e| io_err("mkdir failed", &e))?;
             std::fs::write(ssr_dir.join("index.js"), entry)
-                .map_err(|e| io_err("adapter entry write failed", e))?;
+                .map_err(|e| io_err("adapter entry write failed", &e))?;
             std::fs::write(
                 options.out_dir.join("server.manifest.json"),
-                serde_json::to_string_pretty(&manifest).map_err(json_err)? + "\n",
+                serde_json::to_string_pretty(&manifest).map_err(|e| json_err(&e))? + "\n",
             )
-            .map_err(|e| io_err("manifest write failed", e))?;
+            .map_err(|e| io_err("manifest write failed", &e))?;
             server_manifest = Some(manifest);
         }
 
@@ -1592,7 +1641,7 @@ fn lang_of(path: &Path) -> &'static str {
         Some("ts") => "ts",
         Some("tsx") => "tsx",
         Some("jsx") => "jsx",
-        Some("mjs" | "js") => "mjs",
+        // "mjs" / "js" / anything else: mjs.
         _ => "mjs",
     }
 }
@@ -1772,11 +1821,6 @@ fn topo_order(
         Gray,
         Black,
     }
-    let mut color: BTreeMap<PathBuf, C> = BTreeMap::new();
-    let mut stack: Vec<PathBuf> = Vec::new();
-    let mut order: Vec<PathBuf> = Vec::new();
-    let mut cycles: BTreeSet<String> = BTreeSet::new();
-
     fn visit(
         node: &PathBuf,
         edges: &BTreeMap<PathBuf, Vec<PathBuf>>,
@@ -1808,6 +1852,11 @@ fn topo_order(
         color.insert(node.clone(), C::Black);
         order.push(node.clone());
     }
+
+    let mut color: BTreeMap<PathBuf, C> = BTreeMap::new();
+    let mut stack: Vec<PathBuf> = Vec::new();
+    let mut order: Vec<PathBuf> = Vec::new();
+    let mut cycles: BTreeSet<String> = BTreeSet::new();
 
     let mut all: BTreeSet<&PathBuf> = edges.keys().collect();
     for deps in edges.values() {

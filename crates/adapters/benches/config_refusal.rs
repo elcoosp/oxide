@@ -38,6 +38,9 @@ impl ConfigFeatureReport for MaskedReport {
         // `font_subset_used` carry the dynamic-routes half too.
         self.0 & 0b1000 != 0
     }
+    fn og_static_prerender_enabled(&self) -> bool {
+        false
+    }
 }
 
 const ALL_SURFACES: u8 = 0b1111;

@@ -45,6 +45,7 @@ pub struct SideEffect {
 /// Scan a module's top level for snapshot-hostile patterns. Advisory: a real
 /// live handle fails the snapshot build itself; the lint points at the source
 /// first.
+#[must_use]
 pub fn lint_top_level_side_effects(path: &str, source: &str) -> Vec<SideEffect> {
     const PATTERNS: &[(&str, &str)] = &[
         (
@@ -131,19 +132,22 @@ fn leak(s: String) -> &'static str {
 
 /// Build a snapshot from the server bundle's top-level source (§4.4).
 #[cfg(feature = "v8")]
+/// # Errors
+/// Returns an error if building the V8 snapshot fails (runtime creation, module evaluation, or snapshot blob serialization).
 pub fn snapshot_build(entry: &str, source: &str) -> Result<AppSnapshot> {
+    use deno_core::ExtensionFileSource;
+    use std::sync::Arc;
+
     let source_hash = blake3::hash(source.as_bytes()).to_hex().to_string();
     let warnings: Vec<String> = Vec::new();
 
     // `Extension` is a plain struct in deno_core 0.412 — no builder. ESM
     // sources are `Cow<'static, [ExtensionFileSource]>`.
-    use deno_core::ExtensionFileSource;
-    use std::sync::Arc;
     let ext_name = leak(format!(
         "oxide_snapshot_{}",
         entry.replace(['/', '.', '-'], "_")
     ));
-    let specifier: &'static str = leak(format!("oxide:snapshot/{}", entry));
+    let specifier: &'static str = leak(format!("oxide:snapshot/{entry}"));
     // `new_computed` is the constructor for runtime-computed source (Arc<str>);
     // `new` requires a `FastStaticString` compile-time literal that we can't
     // produce for a user bundle. The specifier here matches `esm_entry_point`
@@ -197,8 +201,7 @@ pub fn snapshot_build(entry: &str, source: &str) -> Result<AppSnapshot> {
         Err(e) => {
             let mut warnings = warnings;
             warnings.push(format!(
-                "snapshot build failed ({}); falling back to V8 code cache",
-                e
+                "snapshot build failed ({e}); falling back to V8 code cache"
             ));
             Ok(AppSnapshot {
                 format: SNAPSHOT_FORMAT,
@@ -212,7 +215,7 @@ pub fn snapshot_build(entry: &str, source: &str) -> Result<AppSnapshot> {
     }
 }
 
-/// deno_core requires extension source to be 7-bit ASCII (a snapshot is a
+/// `deno_core` requires extension source to be 7-bit ASCII (a snapshot is a
 /// serialized V8 heap and the extension loader debug-asserts ASCII). A real
 /// bundle contains non-ASCII in a banner comment (`§`) and, potentially, in a
 /// user's string literals. Replacing each non-ASCII scalar with a `\uXXXX`
@@ -220,6 +223,8 @@ pub fn snapshot_build(entry: &str, source: &str) -> Result<AppSnapshot> {
 /// template and regex literals, and merely cosmetic inside a comment.
 #[cfg(feature = "v8")]
 pub(crate) fn escape_non_ascii(src: &str) -> String {
+    use std::fmt::Write as _;
+
     if src.is_ascii() {
         return src.to_string();
     }
@@ -229,13 +234,13 @@ pub(crate) fn escape_non_ascii(src: &str) -> String {
         if cp < 0x80 {
             out.push(ch);
         } else if cp <= 0xFFFF {
-            out.push_str(&format!("\\u{cp:04x}"));
+            let _ = write!(out, "\\u{cp:04x}");
         } else {
             // Astral: encode as a surrogate pair (each `\uXXXX`).
             let v = cp - 0x1_0000;
             let hi = 0xD800 + (v >> 10);
             let lo = 0xDC00 + (v & 0x3FF);
-            out.push_str(&format!("\\u{hi:04x}\\u{lo:04x}"));
+            let _ = write!(out, "\\u{hi:04x}\\u{lo:04x}");
         }
     }
     out
@@ -245,7 +250,7 @@ pub(crate) fn escape_non_ascii(src: &str) -> String {
 ///
 /// `snapshot_build` handles one module; a real `dist/server` bundle is a
 /// graph (`ssr/index.js` → `routes/*/page.js` → a shared `jsx-runtime-*.js`).
-/// deno_core's `create_snapshot` builds its internal runtime with no
+/// `deno_core`'s `create_snapshot` builds its internal runtime with no
 /// `ModuleLoader`, so it cannot read those files from disk — but
 /// `ExtModuleLoader` *does* resolve a relative import among the extension's
 /// registered `esm_files` by URL-joining. So: register every file under its
@@ -259,6 +264,8 @@ pub(crate) fn escape_non_ascii(src: &str) -> String {
 ///
 /// `files` is `(absolute path, source)`. `entry_path` must be one of them.
 #[cfg(feature = "v8")]
+/// # Errors
+/// Returns an error if building the multi-file V8 snapshot fails (runtime creation, module evaluation, or snapshot blob serialization).
 pub fn snapshot_build_bundle(
     entry_path: &str,
     files: &[(std::path::PathBuf, String)],
@@ -293,18 +300,15 @@ pub fn snapshot_build_bundle(
             .ok()
             .map(|u| u.to_string())
     };
-    let entry_url = match url_of(std::path::Path::new(entry_path)) {
-        Some(u) => u,
-        None => {
-            return Ok(AppSnapshot {
-                format: SNAPSHOT_FORMAT,
-                blob: Vec::new(),
-                code_cache: None,
-                entry: entry_path.to_string(),
-                source_hash,
-                warnings: vec![format!("entry is not a file path: {entry_path}")],
-            });
-        }
+    let Some(entry_url) = url_of(std::path::Path::new(entry_path)) else {
+        return Ok(AppSnapshot {
+            format: SNAPSHOT_FORMAT,
+            blob: Vec::new(),
+            code_cache: None,
+            entry: entry_path.to_string(),
+            source_hash,
+            warnings: vec![format!("entry is not a file path: {entry_path}")],
+        });
     };
 
     let mut esm_files: Vec<ExtensionFileSource> = Vec::with_capacity(files.len());
@@ -398,8 +402,10 @@ pub fn snapshot_build_bundle(
 /// it is imported at runtime by `__oxideDispatch`, which lets this snapshot use
 /// a **fixed** extension name (`oxide_runtime`) that the worker's load-time
 /// extension matches exactly. (A per-entry name made the snapshot unloadable:
-/// deno_core checks extension names in order.)
+/// `deno_core` checks extension names in order.)
 #[cfg(feature = "v8")]
+/// # Errors
+/// Returns an error if building the runtime snapshot fails, including a `SNP-FORMAT` error when the produced blob does not match the expected snapshot format.
 pub fn snapshot_build_runtime() -> Result<AppSnapshot> {
     let mut warnings: Vec<String> = Vec::new();
     // The source hash is a constant: the extension is fixed. A version tag is
@@ -445,6 +451,8 @@ pub fn snapshot_build_runtime() -> Result<AppSnapshot> {
 /// when a code-cache fallback is in use (the caller must then
 /// `execute_script("oxide:bundle", code)` after runtime creation).
 #[cfg(feature = "v8")]
+/// # Errors
+/// Returns a `SNP-FORMAT` error when the snapshot's `format` is not the current `SNAPSHOT_FORMAT`.
 pub fn loader_options(snap: &AppSnapshot) -> Result<(deno_core::RuntimeOptions, bool)> {
     if snap.format != SNAPSHOT_FORMAT {
         return Err(err(
@@ -455,15 +463,15 @@ pub fn loader_options(snap: &AppSnapshot) -> Result<(deno_core::RuntimeOptions, 
             ),
         ));
     }
-    if !snap.blob.is_empty() {
+    if snap.blob.is_empty() {
+        Ok((deno_core::RuntimeOptions::default(), true))
+    } else {
         let blob: &'static [u8] = Box::leak(snap.blob.clone().into_boxed_slice());
         let opts = deno_core::RuntimeOptions {
             startup_snapshot: Some(blob),
             ..Default::default()
         };
         Ok((opts, false))
-    } else {
-        Ok((deno_core::RuntimeOptions::default(), true))
     }
 }
 

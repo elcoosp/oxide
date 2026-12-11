@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{CacheOp, Path, PathBuf, SecretsOp, Writer, perf_bisect, walk_files};
 
 /// `oxide secrets rotate` (§9.4 / BUG-05): delete `.oxide/secret`.
 pub(crate) async fn cmd_secrets(root: &str, op: SecretsOp, w: Writer<'_>) -> anyhow::Result<i32> {
@@ -15,7 +15,7 @@ pub(crate) async fn cmd_secrets(root: &str, op: SecretsOp, w: Writer<'_>) -> any
                     f.display()
                 ),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    outln!(w, "[--] no secret at {} (nothing to rotate)", f.display())
+                    outln!(w, "[--] no secret at {} (nothing to rotate)", f.display());
                 }
                 Err(e) => anyhow::bail!("cannot remove {}: {e}", f.display()),
             }
@@ -77,11 +77,7 @@ pub(crate) async fn cmd_cache(root: &str, op: CacheOp, w: Writer<'_>) -> anyhow:
             let mut idle_removed = 0usize;
             let mut idle_bytes = 0u64;
             sizes.retain(|(path, bytes, mtime)| {
-                if now
-                    .duration_since(*mtime)
-                    .map(|d| d > idle)
-                    .unwrap_or(false)
-                {
+                if now.duration_since(*mtime).is_ok_and(|d| d > idle) {
                     if std::fs::remove_file(path).is_ok() {
                         idle_removed += 1;
                         idle_bytes += *bytes;
@@ -170,7 +166,7 @@ pub(crate) async fn cmd_audit(root: &str, json: bool, w: Writer<'_>) -> anyhow::
     let fatal = advisories
         .iter()
         .any(|a| matches!(a.severity.as_str(), "HIGH" | "CRITICAL"));
-    let exit_code = if fatal { 1 } else { 0 };
+    let exit_code = i32::from(fatal);
 
     if json {
         // Stable machine-readable schema. A CI consumer can parse this

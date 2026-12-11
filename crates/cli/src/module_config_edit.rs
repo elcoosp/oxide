@@ -54,6 +54,9 @@ pub struct ConfigEdit {
 /// (a dynamic config the editor cannot edit safely). The fix names the
 /// two lines to paste. `MOD-CONFIG-PARSE` when the file does not parse
 /// as a config (no `defineConfig` and no `export default`).
+///
+/// # Panics
+/// Panics if the rewritten config no longer contains `defineConfig(` after the import insert (internal invariant).
 pub fn add_module_to_config(
     src: &str,
     module: &str,
@@ -79,9 +82,7 @@ pub fn add_module_to_config(
         OxideError::from(
             Diagnostic::error(
                 "MOD-CONFIG-DYNAMIC",
-                format!(
-                    "oxide.config.ts does not call `defineConfig({{ … }})` with an object literal — the editor cannot safely edit a dynamic config (§V2-E06)"
-                ),
+                "oxide.config.ts does not call `defineConfig({ … })` with an object literal — the editor cannot safely edit a dynamic config (§V2-E06)".to_string(),
             )
             .with_fix(format!(
                 "add `modules: ['{module}']` to the `defineConfig({{ … }})` object literal manually, or\n  convert the config to a static `export default defineConfig({{ … }})` shape"
@@ -151,9 +152,9 @@ pub fn add_module_to_config(
         if !between.trim().is_empty() && !between.trim_end().ends_with(',') {
             insertion.push_str(", ");
         }
-        insertion.push_str("'");
+        insertion.push('\'');
         insertion.push_str(module);
-        insertion.push_str("'");
+        insertion.push('\'');
         out.insert_str(insert_at, &insertion);
     } else {
         // No `modules:` key — insert a new entry right after the `{`.
@@ -188,12 +189,11 @@ fn has_modules_entry(src: &str, module: &str) -> bool {
         return false;
     };
     let abs_start = rel;
-    let abs_end = match find_first_char(src, abs_start, ']') {
-        Some(e) => e,
-        None => return false,
+    let Some(abs_end) = find_first_char(src, abs_start, ']') else {
+        return false;
     };
-    let needle = format!("'{}'", module);
-    let needle2 = format!("\"{}\"", module);
+    let needle = format!("'{module}'");
+    let needle2 = format!("\"{module}\"");
     let body = &src[abs_start..abs_end];
     body.contains(&needle) || body.contains(&needle2)
 }
@@ -543,8 +543,6 @@ pub fn detect_pm_from_root(root: &std::path::Path) -> PmKind {
         PmKind::Yarn
     } else if root.join("bun.lockb").is_file() {
         PmKind::Bun
-    } else if root.join("package-lock.json").is_file() {
-        PmKind::Npm
     } else {
         PmKind::Npm
     }

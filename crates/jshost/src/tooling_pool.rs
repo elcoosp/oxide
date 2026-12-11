@@ -40,11 +40,14 @@ impl ToolingModules {
     }
 
     /// Call `module.export(...args)` in the worker; return the JSON result.
+    ///
+    /// # Errors
+    /// Returns a `JSH-TOOLING` error when the worker call fails or the response is malformed.
     pub async fn call_module(&self, call: ModuleCall) -> Result<Value> {
         let req = CallInput {
             payload: serde_json::to_value(&call)
                 .map_err(|e| crate::err("JSH-TOOLING", format!("encode ModuleCall: {e}")))?,
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("tooling:{}:{}", call.module, call.export),
             route: None,
@@ -67,6 +70,9 @@ impl ToolingModules {
     }
 
     /// Convenience: Vue SFC compiler (`@vue/compiler-sfc`).
+    ///
+    /// # Errors
+    /// Propagates the `JSH-TOOLING` error from `call_module` when the tooling call fails.
     pub async fn vue_compile_sfc(&self, source: &str, filename: &str) -> Result<Value> {
         self.call_module(ModuleCall {
             module: "@vue/compiler-sfc".into(),
@@ -77,6 +83,9 @@ impl ToolingModules {
     }
 
     /// Convenience: Svelte compiler (`svelte/compiler`).
+    ///
+    /// # Errors
+    /// Propagates the `JSH-TOOLING` error from `call_module` when the tooling call fails.
     pub async fn svelte_compile(
         &self,
         source: &str,
@@ -95,6 +104,9 @@ impl ToolingModules {
     }
 
     /// Convenience: Solid JSX transform (`babel-preset-solid` via `babel`).
+    ///
+    /// # Errors
+    /// Propagates the `JSH-TOOLING` error from `call_module` when the tooling call fails.
     pub async fn solid_transform(&self, source: &str, filename: &str) -> Result<Value> {
         self.call_module(ModuleCall {
             module: "babel-preset-solid".into(),
@@ -110,6 +122,10 @@ impl ToolingModules {
 
 // tailwind tooling delegates to @oxide-fw/tailwind/runtime.mjs
 impl ToolingModules {
+    /// Scan `sources`/`files` for used classes with the Tailwind scanner.
+    ///
+    /// # Errors
+    /// Returns a `JSH-TOOLING` error when the tooling call fails or its result is not an array.
     pub async fn tailwind_scan(
         &self,
         sources: Vec<Value>,
@@ -137,6 +153,10 @@ impl ToolingModules {
             .collect())
     }
 
+    /// Build CSS for `candidates` with the Tailwind compiler.
+    ///
+    /// # Errors
+    /// Returns a `JSH-TOOLING` error when the tooling call fails or its result has an unexpected shape.
     pub async fn tailwind_build(
         &self,
         css: &str,

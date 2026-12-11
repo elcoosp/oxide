@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// Descriptor for a loaded FrameworkAdapter — the subset of §7 the Rust
+/// Descriptor for a loaded `FrameworkAdapter` — the subset of §7 the Rust
 /// pipeline needs before it dispatches a render call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FrameworkDescriptor {
@@ -65,7 +65,7 @@ impl FrameworkHost {
     pub async fn load_config(&self, config_path: &str) -> Result<FrameworkDescriptor> {
         let input = CallInput {
             payload: serde_json::json!({ "path": config_path }),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("framework:load:{config_path}"),
             route: None,
@@ -172,6 +172,9 @@ impl FrameworkHost {
     ///
     /// Callers **must** drain the stream to EOF. Leaving it un-drained keeps
     /// the channel alive, holding a worker slot in the pool.
+    ///
+    /// # Errors
+    /// Returns a `JSH-FRAMEWORK` error when the framework load/call fails or the worker response is malformed.
     pub async fn render_streaming(
         &self,
         config_path: &str,
@@ -218,10 +221,13 @@ impl FrameworkHost {
     ///
     /// Returns the new generation. Idempotent from the caller's perspective
     /// (each call bumps once); cost is one round-trip to the worker.
+    ///
+    /// # Errors
+    /// Returns a `JSH-FRAMEWORK` error when the worker round-trip fails or its response is missing the `generation` field.
     pub async fn invalidate(&self) -> Result<u64> {
         let input = CallInput {
             payload: serde_json::json!({}),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: "framework:invalidate".to_string(),
             route: None,
@@ -242,14 +248,20 @@ impl FrameworkHost {
         if let Some(err_msg) = v.get("__oxide_error").and_then(|x| x.as_str()) {
             return Err(crate::err("JSH-FRAMEWORK", err_msg.to_string()));
         }
-        v.get("generation").and_then(|x| x.as_u64()).ok_or_else(|| {
-            crate::err(
-                "JSH-FRAMEWORK",
-                "framework:invalidate response missing `generation`",
-            )
-        })
+        v.get("generation")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                crate::err(
+                    "JSH-FRAMEWORK",
+                    "framework:invalidate response missing `generation`",
+                )
+            })
     }
 
+    /// Bump the module-generation counter on every worker in the pool.
+    ///
+    /// # Errors
+    /// Returns a `JSH-FRAMEWORK` error when broadcasting the invalidation to any worker fails.
     pub async fn invalidate_all(&self) -> Result<u64> {
         // §DX-broadcast: bump __oxideGeneration on EVERY worker.
         // A plain loop of `invalidate()` hits the same worker repeatedly
@@ -266,10 +278,10 @@ impl FrameworkHost {
         for i in 0..n_workers {
             let input = CallInput {
                 payload: serde_json::json!({}),
-                headers: Default::default(),
+                headers: std::collections::BTreeMap::default(),
                 has_body: false,
-                request_id: format!("framework:invalidate:{}", i),
-                route: Some(format!("__oxide_broadcast_worker_{}", i)),
+                request_id: format!("framework:invalidate:{i}"),
+                route: Some(format!("__oxide_broadcast_worker_{i}")),
             };
             let entry = EntryRef {
                 kind: "framework:invalidate".into(),
@@ -280,7 +292,7 @@ impl FrameworkHost {
                 Ok(mut stream) => {
                     if let Ok(bytes) = stream.collect().await
                         && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
-                        && let Some(g) = v.get("generation").and_then(|x| x.as_u64())
+                        && let Some(g) = v.get("generation").and_then(serde_json::Value::as_u64)
                     {
                         max_gen = max_gen.max(g);
                         any_ok = true;
@@ -303,7 +315,7 @@ impl FrameworkHost {
         } else {
             Err(crate::err(
                 "JSH-FRAMEWORK",
-                format!("invalidate_all: all {} workers failed", n_workers),
+                format!("invalidate_all: all {n_workers} workers failed"),
             ))
         }
     }
@@ -316,7 +328,7 @@ mod tests {
     use bytes::Bytes;
     use serde_json::json;
 
-    /// A ScriptedHost that mimics the worker's responses for both ops.
+    /// A `ScriptedHost` that mimics the worker's responses for both ops.
     fn host_with(
         kind_responses: impl Fn(&str, &Value) -> Value + Send + Sync + 'static,
     ) -> Arc<dyn Pool> {
@@ -477,7 +489,9 @@ mod tests {
                 assert_eq!(buf, html, "reassembled bytes match the original HTML");
                 assert_eq!(std::str::from_utf8(&buf).unwrap(), "<h1>Chunk</h1>");
             }
-            other => panic!("expected Chunked, got {:?}", std::mem::discriminant(other)),
+            other @ CallStream::Complete(_) => {
+                panic!("expected Chunked, got {:?}", std::mem::discriminant(other))
+            }
         }
     }
 
@@ -500,7 +514,9 @@ mod tests {
             CallStream::Complete(bytes) => {
                 assert_eq!(bytes.as_ref(), b"<h1>complete</h1>");
             }
-            other => panic!("expected Complete, got {:?}", std::mem::discriminant(other)),
+            other @ CallStream::Chunked(_) => {
+                panic!("expected Complete, got {:?}", std::mem::discriminant(other))
+            }
         }
     }
 

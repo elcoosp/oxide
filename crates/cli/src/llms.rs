@@ -148,7 +148,7 @@ pub fn html_text(html: &str) -> String {
     let mut kept = String::with_capacity(html.len());
     let mut last = 0usize;
     // The per-tag walks run independently, so the ranges arrive unsorted.
-    drop_ranges.sort();
+    drop_ranges.sort_unstable();
     for (s, e) in &drop_ranges {
         kept.push_str(&html[last..*s]);
         last = *e;
@@ -230,17 +230,18 @@ pub fn html_text(html: &str) -> String {
 /// link line per included route (`- [{path}]({origin}{path}): {desc}`).
 #[must_use]
 pub fn llms_txt(title: &str, summary: Option<&str>, rows: &[(String, String)]) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
-    out.push_str(&format!("# {title}\n\n"));
+    let _ = write!(out, "# {title}\n\n");
     if let Some(s) = summary {
-        out.push_str(&format!("> {s}\n\n"));
+        let _ = write!(out, "> {s}\n\n");
     }
     out.push_str("## Routes\n\n");
     for (path, desc) in rows {
         if desc.is_empty() {
-            out.push_str(&format!("- {path}\n"));
+            let _ = writeln!(out, "- {path}");
         } else {
-            out.push_str(&format!("- {path}: {desc}\n"));
+            let _ = writeln!(out, "- {path}: {desc}");
         }
     }
     out
@@ -250,10 +251,11 @@ pub fn llms_txt(title: &str, summary: Option<&str>, rows: &[(String, String)]) -
 /// text content.
 #[must_use]
 pub fn llms_full_txt(title: &str, summary: Option<&str>, docs: &[(String, String)]) -> String {
+    use std::fmt::Write as _;
     let mut out = llms_txt(title, summary, &[]);
     out.push_str("\n\n");
     for (path, body) in docs {
-        out.push_str(&format!("## {path}\n\n{body}\n\n"));
+        let _ = write!(out, "## {path}\n\n{body}\n\n");
     }
     out
 }
@@ -263,6 +265,9 @@ pub fn llms_full_txt(title: &str, summary: Option<&str>, docs: &[(String, String
 /// with their meta descriptions) and `dist/llms-full.txt` (the same routes'
 /// visible text). `llms.include` filters the prerendered walk — the
 /// sitemap's own ground truth; empty means every prerendered page.
+///
+/// # Errors
+/// Returns an error when reading the prerendered tree or writing `dist/llms.txt` / `dist/llms-full.txt` fails.
 pub fn emit_llms(cfg: &OxideConfig, dist: &Path, w: Writer<'_>) -> anyhow::Result<()> {
     if !cfg.llms.enabled {
         return Ok(());
@@ -281,9 +286,8 @@ pub fn emit_llms(cfg: &OxideConfig, dist: &Path, w: Writer<'_>) -> anyhow::Resul
     let mut docs: Vec<(String, String)> = Vec::new();
     let mut stack = vec![prerendered.clone()];
     while let Some(dir) = stack.pop() {
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(_) => continue,
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
         };
         for entry in rd.flatten() {
             let p = entry.path();

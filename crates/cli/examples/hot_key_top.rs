@@ -181,10 +181,13 @@ fn main() {
                         stale_if_error: None,
                         soft_tags: true,
                     },
-                    stored_at: std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .expect("the wall clock runs")
-                        .as_millis() as u64,
+                    stored_at: u64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .expect("the wall clock runs")
+                            .as_millis(),
+                    )
+                    .unwrap_or(u64::MAX),
                     etag: "\"v1\"".into(),
                 },
             )

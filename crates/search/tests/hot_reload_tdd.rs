@@ -45,7 +45,7 @@ fn doc(id: &str, marker: &str) -> SearchDocument {
 /// The emitter's exact rebuild sequence: the engine owns a FRESH
 /// directory (a stale index is never committed onto), then commits. The
 /// wipe is the engine's own ([`wipe_dir_for_rebuild`]) —
-/// the serving reader's OnCommit reloader polls this directory every
+/// the serving reader's `OnCommit` reloader polls this directory every
 /// 500 ms, and a bare `remove_dir_all` loses that race (the reloader's
 /// tick re-creates `.tantivy-meta.lock` mid-wipe: ENOTEMPTY).
 fn rebuild(dir: &std::path::Path, docs: &[SearchDocument]) {

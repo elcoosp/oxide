@@ -31,6 +31,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # Windows path-too-long: the rsvelte git checkout contains corpus
+      # files whose checkout path under the default
+      # C:\Users\runneradmin\.cargo\git\checkouts\rsvelte-... exceeds
+      # MAX_PATH (260) and cargo fails to load the source at all
+      # ("path too long: '.../typed_reactive_state_front_end_agrees_with_the_json_walk/...svelte'").
+      # A short CARGO_HOME on the workspace drive keeps every checkout
+      # path well under the limit.
+      - name: Shorten CARGO_HOME on Windows (MAX_PATH)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "CARGO_HOME=D:/c" >> "$GITHUB_ENV"
       - name: Install nasm (Linux/macOS only)
         if: matrix.os != 'windows-latest'
         run: |
@@ -296,6 +307,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: 12.16.1
+      # The smoke app's oxide.config.ts imports '@oxide-fw/react' and
+      # '@oxide-fw/core' — resolvable only once the pnpm workspace is
+      # installed and the packages are built (dist/). Without these steps
+      # `oxide build` dies JSH-FRAMEWORK "Cannot find package
+      # '@oxide-fw/react'" on a fresh checkout (no node_modules).
+      - name: Install workspace deps
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        run: pnpm -r --filter '!./packages/oxide-website' run build
       - name: Resolve the pre-split base commit
         run: |
           BASE="${{ github.event.pull_request.base.sha }}"
@@ -345,7 +370,7 @@ jobs:
         run: cargo test -p oxide-fw-server --features search --test search_endpoint_tdd
       - name: The CLI serve wire-up and dev-refresh pins
         run: |
-          cargo test -p oxide-fw-cli --features search --lib \
+          cargo test -p oxide-fw-cli --features search --lib -- \
             the_search_serve_wire_up_opens_the_built_index \
             the_dev_search_refresh_swaps_the_serve_side_index
 
@@ -494,6 +519,9 @@ jobs:
       - name: Build smoke-app-react
         run: ./target/debug/oxide build --root examples/smoke-app-react
       - name: Run HMR harness (fails if no edit reaches 200-with-marker)
+        # hmr.sh defaults to the release profile (target/release/oxide);
+        # this job builds the debug CLI above, so point it at debug.
+        env: { OXIDE_BENCH_PROFILE: debug }
         run: ./benchmarks/hmr.sh
 
   jshost-e2e:
@@ -646,6 +674,12 @@ jobs:
       - name: Install nasm (macOS only)
         if: matrix.os == 'macos-latest'
         run: brew install nasm
+      # Same MAX_PATH guard as the rust job: the rsvelte git checkout
+      # paths exceed 260 chars under the default CARGO_HOME on Windows.
+      - name: Shorten CARGO_HOME on Windows (MAX_PATH)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "CARGO_HOME=D:/c" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
@@ -754,6 +788,20 @@ jobs:
         with:
           key: smoke-${{ matrix.target }}
           cache-on-failure: true
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: 12.16.1
+      # The smoke app's oxide.config.ts imports '@oxide-fw/react' and
+      # '@oxide-fw/core' — resolvable only once the pnpm workspace is
+      # installed and the packages are built (dist/). Without these steps
+      # `oxide build` dies JSH-FRAMEWORK "Cannot find package
+      # '@oxide-fw/react'" on a fresh checkout (no node_modules).
+      - name: Install workspace deps
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        run: pnpm -r --filter '!./packages/oxide-website' run build
       - name: Build the CLI
         run: cargo build -p oxide-fw-cli
       - name: Build the smoke app for the target

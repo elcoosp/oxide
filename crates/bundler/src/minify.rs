@@ -6,9 +6,6 @@
 /// Strip comments + collapse blank lines. Deterministic; comments inside
 /// string/template literals are preserved verbatim.
 pub fn minify(src: &str) -> String {
-    let b = src.as_bytes();
-    let n = b.len();
-    let mut out: Vec<u8> = Vec::with_capacity(n);
     // mode stack: base Code; strings/templates push, `${` inside a template pushes
     // an Expr(brace-depth) frame that returns to the template on the matching `}`.
     #[derive(Clone, Copy, PartialEq)]
@@ -18,6 +15,10 @@ pub fn minify(src: &str) -> String {
         Str(u8),
         Tmpl,
     }
+
+    let bytes = src.as_bytes();
+    let byte_len = bytes.len();
+    let mut out: Vec<u8> = Vec::with_capacity(byte_len);
     let mut stack: Vec<M> = vec![M::Code];
     let mut line: Vec<u8> = Vec::new(); // current output line (comment-stripped)
 
@@ -35,8 +36,8 @@ pub fn minify(src: &str) -> String {
     };
 
     let mut i = 0usize;
-    while i < n {
-        let c = b[i];
+    while i < byte_len {
+        let c = bytes[i];
         if c == b'\n' {
             let in_lit = matches!(stack.last(), Some(M::Str(_) | M::Tmpl));
             if in_lit {
@@ -52,8 +53,8 @@ pub fn minify(src: &str) -> String {
         match cur {
             M::Str(q) => {
                 line.push(c);
-                if c == b'\\' && i + 1 < n {
-                    line.push(b[i + 1]);
+                if c == b'\\' && i + 1 < byte_len {
+                    line.push(bytes[i + 1]);
                     i += 2;
                     continue;
                 }
@@ -63,9 +64,9 @@ pub fn minify(src: &str) -> String {
                 }
             }
             M::Tmpl => {
-                if c == b'\\' && i + 1 < n {
+                if c == b'\\' && i + 1 < byte_len {
                     line.push(c);
-                    line.push(b[i + 1]);
+                    line.push(bytes[i + 1]);
                     i += 2;
                     continue;
                 }
@@ -75,9 +76,9 @@ pub fn minify(src: &str) -> String {
                     stack.pop();
                     continue;
                 }
-                if c == b'$' && i + 1 < n && b[i + 1] == b'{' {
+                if c == b'$' && i + 1 < byte_len && bytes[i + 1] == b'{' {
                     line.push(c);
-                    line.push(b[i + 1]);
+                    line.push(bytes[i + 1]);
                     i += 2;
                     stack.push(M::Expr(0));
                     continue;
@@ -114,17 +115,17 @@ pub fn minify(src: &str) -> String {
                         i += 1;
                         stack.push(M::Tmpl);
                     }
-                    b'/' if i + 1 < n && b[i + 1] == b'/' => {
-                        while i < n && b[i] != b'\n' {
+                    b'/' if i + 1 < byte_len && bytes[i + 1] == b'/' => {
+                        while i < byte_len && bytes[i] != b'\n' {
                             i += 1;
                         }
                     }
-                    b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                    b'/' if i + 1 < byte_len && bytes[i + 1] == b'*' => {
                         i += 2;
-                        while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
+                        while i + 1 < byte_len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                             i += 1;
                         }
-                        i = (i + 2).min(n);
+                        i = (i + 2).min(byte_len);
                         line.push(b' '); // keep token separation
                     }
                     _ => {
@@ -145,17 +146,17 @@ pub fn minify(src: &str) -> String {
                         i += 1;
                         stack.push(M::Tmpl);
                     }
-                    b'/' if i + 1 < n && b[i + 1] == b'/' => {
-                        while i < n && b[i] != b'\n' {
+                    b'/' if i + 1 < byte_len && bytes[i + 1] == b'/' => {
+                        while i < byte_len && bytes[i] != b'\n' {
                             i += 1;
                         }
                     }
-                    b'/' if i + 1 < n && b[i + 1] == b'*' => {
+                    b'/' if i + 1 < byte_len && bytes[i + 1] == b'*' => {
                         i += 2;
-                        while i + 1 < n && !(b[i] == b'*' && b[i + 1] == b'/') {
+                        while i + 1 < byte_len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                             i += 1;
                         }
-                        i = (i + 2).min(n);
+                        i = (i + 2).min(byte_len);
                         line.push(b' '); // keep token separation
                     }
                     _ => {
@@ -167,16 +168,15 @@ pub fn minify(src: &str) -> String {
         }
     }
     flush_line(&mut out, &mut line, false);
-    match String::from_utf8(out) {
-        Ok(minified) => minified,
-        // Unreachable by construction — the pass copies the input's own
-        // bytes (a valid UTF-8 `&str`) and inserts ASCII structure, so the
-        // output is UTF-8 too. A silent empty minified bundle would be the
-        // worst failure mode, so degrade to the source loudly instead.
-        Err(_) => {
-            tracing::warn!("the JS minifier produced invalid UTF-8; serving the unminified source");
-            src.to_string()
-        }
+    // Unreachable by construction — the pass copies the input's own
+    // bytes (a valid UTF-8 `&str`) and inserts ASCII structure, so the
+    // output is UTF-8 too. A silent empty minified bundle would be the
+    // worst failure mode, so degrade to the source loudly instead.
+    if let Ok(minified) = String::from_utf8(out) {
+        minified
+    } else {
+        tracing::warn!("the JS minifier produced invalid UTF-8; serving the unminified source");
+        src.to_string()
     }
 }
 

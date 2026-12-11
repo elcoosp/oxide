@@ -63,6 +63,6 @@ fn snapshot_bundle_handles_a_missing_entry_path() {
     // A non-file entry degrades to an empty snapshot with a warning, never a
     // panic — the caller falls back to no snapshot.
     let snap = snapshot_build_bundle("not-a-file", &[]).unwrap();
-    assert!(snap.blob.is_empty());
-    assert!(!snap.warnings.is_empty());
+    assert_eq!(snap.blob, [] as [u8; 0]);
+    assert_ne!(snap.warnings, [] as [std::string::String; 0]);
 }

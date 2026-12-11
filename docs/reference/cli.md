@@ -68,7 +68,7 @@ Build for production (all environments + manifests, §6)
 | `--offline-plugins <OFFLINE_PLUGINS>` | §17.2: deny outbound network from plugin/tooling workers |
 | `offline_plugins = true` |  |
 | `offline_plugins = false` |  |
-| `--attest <ATTEST>` | §V2-F20: write `dist/build-id` and `dist/attest/` (the CycloneDX SBOM, the in-toto provenance and its ed25519 signature) for the dist this build emitted |
+| `--attest <ATTEST>` | §V2-F20: write `dist/build-id` and `dist/attest/` (the `CycloneDX` SBOM, the in-toto provenance and its ed25519 signature) for the dist this build emitted |
 | `attest = true` |  |
 | `attest = false` |  |
 | `--key <KEY>` | §V2-F20: the ed25519 signing key for `--attest` (PKCS#8 PEM or DER). Overrides `OXIDE_SIGNING_KEY`; the build fails without a key rather than attesting unsigned |
@@ -206,7 +206,7 @@ Plugin and dependency advisories (§17.2)
 | argument | description |
 | --- | --- |
 | `--root <ROOT>` |  |
-| `--json <JSON>` | Emit the advisory report as JSON (a stable, machine-parseable schema: root, package_count, advisories, fatal, exit_code). Exit code is unchanged — a caller checking CI still gets 1 on HIGH/CRITICAL |
+| `--json <JSON>` | Emit the advisory report as JSON (a stable, machine-parseable schema: root, `package_count`, advisories, fatal, `exit_code`). Exit code is unchanged — a caller checking CI still gets 1 on HIGH/CRITICAL |
 | `json = true` |  |
 | `json = false` |  |
 
@@ -261,12 +261,12 @@ MCP server over stdio (§19.3): exposes routes, cache, graph and diagnostics as 
 
 ### `oxide schema`
 
-Print the JSON Schema for `oxide.config.{ts,json}` to stdout (§19.3). Editors (VS Code, JetBrains) consume this via a `$schema` field
+Print the JSON Schema for `oxide.config.{ts,json}` to stdout (§19.3). Editors (VS Code, `JetBrains`) consume this via a `$schema` field
 
 
 ### `oxide config`
 
-Load oxide.config.{ts,mjs,js}, evaluate it in a Node worker, and print the framework adapter descriptor (spec §7). This is the load path the build/dev pipeline uses; today it proves end-to-end wiring of the §6.3 / §7 FrameworkHost
+Load oxide.config.{ts,mjs,js}, evaluate it in a Node worker, and print the framework adapter descriptor (spec §7). This is the load path the build/dev pipeline uses; today it proves end-to-end wiring of the §6.3 / §7 `FrameworkHost`
 
 | argument | description |
 | --- | --- |
@@ -277,7 +277,7 @@ Load oxide.config.{ts,mjs,js}, evaluate it in a Node worker, and print the frame
 
 ### `oxide render`
 
-Render a route through the framework adapter and print the HTML (spec §7). Loads oxide.config.{ts,mjs,js}, dispatches a render call to the FrameworkAdapter the config exports, and writes the resulting HTML to stdout. This is the read-path proof for §6.3 / §7
+Render a route through the framework adapter and print the HTML (spec §7). Loads oxide.config.{ts,mjs,js}, dispatches a render call to the `FrameworkAdapter` the config exports, and writes the resulting HTML to stdout. This is the read-path proof for §6.3 / §7
 
 | argument | description |
 | --- | --- |
@@ -331,6 +331,8 @@ Roll the serving `dist/` back to a retained generation (§V2-F10 step 4): the bu
 | `--generation <GEN>` | The generation to serve: `previous` (the default) or a build id |
 
 ### `oxide verify`
+
+Verify an attested build (§V2-F20): check the dist digests and the ed25519 signature against the recorded provenance
 
 | argument | description |
 | --- | --- |

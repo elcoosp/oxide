@@ -97,11 +97,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     });
-    let hung = HttpCacheHandler::new(format!("http://{hang_addr}"))
+    let slow_handler = HttpCacheHandler::new(format!("http://{hang_addr}"))
         .with_timeout(Duration::from_millis(250));
 
     let started = Instant::now();
-    let set_outcome = rt.block_on(hung.set("route:/hung", entry()));
+    let set_outcome = rt.block_on(slow_handler.set("route:/hung", entry()));
     let elapsed = started.elapsed();
     match set_outcome {
         Err(e) => println!(
@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let started = Instant::now();
-    let got = rt.block_on(hung.get("route:/hung"));
+    let got = rt.block_on(slow_handler.get("route:/hung"));
     let elapsed = started.elapsed();
     println!(
         "hung peer, get -> {} in {:?} (the miss degrades, the render path never hangs)",

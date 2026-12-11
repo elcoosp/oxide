@@ -428,10 +428,8 @@ fn parse_object_body(body: &str) -> Option<Value> {
             '\'' if !in_double && !in_template => in_single = !in_single,
             '"' if !in_single && !in_template => in_double = !in_double,
             '`' if !in_single && !in_double => in_template = !in_template,
-            '{' if !in_single && !in_double && !in_template => depth += 1,
-            '}' if !in_single && !in_double && !in_template => depth -= 1,
-            '[' if !in_single && !in_double && !in_template => depth += 1,
-            ']' if !in_single && !in_double && !in_template => depth -= 1,
+            '{' | '[' if !in_single && !in_double && !in_template => depth += 1,
+            '}' | ']' if !in_single && !in_double && !in_template => depth -= 1,
             ':' if depth == 0 && !in_single && !in_double && !in_template && in_key => {
                 key = body[key_start?..i]
                     .trim()
@@ -485,9 +483,17 @@ fn parse_value_str(s: &str) -> Option<Value> {
     }
     // Number
     if let Ok(n) = s.parse::<f64>() {
-        // Output as integer if it's a whole number, to match u32 deserialization
-        if n.fract() == 0.0 && n >= 0.0 && n <= u64::MAX as f64 {
-            return Some(serde_json::json!(n as u64));
+        // Output as integer if it's a whole number, to match u32 deserialization.
+        // Round-trip through the decimal text instead of `as u64` casts
+        // (which truncate/saturate at the extremes): a whole non-negative
+        // float whose exact decimal form parses as `u64` becomes an
+        // integer; anything else (negative, fractional, beyond `u64`)
+        // stays a float, as before.
+        if n.fract() == 0.0
+            && n >= 0.0
+            && let Ok(u) = format!("{n:.0}").parse::<u64>()
+        {
+            return Some(serde_json::json!(u));
         }
         return Some(serde_json::json!(n));
     }
@@ -524,10 +530,10 @@ fn parse_value_str(s: &str) -> Option<Value> {
             }
         }
         let item = inner[start..].trim();
-        if !item.is_empty() {
-            if let Some(v) = parse_value_str(item) {
-                arr.push(v);
-            }
+        if !item.is_empty()
+            && let Some(v) = parse_value_str(item)
+        {
+            arr.push(v);
         }
         return Some(Value::Array(arr));
     }

@@ -63,6 +63,9 @@ impl LiveState {
     /// Spawn the rerun worker over the injected closure (§V2-F05 step 5) —
     /// exactly once per boot; `false` when a runner is already running (a
     /// second call would strand its receiver).
+    ///
+    /// # Panics
+    /// Panics if the runner-slot mutex is poisoned (`live runner mutex poisoned`).
     pub fn spawn_runner(
         self: &Arc<Self>,
         debounce: Duration,
@@ -110,7 +113,7 @@ impl LiveState {
         }
     }
 
-    /// try_send: a full queue drops the rerun (the subscriber catches the
+    /// `try_send`: a full queue drops the rerun (the subscriber catches the
     /// next revalidate); awaiting would stall the revalidation response.
     fn enqueue_sub(&self, sub: Arc<Sub>) {
         if self.enqueue.try_send(sub).is_err() {

@@ -1015,6 +1015,7 @@ mod tests {
     /// invalidation against a tiny in-process HTTP server.
     #[tokio::test]
     async fn http_cache_handler_roundtrips() {
+        use crate::CacheHandler as _;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let store = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::<
@@ -1084,7 +1085,6 @@ mod tests {
         });
 
         let h = HttpCacheHandler::new(format!("http://{addr}"));
-        use crate::CacheHandler as _;
         assert!(h.get("k").await.unwrap().is_none());
         let e = Entry {
             body: b"body".to_vec(),
@@ -1106,21 +1106,10 @@ mod tests {
     /// not a hit and not an error. The same contract redis/s3 pin; the
     /// audit found `HttpCacheHandler` missing the seal entirely — a
     /// forged entry (omit the MAC) was served to every reader.
-    #[tokio::test]
-    async fn http_handler_tampered_entry_is_a_miss() {
-        use crate::CacheHandler as _;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        // Server that returns whatever is in `bodies[key]` on GET, and
-        // stores the raw request body on PUT — no seal checking on its
-        // side (the client is the trust boundary, as for redis/s3).
-        // The header terminator is the read boundary; Content-Length
-        // drives the body drain, so the client never sees a reset.
-        let bodies = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::<
-            String,
-            Vec<u8>,
-        >::new()));
-        let bodies2 = bodies.clone();
+    fn spawn_bodies_server(
+        listener: TcpListener,
+        bodies2: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    ) {
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 let Ok(mut s) = conn else { continue };
@@ -1185,6 +1174,24 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[tokio::test]
+    async fn http_handler_tampered_entry_is_a_miss() {
+        use crate::CacheHandler as _;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Server that returns whatever is in `bodies[key]` on GET, and
+        // stores the raw request body on PUT — no seal checking on its
+        // side (the client is the trust boundary, as for redis/s3).
+        // The header terminator is the read boundary; Content-Length
+        // drives the body drain, so the client never sees a reset.
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::<
+            String,
+            Vec<u8>,
+        >::new()));
+        let bodies2 = bodies.clone();
+        spawn_bodies_server(listener, bodies2);
 
         let h = HttpCacheHandler::new(format!("http://{addr}"));
 

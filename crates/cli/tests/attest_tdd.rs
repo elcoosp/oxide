@@ -17,7 +17,7 @@
 //! Spec anchors (docs/spec-v0.2-draft.md §V2-F20):
 //! - "sorted maps and file lists, path normalization (strip the project
 //!   root), identical dist-digest for two builds in different directories"
-//! - "no timestamps in artifacts (SOURCE_DATE_EPOCH for any needed time)"
+//! - "no timestamps in artifacts (`SOURCE_DATE_EPOCH` for any needed time)"
 //! - "tampering with one byte fails `verify`"
 //! - "signature round trip", "SBOM contains known crates"
 
@@ -182,7 +182,7 @@ fn pnpm_lock_yields_plain_scoped_and_peer_keys() {
 fn pnpm_lock_without_a_packages_section_is_empty_not_an_error() {
     let pkgs = parse_pnpm_lock_packages("lockfileVersion: '9.0'\n\nimporters:\n  .: {}\n")
         .expect("no packages: section means no npm components");
-    assert!(pkgs.is_empty());
+    assert_eq!(pkgs, [] as [oxide_fw_cli::attest::LockPackage; 0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +453,11 @@ fn pubkey_loader_accepts_spki_pem_and_raw_hex() {
     let raw = pair.public_key().as_ref().to_vec();
     let from_spki = ed25519_pubkey_from_pem(&pem_public_key(&raw)).expect("SPKI PEM");
     assert_eq!(from_spki, raw);
-    let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let hex: String = raw.iter().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write as _;
+        let _ = write!(acc, "{b:02x}");
+        acc
+    });
     assert_eq!(
         ed25519_pubkey_from_pem(&hex).unwrap(),
         raw,
@@ -622,12 +626,13 @@ fn pem_public_key(spki: &[u8]) -> String {
 
 fn pem(tag: &str, der: &[u8]) -> String {
     use base64::Engine as _;
+    use std::fmt::Write as _;
     let b64 = base64::engine::general_purpose::STANDARD.encode(der);
     let mut out = format!("-----BEGIN {tag}-----\n");
     for chunk in b64.as_bytes().chunks(64) {
         out.push_str(std::str::from_utf8(chunk).unwrap());
         out.push('\n');
     }
-    out.push_str(&format!("-----END {tag}-----\n"));
+    let _ = writeln!(out, "-----END {tag}-----");
     out
 }

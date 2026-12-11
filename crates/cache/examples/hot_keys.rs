@@ -65,7 +65,9 @@ fn entry(body: &[u8]) -> Entry {
         stored_at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("the wall clock runs")
-            .as_millis() as u64,
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX),
         etag: "\"v1\"".into(),
     }
 }

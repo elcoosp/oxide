@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 /// Convert a typed `LoaderRunInput` into the JSON payload the worker op
 /// expects. Pure; tested directly.
+#[must_use]
 pub fn input_to_payload(input: &LoaderRunInput) -> Value {
     serde_json::json!({
         "route": input.route,
@@ -41,11 +42,14 @@ pub fn input_to_payload(input: &LoaderRunInput) -> Value {
 /// Parse the worker's `{ ok, status, location, data }` response into a
 /// typed `LoaderOutput`. Missing fields fall back to safe defaults.
 /// A response missing `status` is treated as a runner error.
+///
+/// # Errors
+/// Returns a `JSH-LOADER` runner error when the response is missing a numeric `status`.
 pub fn output_from_raw(raw: &Value) -> oxide_fw_server::Result<LoaderOutput> {
     let status = raw
         .get("status")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as u16)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| u16::try_from(n).ok())
         .ok_or_else(|| {
             oxide_fw_server::err("JSH-LOADER", "loader:run response missing numeric `status`")
         })?;
@@ -56,7 +60,7 @@ pub fn output_from_raw(raw: &Value) -> oxide_fw_server::Result<LoaderOutput> {
     let data = raw
         .get("data")
         .cloned()
-        .unwrap_or_else(|| Value::Object(Default::default()));
+        .unwrap_or_else(|| Value::Object(serde_json::Map::default()));
     // §9.2 / §16.6: side effects the load produced. The worker returns
     // `setCookies` as an array of raw `Set-Cookie` values (built from
     // `event.cookies.set(...)`) and `headers` as an array of `[k, v]` pairs
@@ -65,16 +69,15 @@ pub fn output_from_raw(raw: &Value) -> oxide_fw_server::Result<LoaderOutput> {
     let set_cookies = raw
         .get("setCookies")
         .and_then(|v| v.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     let headers = raw
         .get("headers")
         .and_then(|v| v.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|pair| {
                     let k = pair.get(0)?.as_str()?;
@@ -82,19 +85,17 @@ pub fn output_from_raw(raw: &Value) -> oxide_fw_server::Result<LoaderOutput> {
                     Some((k.to_string(), v.to_string()))
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     // §7.1 / §9.2: resolved deferred data. The worker returns `{id: value}`
     // (keys are stringified numeric ids). Absent field → empty map.
     let deferred = raw
         .get("deferred")
         .and_then(|v| v.as_object())
-        .map(|o| {
+        .map_or_default(|o| {
             o.iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect::<std::collections::BTreeMap<String, serde_json::Value>>()
-        })
-        .unwrap_or_default();
+        });
     // A `meta = defineMeta(fn)` export is evaluated by the worker against
     // this load's data. Absent for a route whose server module has no `meta`
     // export, which is the common case.
@@ -120,6 +121,7 @@ pub struct AdapterLoader {
 }
 
 impl AdapterLoader {
+    #[must_use]
     pub fn new(inner: Arc<LoaderHost>) -> Self {
         Self { inner }
     }
@@ -127,7 +129,7 @@ impl AdapterLoader {
 
 #[async_trait]
 impl LoaderRunner for AdapterLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "node"
     }
     async fn run(&self, input: LoaderRunInput) -> oxide_fw_server::Result<LoaderOutput> {
@@ -225,8 +227,11 @@ mod tests {
         // An older worker without the fields parses to empty lists, not an error.
         let raw = json!({ "ok": true, "status": 200, "location": null, "data": {} });
         let out = output_from_raw(&raw).unwrap();
-        assert!(out.set_cookies.is_empty());
-        assert!(out.headers.is_empty());
+        assert_eq!(out.set_cookies, [] as [std::string::String; 0]);
+        assert_eq!(
+            out.headers,
+            [] as [(std::string::String, std::string::String); 0]
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! `page_settles`) so the moved body text stays untouched.
 
 /// The boot handles a demoted generation swaps in per request (the B-04
-/// tuple), routed by stage_route through the serving pools.
+/// tuple), routed by `stage_route` through the serving pools.
 pub(crate) type RoutedGenerationHandles = (
     Option<std::sync::Arc<dyn oxide_fw_server::LoaderRunner>>,
     Option<std::sync::Arc<dyn oxide_fw_server::PageRenderer>>,
@@ -23,7 +23,7 @@ pub(crate) struct RequestCtx {
     pub(crate) tree: std::sync::Arc<oxide_fw_router::RouteTree>,
     /// V2-B01: the generation's `RouteContextTable` (set by the prelude
     /// alongside the tree, as a matched pair) — the per-route dispatch
-    /// answers come from one HashMap hit instead of per-request scans.
+    /// answers come from one `HashMap` hit instead of per-request scans.
     pub(crate) ctx_table: Option<std::sync::Arc<oxide_fw_router::RouteContextTable>>,
     /// V2-B01: the matched (or unmatched not-found) route's precomputed
     /// context — set by `stage_match` from the table.

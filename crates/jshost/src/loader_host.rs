@@ -20,7 +20,7 @@ pub struct LoaderHost {
 /// B5 kill switch: whether the buffered (await-all) path is requested.
 /// Pure so it is testable without mutating the process environment.
 fn buffered_from(value: Option<String>) -> bool {
-    value.map(|v| v == "1").unwrap_or(false)
+    value.is_some_and(|v| v == "1")
 }
 
 impl LoaderHost {
@@ -69,6 +69,9 @@ impl LoaderHost {
     /// worker op: `{ route, params, url, method, headers, locals, locale,
     /// parent_data }`. Returns the raw worker response value, which callers
     /// convert to a typed `LoaderOutput`.
+    ///
+    /// # Errors
+    /// Returns a `JSH-LOADER` error when the loader call fails, times out, or the worker response is malformed.
     pub async fn run(&self, module_path: &str, input: Value) -> Result<Value> {
         let payload = Self::build_payload(module_path, &input);
         // PERF-02: affinity key = the route the loader serves (read before
@@ -120,6 +123,9 @@ impl LoaderHost {
     /// A loader with no `defer()` produces a `Complete` stream (the worker's
     /// no-pending branch); that returns `(payload, empty_rx)` and is
     /// behaviour-identical to `run`.
+    ///
+    /// # Errors
+    /// Returns a `JSH-LOADER` error when the loader call fails, times out, or the worker response is malformed.
     pub async fn run_streaming(
         &self,
         module_path: &str,
@@ -232,13 +238,16 @@ impl LoaderHost {
     /// coerced to strings on the JS side, nested structures are skipped
     /// (params substitute into URL path segments, so only scalars make
     /// sense).
+    ///
+    /// # Errors
+    /// Returns a `JSH-PARAMS` error when the `generate-params:run` response is missing its `params` array or an entry is not an object.
     pub async fn generate_params(
         &self,
         module_path: &str,
     ) -> Result<Vec<std::collections::BTreeMap<String, String>>> {
         let call_input = CallInput {
             payload: serde_json::json!({ "module_path": module_path }),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("generate-params:run:{module_path}"),
             route: None,
@@ -446,7 +455,10 @@ mod tests {
         let pool = mock_pool(json!({ "params": [] }));
         let h = LoaderHost::new(pool);
         let out = h.generate_params("/m.ts").await.unwrap();
-        assert!(out.is_empty());
+        assert_eq!(
+            out,
+            [] as [std::collections::BTreeMap<std::string::String, std::string::String>; 0]
+        );
     }
 
     #[tokio::test]
@@ -500,6 +512,9 @@ impl ServerFnHost {
     /// Returns the resolved value as JSON. A function that threw, an
     /// unknown id, and a missing registry all surface as `JSH-FN*` errors
     /// so the pipeline can build the right envelope.
+    ///
+    /// # Errors
+    /// Returns a `JSH-FN` error when the server-function call fails or the worker response is malformed.
     pub async fn run(&self, fn_id: &str, args_json: &[u8], entry_path: &str) -> Result<Value> {
         let args_str = std::str::from_utf8(args_json).unwrap_or("[]");
         let payload = serde_json::json!({
@@ -509,7 +524,7 @@ impl ServerFnHost {
         });
         let call_input = CallInput {
             payload,
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("server-fn:run:{fn_id}"),
             route: None,
@@ -585,6 +600,9 @@ impl ActionHost {
 
     /// Run the named action in `module_path`. `form_json` is the JSON array
     /// of `[key, value]` form entries.
+    ///
+    /// # Errors
+    /// Returns a `JSH-ACTION` error when the action call fails or the worker response is malformed.
     pub async fn run(&self, args: ActionRunArgs<'_>) -> Result<ActionOutcome> {
         let ActionRunArgs {
             module_path,
@@ -611,7 +629,7 @@ impl ActionHost {
         });
         let call_input = CallInput {
             payload,
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("action:run:{action}"),
             route: None,
@@ -651,6 +669,9 @@ impl ServerFnHost {
     /// Like `run`, but returns the coded error instead of an opaque
     /// `OxideError`. The pipeline uses this form so a `JSH-FN-NOT-FOUND`
     /// becomes a 404 with an `FN-NOT-FOUND` envelope rather than a 500.
+    ///
+    /// # Errors
+    /// Returns the worker's coded error (`ServerFnError`, e.g. `FN-NOT-FOUND`) when the call reports one; transport failures from `run` are mapped into the same coded shape.
     pub async fn run_coded(
         &self,
         fn_id: &str,
@@ -660,8 +681,8 @@ impl ServerFnHost {
         self.run(fn_id, args_json, entry_path)
             .await
             .map_err(|e| ServerFnError {
-                code: e.0.code.to_string(),
-                message: e.0.message.to_string(),
+                code: e.0.code.clone(),
+                message: e.0.message.clone(),
             })
     }
 }
@@ -718,7 +739,11 @@ impl EndpointHost {
     /// Run `route.ts` for `module_path` with the method/handler convention.
     /// The body is base64-encoded in the payload — a route.ts can be an
     /// upload proxy, so the wire must carry arbitrary bytes.
+    ///
+    /// # Errors
+    /// Returns a `JSH-ENDPOINT` error when the endpoint call fails or the worker response is malformed.
     pub async fn run(&self, args: LoaderRunArgs<'_>) -> Result<EndpointOutcome> {
+        use base64::Engine as _;
         let LoaderRunArgs {
             module_path,
             method,
@@ -730,7 +755,6 @@ impl EndpointHost {
             trace,
         } = args;
 
-        use base64::Engine as _;
         let body_b64 = if body.is_empty() {
             String::new()
         } else {
@@ -775,7 +799,7 @@ impl EndpointHost {
                         format!("endpoint:run returned invalid JSON: {e}"),
                     )
                 })?;
-                Self::from_complete_json(v)
+                Self::from_complete_json(&v)
             }
             crate::CallStream::Chunked(rx) => {
                 // The first chunk carries the header JSON.
@@ -800,16 +824,20 @@ impl EndpointHost {
                 if let Some(err_msg) = v.get("__oxide_error").and_then(|x| x.as_str()) {
                     return Err(crate::err("JSH-ENDPOINT", err_msg.to_string()));
                 }
-                let status = v.get("status").and_then(|x| x.as_u64()).unwrap_or(200) as u16;
+                let status = u16::try_from(
+                    v.get("status")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(200),
+                )
+                .unwrap_or(200);
                 let headers = Self::parse_headers(&v);
                 // Move the receiver out of the enum. `Chunked` is the only
                 // arm here, so a take is safe.
-                let rx = match std::mem::replace(
+                let crate::CallStream::Chunked(rx) = std::mem::replace(
                     &mut stream,
                     crate::CallStream::Complete(bytes::Bytes::new()),
-                ) {
-                    crate::CallStream::Chunked(rx) => rx,
-                    _ => unreachable!(),
+                ) else {
+                    unreachable!()
                 };
                 Ok(EndpointOutcome {
                     status,
@@ -824,7 +852,7 @@ impl EndpointHost {
     fn parse_headers(v: &Value) -> Vec<(String, String)> {
         v.get("headers")
             .and_then(|x| x.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|pair| {
                         let p = pair.as_array()?;
@@ -834,16 +862,20 @@ impl EndpointHost {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
-    fn from_complete_json(v: Value) -> Result<EndpointOutcome> {
+    fn from_complete_json(v: &Value) -> Result<EndpointOutcome> {
         use base64::Engine as _;
         if let Some(err_msg) = v.get("__oxide_error").and_then(|x| x.as_str()) {
             return Err(crate::err("JSH-ENDPOINT", err_msg.to_string()));
         }
-        let status = v.get("status").and_then(|x| x.as_u64()).unwrap_or(200) as u16;
-        let headers_out = Self::parse_headers(&v);
+        let status = u16::try_from(
+            v.get("status")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(200),
+        )
+        .unwrap_or(200);
+        let headers_out = Self::parse_headers(v);
         let body_b64_out = v.get("body_b64").and_then(|x| x.as_str()).unwrap_or("");
         let body = if body_b64_out.is_empty() {
             Vec::new()
@@ -878,7 +910,6 @@ pub struct MiddlewareHost {
 /// bootstrap entry point (V2-A08) produce the same directive envelope
 /// (`short` / `headers` / `locals` / `rewrite` / `redirect`); the parity
 /// contract is pinned by `tests/op_parity.rs`.
-
 /// The result of a middleware invocation, mirroring the worker op reply.
 /// Field meanings:
 ///   `short`      — short-circuit: the pipeline returns `status + headers + body`.
@@ -914,7 +945,12 @@ impl MiddlewareHost {
         Self { pool }
     }
 
+    /// Run `middleware:run` for a request and return the middleware outcome envelope (`short` / `status` / `headers` / `locals` / `rewrite` / `redirect`).
+    ///
+    /// # Errors
+    /// Returns a `JSH-MIDDLEWARE` error when the middleware call fails or the worker response is malformed.
     pub async fn run(&self, args: EndpointRunArgs<'_>) -> Result<MiddlewareOutcome> {
+        use base64::Engine as _;
         let EndpointRunArgs {
             module_path,
             method,
@@ -925,7 +961,6 @@ impl MiddlewareHost {
             locals,
         } = args;
 
-        use base64::Engine as _;
         let body_b64 = if body.is_empty() {
             String::new()
         } else {
@@ -942,7 +977,7 @@ impl MiddlewareHost {
         });
         let call_input = CallInput {
             payload,
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: !body.is_empty(),
             request_id: format!("middleware:run:{method}"),
             route: None,
@@ -963,12 +998,20 @@ impl MiddlewareHost {
         if let Some(err_msg) = v.get("__oxide_error").and_then(|x| x.as_str()) {
             return Err(crate::err("JSH-MIDDLEWARE", err_msg.to_string()));
         }
-        let short = v.get("short").and_then(|x| x.as_bool()).unwrap_or(false);
-        let status = v.get("status").and_then(|x| x.as_u64()).unwrap_or(200) as u16;
+        let short = v
+            .get("short")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let status = u16::try_from(
+            v.get("status")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(200),
+        )
+        .unwrap_or(200);
         let headers_out: Vec<(String, String)> = v
             .get("headers")
             .and_then(|x| x.as_array())
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|pair| {
                         let p = pair.as_array()?;
@@ -977,8 +1020,7 @@ impl MiddlewareHost {
                         Some((k, val))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let body_b64_out = v.get("body_b64").and_then(|x| x.as_str()).unwrap_or("");
         let body = if body_b64_out.is_empty() {
             Vec::new()
@@ -1041,6 +1083,9 @@ impl SocketHost {
 
     /// Run one socket phase. `payload` carries the message data (for
     /// `message`) or the close code/reason (for `close`).
+    ///
+    /// # Errors
+    /// Returns a `JSH-SOCKET` error when the socket call fails or the worker response is malformed.
     pub async fn run(
         &self,
         module_path: &str,
@@ -1055,7 +1100,7 @@ impl SocketHost {
                 "payload": payload,
                 "socket_id": socket_id,
             }),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("socket:run:{phase}"),
             route: None,
@@ -1087,16 +1132,15 @@ impl SocketHost {
         let broadcasts = v
             .get("broadcasts")
             .and_then(|b| b.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|x| x.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let targets = v
             .get("targets")
             .and_then(|t| t.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|pair| {
                         let p = pair.as_array()?;
@@ -1106,22 +1150,28 @@ impl SocketHost {
                         ))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let close = match v.get("close") {
             // Worker returns `close: null` for a phase that does NOT want
             // to end the socket (the smoke app's `open` calls `send` only).
             // Treat any non-object / missing `code` as `None` so the read
             // loop continues.
             Some(serde_json::Value::Object(obj)) => {
-                obj.get("code").and_then(|c| c.as_u64()).map(|code| {
-                    let reason = obj
-                        .get("reason")
-                        .and_then(|r| r.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    (code as u16, reason)
-                })
+                obj.get("code")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|code| {
+                        // WebSocket close codes fit u16; an out-of-range
+                        // value is dropped (treated as "no close") rather
+                        // than wrapping via `as`.
+                        u16::try_from(code).ok().map(|code16| {
+                            let reason = obj
+                                .get("reason")
+                                .and_then(|r| r.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            (code16, reason)
+                        })
+                    })
             }
             _ => None,
         };

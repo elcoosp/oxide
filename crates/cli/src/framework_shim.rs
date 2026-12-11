@@ -82,8 +82,7 @@ impl oxide_fw_jshost::FetchHandler for CliFetchHandler {
 /// for a concurrent render + loader.
 fn render_pool_size() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2)
+        .map_or(2, std::num::NonZero::get)
         .max(2)
 }
 
@@ -190,7 +189,7 @@ impl AdapterPageRenderer {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with("tailwind-") && name.ends_with(".css") {
-                    let href = format!("/client/{}", name);
+                    let href = format!("/client/{name}");
                     if !link
                         .iter()
                         .any(|v| v.get("href").and_then(|h| h.as_str()) == Some(href.as_str()))
@@ -231,8 +230,8 @@ impl AdapterPageRenderer {
             input.route.clone()
         } else if routes.contains_key(&format!("{}/page", input.route)) {
             format!("{}/page", input.route)
-        } else if routes.contains_key(&format!("{}/page", normalized)) {
-            format!("{}/page", normalized)
+        } else if routes.contains_key(&format!("{normalized}/page")) {
+            format!("{normalized}/page")
         } else {
             return;
         };
@@ -280,7 +279,7 @@ impl AdapterPageRenderer {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with("tailwind-") && name.ends_with(".css") {
-                    let href = format!("/client/{}", name);
+                    let href = format!("/client/{name}");
                     if let Some(link) = input.head.get_mut("link").and_then(|v| v.as_array_mut()) {
                         link.push(serde_json::json!({ "href": href, "rel": "stylesheet" }));
                     }
@@ -331,7 +330,7 @@ impl PageRenderer for AdapterPageRenderer {
         let synthetic = PageRenderInput {
             route: "__oxide_warmup__".to_string(),
             url: "/__oxide_warmup__".to_string(),
-            params: Default::default(),
+            params: std::collections::BTreeMap::default(),
             data: serde_json::Value::Object(serde_json::Map::new()),
             head: serde_json::json!({
                 "meta": [], "link": [], "style": [], "script": []
@@ -463,7 +462,7 @@ impl std::fmt::Debug for FrameworkStack {
             .field("has_renderer", &self.page_renderer.is_some())
             .field("has_loader", &self.loader_runner.is_some())
             .field("has_pool", &self.pool.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -596,6 +595,7 @@ pub(crate) const CACHE_POSTURE_PROBE_PATH: &str = "/-/health";
 /// AND a tier handle exists. A boot without any half attaches nothing:
 /// the probe path 404s, production is byte-identical to the pre-F49
 /// shape, nothing leaks.
+#[must_use]
 pub fn posture_probe_provider(
     health: bool,
     path: &str,
@@ -700,7 +700,7 @@ fn backend_str(b: JsBackend) -> &'static str {
 }
 
 /// §11.2 / SPEC-12: map the project's `cache.handler` selection onto the
-/// shared TieredCache. `http`, `redis`, and `s3` each build a real driver
+/// shared `TieredCache`. `http`, `redis`, and `s3` each build a real driver
 /// and attach as the REMOTE tier (`TieredCache::with_remote`) so `'use
 /// cache'` and the L0 response cache read/write through it; `sharded`
 /// composes the F69 composite over the shards the config names (each
@@ -812,6 +812,7 @@ pub const PLANE_BOOT_PROBE_DEADLINE: std::time::Duration = std::time::Duration::
 /// field order — two renders over the same posture are byte-equal, so a
 /// log differ reads them the way the §20 scrape reads its families. Raw
 /// byte counts, no unit guessing (the prometheus exposition's honesty).
+#[must_use]
 pub fn render_plane_boot_line(health: &oxide_fw_cache::CacheHealth) -> String {
     let disk = if health.disk_attached {
         format!(
@@ -854,6 +855,9 @@ pub fn render_plane_boot_line(health: &oxide_fw_cache::CacheHealth) -> String {
 /// probe's stable `CACHE-HTTP` context (a non-200 names the status; a
 /// provider-less peer's F40 404 is an error, never a fabricated zeroed
 /// posture); the caller warns and continues on the local tiers.
+///
+/// # Errors
+/// Returns a `CACHE-HTTP` error when the peer probe fails, times out at `deadline`, or answers non-200 (a provider-less peer's F40 404 included — never a fabricated zeroed posture); see the summary above.
 pub async fn remote_plane_boot_line(
     url: &str,
     deadline: std::time::Duration,
@@ -885,12 +889,14 @@ pub async fn build_framework_stack(
     // pre-A09 behavior — the wire is unchanged for them).
     module_source: oxide_fw_jshost::ModuleSource,
 ) -> FrameworkStack {
+    use oxide_fw_jshost::V8Host;
+    use oxide_fw_jshost::{JsHost, NodeHost, PoolConfig};
     // Captured before any local `config_path = ...` shadows the parameter,
     // so the renderer construction at the bottom of this function can find
     // dist/client/client.manifest.json relative to the project root.
     let project_root: Option<std::path::PathBuf> = config_path
         .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf());
+        .map(std::path::Path::to_path_buf);
 
     // §16.5 / WP-r9-1: the worker resolves `dist/content` against
     // `process.env.OXIDE_ROOT ?? process.cwd()`. The env var must be set
@@ -912,12 +918,9 @@ pub async fn build_framework_stack(
         }
     }
 
-    use oxide_fw_jshost::{JsHost, NodeHost, PoolConfig};
     // M1 (capability matrix): the V8 host rides the `v8` feature — the
     // backend arm that uses it is cfg-gated the same way.
     #[cfg(feature = "v8")]
-    use oxide_fw_jshost::V8Host;
-
     // §6.3: which framework's JSX the worker's `tsx-loader.mjs` should
     // lower `.tsx`/`.jsx` against. Read here (not at the CLI call sites) so
     // the config's own `import ... from './page.tsx'` statement goes
@@ -1346,11 +1349,7 @@ impl LazyFrameworkRenderer {
     /// `<project>/dist/server/ssr/index.js` when the build wrote one; dev
     /// already populated the shared map.
     fn with_components(&self, mut input: FrameworkRenderInput) -> FrameworkRenderInput {
-        let mut src = self
-            .components
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let mut src = self.components.read().map_or_default(|g| g.clone());
         if src.entry.is_none()
             && src.sources.is_empty()
             && let Some(root) = std::path::Path::new(&self.config_path).parent()
@@ -1457,9 +1456,8 @@ fn absolutize_relative_imports(js: &str, source_file: &std::path::Path) -> Strin
         .iter()
         .find_map(|q| statement.find(q.as_str()).map(|i| (i, q.len())))
         .map(|(i, len)| (sp.start + i, len));
-        let (raw_start, raw_len) = match raw {
-            Some(x) => x,
-            None => continue,
+        let Some((raw_start, raw_len)) = raw else {
+            continue;
         };
         // Anchor on the REAL location of the source file: canonicalize it
         // first so a symlinked project root (or a TMPDIR-redirected build
@@ -1470,15 +1468,14 @@ fn absolutize_relative_imports(js: &str, source_file: &std::path::Path) -> Strin
         // against the lexical /tmp instead of the real temp dir).
         let canon_src =
             std::fs::canonicalize(source_file).unwrap_or_else(|_| source_file.to_path_buf());
-        let base = canon_src
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|| {
+        let base = canon_src.parent().map_or_else(
+            || {
                 source_file
                     .parent()
-                    .map(std::path::Path::to_path_buf)
-                    .unwrap_or_default()
-            });
+                    .map_or_default(std::path::Path::to_path_buf)
+            },
+            std::path::Path::to_path_buf,
+        );
         let joined = base.join(sp.specifier.as_str());
         let abs = std::fs::canonicalize(&joined).unwrap_or_else(|_| {
             // Lexical fallback (file missing / a not-yet-written temp):
@@ -1517,17 +1514,18 @@ fn absolutize_relative_imports(js: &str, source_file: &std::path::Path) -> Strin
 /// these natively; the worker's loaders `fileURLToPath` them back).
 /// Unreserved characters and `/` pass through; everything else is %XX.
 fn path_to_file_url(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
     let s = path.to_string_lossy();
     let mut url = String::with_capacity(s.len() + 8);
     url.push_str("file://");
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'.' | b'_' | b'~' => {
-                url.push(b as char)
+                url.push(b as char);
             }
             _ => {
                 url.push('%');
-                url.push_str(&format!("{b:02X}"));
+                let _ = write!(url, "{b:02X}");
             }
         }
     }
@@ -1622,13 +1620,13 @@ mod tests {
         oxide_fw_server::PageRenderInput {
             route: route.into(),
             url: format!("/{}", route.trim_start_matches("routes/")),
-            params: Default::default(),
+            params: std::collections::BTreeMap::default(),
             data: serde_json::json!({}),
             head: serde_json::json!({ "meta": [], "link": [], "style": [], "script": [] }),
             layouts: Vec::new(),
             error_route_id: None,
             locale: None,
-            deferred: Default::default(),
+            deferred: std::collections::BTreeMap::default(),
             nonce: None,
         }
     }
@@ -1706,7 +1704,7 @@ mod tests {
 
     #[async_trait]
     impl FrameworkRenderer for EchoFramework {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "echo-fw"
         }
         async fn render(&self, input: FrameworkRenderInput) -> oxide_fw_jshost::Result<String> {
@@ -1723,7 +1721,7 @@ mod tests {
 
     #[async_trait]
     impl FrameworkRenderer for BoomFramework {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "boom-fw"
         }
         async fn render(&self, _input: FrameworkRenderInput) -> oxide_fw_jshost::Result<String> {
@@ -1790,13 +1788,13 @@ mod tests {
         assert!(html.contains("route=routes/index"));
     }
 
-    /// A FrameworkRenderer that yields three fixed chunks. Used to prove
+    /// A `FrameworkRenderer` that yields three fixed chunks. Used to prove
     /// the streaming override preserves chunk boundaries end-to-end.
     struct ChunkedRenderer;
 
     #[async_trait]
     impl oxide_fw_jshost::FrameworkRenderer for ChunkedRenderer {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "chunked"
         }
         async fn render(

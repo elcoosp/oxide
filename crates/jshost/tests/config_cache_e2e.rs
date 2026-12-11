@@ -10,7 +10,7 @@
 //!
 //! Requires Node on PATH; `#[ignore]` by default because it spawns a worker.
 //! Run explicitly:
-//!     cargo test -p oxide-fw-jshost --test config_cache_e2e -- --ignored
+//!     cargo test -p oxide-fw-jshost --test `config_cache_e2e` -- --ignored
 
 use oxide_fw_jshost::{FrameworkHost, JsHost, NodeHost, Pool, PoolConfig};
 use std::fs;
@@ -59,8 +59,7 @@ impl Fixture {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
+                .map_or(0, |d| d.as_nanos())
         ));
         fs::create_dir_all(root.join(".oxide")).expect("mkdir .oxide");
         let config = root.join("oxide.config.mjs");
@@ -106,7 +105,7 @@ impl Drop for Fixture {
 /// moves — only the file does. A cache keyed on the in-memory counter
 /// returns the stale descriptor at step 3 and fails the assertion.
 #[tokio::test]
-#[ignore]
+#[ignore = "e2e: spawns a real Node worker (needs Node on PATH); runs in the jshost-e2e CI job"]
 async fn config_cache_is_keyed_on_the_disk_generation() {
     let fx = Fixture::new();
     fx.set_generation(1);

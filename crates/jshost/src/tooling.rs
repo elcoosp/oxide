@@ -79,6 +79,7 @@ impl ToolingPool {
     }
 
     /// Pool stats passthrough for the dev inspector (§13.4).
+    #[must_use]
     pub fn stats(&self) -> crate::PoolStats {
         self.inner.stats()
     }
@@ -95,7 +96,7 @@ mod tests {
     fn input(v: serde_json::Value) -> CallInput {
         CallInput {
             payload: v,
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: "batch".into(),
             route: None,
@@ -113,7 +114,11 @@ mod tests {
     async fn batch_preserves_request_order() {
         let host = ScriptedHost::with_handler(Arc::new(|_e, i| {
             // Echo the request's `n` as the body so we can check ordering.
-            let n = i.payload.get("n").and_then(|v| v.as_u64()).unwrap_or(0);
+            let n = i
+                .payload
+                .get("n")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             Ok(CallStream::Complete(Bytes::from(format!("n={n}"))))
         }));
         let pool = host.tooling_pool(PoolConfig::default()).unwrap();
@@ -139,7 +144,11 @@ mod tests {
     #[tokio::test]
     async fn batch_reports_per_request_errors() {
         let host = ScriptedHost::with_handler(Arc::new(|_e, i| {
-            let n = i.payload.get("n").and_then(|v| v.as_u64()).unwrap_or(0);
+            let n = i
+                .payload
+                .get("n")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             if n % 2 == 0 {
                 Ok(CallStream::Complete(Bytes::from("ok")))
             } else {

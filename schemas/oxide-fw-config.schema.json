@@ -793,13 +793,73 @@
       "type": "object"
     },
     "og": {
-      "additionalProperties": true,
-      "description": "S-09: on-demand OG-image endpoint (GET /_oxide/og). Off by default; opt in with og.enabled = true.",
+      "additionalProperties": false,
+      "description": "S-09: OG image endpoint (GET /_oxide/og) and static prerender. Off by default; opt in with og.enabled = true.",
       "properties": {
+        "accentColor": {
+          "default": "#1D4ED8",
+          "description": "Accent color for UI elements (rule, button, links).",
+          "type": "string"
+        },
+        "background": {
+          "default": "#F8FAFC",
+          "description": "Card background color.",
+          "type": "string"
+        },
+        "brandName": {
+          "description": "Optional brand name / eyebrow badge shown at top of card.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "enabled": {
           "default": false,
-          "description": "S-09: opt in to the OG-image endpoint (`GET /_oxide/og`; off by default).",
+          "description": "Enable the OG image endpoint and/or static prerender.",
           "type": "boolean"
+        },
+        "fontPaths": {
+          "default": [],
+          "description": "Font file paths relative to project root (.ttf, .otf, .woff, .woff2). If empty, auto-discovers public/fonts/ and fonts/.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "foreground": {
+          "default": "#0F172A",
+          "description": "Card foreground/text color.",
+          "type": "string"
+        },
+        "format": {
+          "default": "png",
+          "description": "Output format.",
+          "enum": [
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        "height": {
+          "default": 630,
+          "description": "Output image height.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "jsxComponent": {
+          "description": "Path to a TSX/JSX file exporting a default React component for custom OG cards. Receives { title, description, brand, locale, path, width, height, config }. Takes precedence over templateHtml when useJsx is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jsxFontPaths": {
+          "default": [],
+          "description": "Additional font file paths specific to the JSX component. Merged with fontPaths and auto-discovery.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "rateLimit": {
           "additionalProperties": false,
@@ -807,18 +867,48 @@
           "properties": {
             "max": {
               "default": 10,
-              "description": "A3: the images per window per peer before the bucket refills.",
+              "description": "The images per window per peer before the bucket refills.",
               "minimum": 0,
               "type": "integer"
             },
             "windowSecs": {
               "default": 60,
-              "description": "A3: the rate-limit window length in seconds.",
+              "description": "The rate-limit window length in seconds.",
               "minimum": 0,
               "type": "integer"
             }
           },
           "type": "object"
+        },
+        "staticPrerender": {
+          "default": true,
+          "description": "Pre-generate OG images at build time for all prerendered routes. Rewrites og:image meta tags in emitted HTML. Essential for static adapter deployments.",
+          "type": "boolean"
+        },
+        "tailwindConfig": {
+          "description": "Optional Tailwind config path for custom theme (e.g., \"tailwind.config.js\"). If set, Tailwind classes in JSX are compiled via the user's config.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "templateHtml": {
+          "description": "Optional HTML/CSS template with {{title}}, {{description}}, {{brand}}, {{locale}}, {{path}} variables. Rendered via takumi::from_html for full Flexbox/Grid layout.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "useJsx": {
+          "default": false,
+          "description": "Whether to use the JSX component (defaults to true if jsxComponent is set).",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1200,
+          "description": "Output image width.",
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "type": "object"

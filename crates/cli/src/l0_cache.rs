@@ -39,8 +39,7 @@ pub const NONCE_SENTINEL: &str = "__OXIDE_L0_NONCE__";
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The unix-seconds clock the conditional seam's `Date` header rides
@@ -48,8 +47,7 @@ fn now_ms() -> u64 {
 pub(crate) fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// The L0 layer: a cache handler plus the per-build key salt and default policy.
@@ -102,7 +100,7 @@ impl L0Cache {
     /// or a stale entry (stale-serving is a follow-up).
     /// Look up a cached response. PERF-04: returns a fresh hit, or a **stale**
     /// hit within the SWR window (the caller serves it and revalidates in the
-    /// background). Past the SWR window the entry is a miss. The ETag is
+    /// background). Past the SWR window the entry is a miss. The `ETag` is
     /// surfaced so the caller can answer a conditional request with 304.
     pub async fn get(&self, route: &str, params: &str, vary: &str) -> Option<CachedResponse> {
         let key = self.key(route, params, vary);
@@ -150,7 +148,7 @@ impl L0Cache {
         Some(CachedResponse { entry, stale: true })
     }
 
-    /// PERF-L0 (readiness): an envelope entry stores a seg_count of 0 for a
+    /// PERF-L0 (readiness): an envelope entry stores a `seg_count` of 0 for a
     /// body WITHOUT sentinels only when it went through `encode_segments`,
     /// which returns None for plain bodies — so a 0 count cannot occur.
     /// Belt and braces: treat a 0 count as corrupt and skip the entry.
@@ -190,6 +188,7 @@ impl L0Cache {
     /// never enter the stored entry — a hit re-serves the body with the
     /// live request's nonce, and a cookie belongs to the response that
     /// produced it.
+    #[must_use]
     pub fn make_entry(
         &self,
         status: u16,
@@ -262,11 +261,13 @@ impl L0Cache {
     /// PERF-04: the canonical L0 key for a (route, params, vary) triple — the
     /// single-flight key must match it exactly.
     #[cfg(test)]
+    #[must_use]
     pub fn key_of(&self, route: &str, params: &str, vary: &str) -> String {
         self.key(route, params, vary)
     }
 
     /// PERF-04: the build id this cache scopes keys to.
+    #[must_use]
     pub fn build_id(&self) -> &str {
         &self.build_id
     }
@@ -291,6 +292,7 @@ impl L0Cache {
 
     /// PERF-04: build the canonical L0 key without an `L0Cache` instance
     /// (the dispatch needs the single-flight key before it has the cache).
+    #[must_use]
     pub fn key_for(route: &str, params: &str, vary: &str, build_id: &str) -> String {
         // V2-B05: the same `KeyStr` hash form as [`Self::key`] — the
         // single-flight key, the PPR shell key and the seed manifest keys all
@@ -328,11 +330,13 @@ pub struct CachedResponse {
 }
 
 impl CachedResponse {
+    #[must_use]
     pub fn status(&self) -> u16 {
         self.entry.status
     }
     /// Response headers with the CSP header removed (the live request's CSP is
     /// applied per request).
+    #[must_use]
     pub fn headers(&self) -> Vec<(String, String)> {
         self.entry
             .headers
@@ -341,7 +345,8 @@ impl CachedResponse {
             .cloned()
             .collect()
     }
-    /// PERF-04: the stored ETag, for a conditional-request 304.
+    /// PERF-04: the stored `ETag`, for a conditional-request 304.
+    #[must_use]
     pub fn etag(&self) -> &str {
         &self.entry.etag
     }
@@ -363,6 +368,7 @@ impl CachedResponse {
     /// consumes only the 304 arm. `now_secs` is unix seconds (the `Date`
     /// header's value), passed in so the decision stays deterministic for
     /// tests.
+    #[must_use]
     pub fn serve_conditional(
         &self,
         req_headers: &[(String, String)],
@@ -375,6 +381,7 @@ impl CachedResponse {
     /// single allocation (zero allocations when no sentinel is present).
     /// Understands BOTH plain sentineled bodies and the segment-compressed
     /// envelope ([`encode_segments`]).
+    #[must_use]
     pub fn materialize(&self, nonce: &str) -> bytes::Bytes {
         materialize_entry_body(&self.entry, nonce)
     }
@@ -387,6 +394,7 @@ impl CachedResponse {
     /// of the page body, no decompress, no extra body copy. Returns `None`
     /// when the entry is not an envelope (caller falls back to
     /// [`Self::materialize`] + pipeline compression).
+    #[must_use]
     pub fn materialize_compressed(&self, nonce: &str, enc: &str) -> Option<bytes::Bytes> {
         let body = &self.entry.body;
         if body.len() < L0_ENV_MAGIC.len() + 2 || &body[..L0_ENV_MAGIC.len()] != L0_ENV_MAGIC {
@@ -420,11 +428,11 @@ impl CachedResponse {
                 return None;
             }
             records.push((raw, cur, len));
-            if !raw {
+            if raw {
+                cur += len;
+            } else {
                 // compressed records carry a trailing u32 decompressed length
                 cur += len + 4;
-            } else {
-                cur += len;
             }
         }
         let nonce_member = compress_small(nonce.as_bytes(), enc_id)?;
@@ -449,6 +457,7 @@ impl CachedResponse {
     /// True when the body still carries the sentinel (i.e. it was stored with
     /// a substitutable nonce).
     #[cfg(test)]
+    #[must_use]
     pub fn has_sentinel(&self) -> bool {
         match decode_envelope_segments(&self.entry.body) {
             Some(_) => seg_count_of(&self.entry.body) > 1,
@@ -481,7 +490,7 @@ fn seg_count_of(stored: &[u8]) -> usize {
     ) as usize
 }
 
-/// Decode an envelope into (enc_id, Vec<Vec<u8>> plain segments). `None` for
+/// Decode an envelope into (`enc_id`, Vec<Vec<u8>> plain segments). `None` for
 /// a plain (non-envelope) body.
 fn decode_envelope_segments(stored: &[u8]) -> Option<Vec<Vec<u8>>> {
     if stored.len() < L0_ENV_MAGIC.len() + 5 || &stored[..L0_ENV_MAGIC.len()] != L0_ENV_MAGIC {
@@ -613,17 +622,22 @@ pub fn encode_segments(body: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len() / 2 + 16);
     out.extend_from_slice(L0_ENV_MAGIC);
     out.push(enc_id);
-    out.extend_from_slice(&(segments.len() as u32).to_be_bytes());
+    out.extend_from_slice(
+        &u32::try_from(segments.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
     for seg in &segments {
-        match compress_segment(seg, enc_id) {
-            Some(c) => {
-                out.extend_from_slice(&(c.len() as u32).to_be_bytes());
-                out.extend_from_slice(&c);
-                out.extend_from_slice(&(seg.len() as u32).to_be_bytes());
-            }
+        if let Some(c) = compress_segment(seg, enc_id) {
+            out.extend_from_slice(&u32::try_from(c.len()).unwrap_or(u32::MAX).to_be_bytes());
+            out.extend_from_slice(&c);
+            out.extend_from_slice(&u32::try_from(seg.len()).unwrap_or(u32::MAX).to_be_bytes());
+        } else {
             // Incompressible segment (should not happen for HTML): store raw.
-            None => {
-                out.extend_from_slice(&((seg.len() as u32) | 0x8000_0000).to_be_bytes());
+            {
+                out.extend_from_slice(
+                    &(u32::try_from(seg.len()).unwrap_or(u32::MAX) | 0x8000_0000).to_be_bytes(),
+                );
                 out.extend_from_slice(seg);
             }
         }
@@ -660,8 +674,7 @@ pub fn vary_of(headers: &[(String, String)], vary_headers: &[String]) -> String 
         let raw = headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(&lower))
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("");
+            .map_or("", |(_, v)| v.as_str());
         let value = if lower == "accept-language" {
             // Primary language tag: the first comma-separated entry, stripped
             // of its q-weight, lowercased.
@@ -698,7 +711,7 @@ pub fn vary_of(headers: &[(String, String)], vary_headers: &[String]) -> String 
 
 /// True when a route's inferred/explicit mode is safe to cache at L0.
 pub fn mode_is_cacheable(mode: Option<&str>) -> bool {
-    matches!(mode, Some("static") | Some("isr"))
+    matches!(mode, Some("static" | "isr"))
 }
 
 #[cfg(test)]
@@ -863,7 +876,7 @@ mod tests {
         };
         for nonce in ["abc", "$1\\x[", "n\u{00e9}"] {
             for body in [
-                "".to_string(),
+                String::new(),
                 "plain".to_string(),
                 format!("a{NONCE_SENTINEL}b"),
                 format!("{NONCE_SENTINEL}{NONCE_SENTINEL}"),
@@ -998,10 +1011,13 @@ mod tests {
             .canonical()
             .to_string()
         };
-        let past = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64
+        let past = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX)
             - 10_000;
         tier.set(
             &key,
@@ -1063,10 +1079,13 @@ mod tests {
         }
         .canonical()
         .to_string();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
+        let now = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX);
         // Stored 5 s ago, TTL 1 s, SWR 3600 s → stale but servable.
         tier.set(
             &key,
@@ -1115,7 +1134,7 @@ mod tests {
         assert!(c.get("r", "", "").await.is_none(), "expired");
     }
 
-    /// PERF-04: a fresh put exposes a non-empty ETag for a 304.
+    /// PERF-04: a fresh put exposes a non-empty `ETag` for a 304.
     #[tokio::test]
     async fn fresh_hit_exposes_etag() {
         let c = cache(60);
@@ -1268,10 +1287,13 @@ mod tests {
                 headers: vec![],
                 tags: vec!["path:/worker".into()],
                 policy: oxide_fw_cache::Policy::default(),
-                stored_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as u64,
+                stored_at: u64::try_from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis(),
+                )
+                .unwrap_or(u64::MAX),
                 etag: String::new(),
             },
         )

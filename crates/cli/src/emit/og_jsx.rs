@@ -301,7 +301,7 @@ async fn process_route_jsx(
     )
 }
 
-/// Merge font paths from og.font_paths, og.jsx_font_paths, and auto-discovery.
+/// Merge font paths from `og.font_paths`, `og.jsx_font_paths`, and auto-discovery.
 #[allow(dead_code)]
 fn merge_font_paths(cfg: &OxideConfig) -> Vec<String> {
     let mut paths = Vec::new();

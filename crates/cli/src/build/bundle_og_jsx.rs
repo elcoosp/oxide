@@ -3,7 +3,7 @@
 //! Uses Rolldown to bundle a single TSX/JSX file into a standalone ESM module
 //! that can be evaluated in a Node.js worker to render the component to HTML.
 
-use crate::*;
+use crate::persist_diagnostics;
 use oxide_fw_bundler::{BundleEnv, BundleOptions, Bundler, ChunkKind, RolldownBundler};
 use oxide_fw_config::OxideConfig;
 use std::path::{Path, PathBuf};
@@ -205,14 +205,14 @@ console.log("__OXIDE_OG_HTML_END__");
         .current_dir(rootp)
         .output()
         .await
-        .map_err(|e| anyhow::anyhow!("Failed to execute Node.js: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Failed to execute Node.js: {e}"))?;
 
     let _ = std::fs::remove_file(&wrapper_path);
     let _ = std::fs::remove_file(&bundle_path);
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("Node.js execution failed: {}", stderr);
+        anyhow::bail!("Node.js execution failed: {stderr}");
     }
 
     // Extract HTML from output
@@ -228,10 +228,7 @@ console.log("__OXIDE_OG_HTML_END__");
         }
     }
 
-    anyhow::bail!(
-        "Failed to extract HTML from JSX evaluation output: {}",
-        stdout
-    );
+    anyhow::bail!("Failed to extract HTML from JSX evaluation output: {stdout}");
 }
 
 /// Compute a cache key for the OG JSX bundle that includes the source hash.

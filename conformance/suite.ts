@@ -337,11 +337,11 @@ export const V01_CHECKS: readonly CheckEntry[] = [
       const ctx = {
         route: atlas.head.route, url: atlas.head.url, params: atlas.head.params,
         data: { title: 'Head Test', description: 'Head route description' },
-        locals: { 'oxide:head': { meta: [{ name: 'x-atlas', content: 'ctx-locals' }], link: [], style: [], script: [] } },
+        locals: { 'oxide:head': { titleTemplate: '%s · Atlas', meta: [{ name: 'x-atlas', content: 'ctx-locals' }], link: [], style: [], script: [] } },
       }
       const tags = adapter.head(ctx)
       assert(tags.title === 'Head Test', 'title from data')
-      assert(tags.titleTemplate === '%s · Atlas', 'titleTemplate in the model')
+      assert(tags.titleTemplate === '%s · Atlas', 'titleTemplate in the model (route-supplied via ctx.locals; adapters invent none)')
       assert(tags.meta.some((m) => m.content === 'ctx-locals'), 'route head tags via ctx.locals merged')
       assert(Array.isArray(tags.link) && Array.isArray(tags.style) && Array.isArray(tags.script), 'neutral model arrays')
       return 'neutral model ok'

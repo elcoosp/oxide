@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{OxideConfig, OxideError, Path, PathBuf, Writer, copy_tree, tailwind};
 
 /// §15.1 kind 2: load the WASM component plugin the config declares, if
 /// any, and wrap its `transform` hook as a closure the bundler can call.
@@ -41,7 +41,7 @@ pub(crate) fn confine_plugin_path(root: &Path, rel: &str, allow_absolute: bool) 
 pub(crate) fn plugins_allow_absolute(cfg: &OxideConfig) -> bool {
     cfg.plugins.iter().any(|p| {
         p.get("allowAbsolutePaths")
-            .and_then(|v| v.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
     })
 }
@@ -64,7 +64,7 @@ pub(crate) fn plugins_allow_absolute(cfg: &OxideConfig) -> bool {
 /// target) so the bundler does not depend on `oxide-fw-assets`.
 pub(crate) fn build_css_transform_hook(
     cfg: &OxideConfig,
-    tailwind: Option<std::sync::Arc<tailwind::TailwindOutput>>,
+    tailwind: Option<&std::sync::Arc<tailwind::TailwindOutput>>,
 ) -> oxide_fw_bundler::CssTransformHook {
     use oxide_fw_assets::{CssBackend as _, CssInput, CssKind, LightningCssBackend};
 
@@ -248,7 +248,7 @@ pub(crate) fn build_js_plugin_hook(
                             if need_load {
                                 let load = oxide_fw_jshost::CallInput {
                                     payload: serde_json::json!({ "path": path }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:load:{path}"),
                                     route: None,
@@ -266,7 +266,7 @@ pub(crate) fn build_js_plugin_hook(
                                     "hook": "transform",
                                     "args": { "code": code, "id": id },
                                 }),
-                                headers: Default::default(),
+                                headers: std::collections::BTreeMap::default(),
                                 has_body: false,
                                 request_id: format!("plugin:call:{path}:transform"),
                                 route: None,
@@ -351,16 +351,15 @@ fn wasm_plugin_manifest_from_entry(p: &serde_json::Value) -> oxide_fw_plugin::Wa
         capabilities: p
             .get("capabilities")
             .and_then(|v| v.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|v| v.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         hooks: p
             .get("hooks")
             .and_then(|v| v.as_array())
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .filter_map(|v| v.as_str())
                     .filter_map(|s| match s {
@@ -370,8 +369,7 @@ fn wasm_plugin_manifest_from_entry(p: &serde_json::Value) -> oxide_fw_plugin::Wa
                         _ => None,
                     })
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
     }
 }
 
@@ -433,7 +431,7 @@ pub(crate) fn build_transform_hook(
         // Only a plugin that declares *and* exports `transform` gets a hook.
         let has_transform = plugin
             .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .available_hooks()
             .contains(&oxide_fw_plugin::Hook::Transform);
         if !has_transform {
@@ -444,7 +442,9 @@ pub(crate) fn build_transform_hook(
                 // `call_string_hook` takes `&mut self` (the store is stateful);
                 // a `Mutex` makes the closure `Sync`. Plugin transforms are not
                 // hot enough for the lock to matter.
-                let mut guard = plugin.lock().unwrap_or_else(|p| p.into_inner());
+                let mut guard = plugin
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 guard.call_string_hook(&oxide_fw_plugin::Hook::Transform, source)
             },
         ));
@@ -467,6 +467,7 @@ pub(crate) fn build_transform_hook(
 /// The hooks are sync closures over the stateful stores (`Mutex`, the
 /// transform wire's shape); plugins are not hot enough for the lock to
 /// matter and the bundler owns the only reference.
+#[must_use]
 pub fn build_wasm_load_resolve_hooks(
     root: &Path,
     cfg: &OxideConfig,
@@ -480,7 +481,7 @@ pub fn build_wasm_load_resolve_hooks(
         .filter(|l| {
             l.plugin
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .available_hooks()
                 .contains(&oxide_fw_plugin::Hook::ResolveId)
         })
@@ -491,7 +492,7 @@ pub fn build_wasm_load_resolve_hooks(
         .filter(|l| {
             l.plugin
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .available_hooks()
                 .contains(&oxide_fw_plugin::Hook::Load)
         })
@@ -501,7 +502,9 @@ pub fn build_wasm_load_resolve_hooks(
     let resolve = (!resolvers.is_empty()).then(|| {
         oxide_fw_bundler::ResolveHook::new(move |specifier: &str, from: &str| {
             for plugin in &resolvers {
-                let mut guard = plugin.lock().unwrap_or_else(|p| p.into_inner());
+                let mut guard = plugin
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(id) = guard.call_resolve_hook(specifier, from)? {
                     return Ok(Some(std::path::PathBuf::from(id)));
                 }
@@ -513,7 +516,9 @@ pub fn build_wasm_load_resolve_hooks(
     let load = (!loaders.is_empty()).then(|| {
         oxide_fw_bundler::LoadHook::new(move |id: &str| {
             for plugin in &loaders {
-                let mut guard = plugin.lock().unwrap_or_else(|p| p.into_inner());
+                let mut guard = plugin
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(source) = guard.call_load_hook(id)? {
                     return Ok(Some(source));
                 }
@@ -647,7 +652,7 @@ pub(crate) fn build_js_plugin_resolve_hook(
                                 if need_load {
                                     let load = oxide_fw_jshost::CallInput {
                                         payload: serde_json::json!({ "path": path }),
-                                        headers: Default::default(),
+                                        headers: std::collections::BTreeMap::default(),
                                         has_body: false,
                                         request_id: format!("plugin:load:{path}"),
                                         route: None,
@@ -665,7 +670,7 @@ pub(crate) fn build_js_plugin_resolve_hook(
                                         "hook": "resolveId",
                                         "args": { "specifier": specifier, "from": from },
                                     }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:call:{path}:resolveId"),
                                     route: None,
@@ -756,7 +761,7 @@ pub(crate) fn build_js_plugin_load_hook(
                             if need_load {
                                 let load = oxide_fw_jshost::CallInput {
                                     payload: serde_json::json!({ "path": path }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:load:{path}"),
                                     route: None,
@@ -774,7 +779,7 @@ pub(crate) fn build_js_plugin_load_hook(
                                     "hook": "load",
                                     "args": { "id": id },
                                 }),
-                                headers: Default::default(),
+                                headers: std::collections::BTreeMap::default(),
                                 has_body: false,
                                 request_id: format!("plugin:call:{path}:load"),
                                 route: None,
@@ -836,8 +841,7 @@ pub(crate) fn collect_plugin_options(
         let name = p
             .get("name")
             .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("plugin#{idx}"));
+            .map_or_else(|| format!("plugin#{idx}"), str::to_string);
         // Hash the whole config entry — every field the author put in the
         // object is an option the plugin received.
         let canonical = serde_json::to_vec(p).unwrap_or_default();
@@ -898,7 +902,7 @@ pub(crate) fn build_js_plugin_render_chunk_hook(
                                 if need_load {
                                     let req = oxide_fw_jshost::CallInput {
                                         payload: serde_json::json!({ "path": path }),
-                                        headers: Default::default(),
+                                        headers: std::collections::BTreeMap::default(),
                                         has_body: false,
                                         request_id: format!("plugin:load:{path}"),
                                         route: None,
@@ -916,7 +920,7 @@ pub(crate) fn build_js_plugin_render_chunk_hook(
                                         "hook": "renderChunk",
                                         "args": { "file": file, "code": code },
                                     }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:call:{path}:renderChunk"),
                                     route: None,
@@ -1006,7 +1010,7 @@ pub(crate) fn build_js_plugin_generate_bundle_hook(
                             if need_load {
                                 let req = oxide_fw_jshost::CallInput {
                                     payload: serde_json::json!({ "path": path }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:load:{path}"),
                                     route: None,
@@ -1025,7 +1029,7 @@ pub(crate) fn build_js_plugin_generate_bundle_hook(
                                     "hook": "generateBundle",
                                     "args": { "files": list },
                                 }),
-                                headers: Default::default(),
+                                headers: std::collections::BTreeMap::default(),
                                 has_body: false,
                                 request_id: format!("plugin:call:{path}:generateBundle"),
                                 route: None,
@@ -1115,7 +1119,7 @@ pub(crate) fn build_js_plugin_transform_html_hook(
                                 if need_load {
                                     let req = oxide_fw_jshost::CallInput {
                                         payload: serde_json::json!({ "path": path }),
-                                        headers: Default::default(),
+                                        headers: std::collections::BTreeMap::default(),
                                         has_body: false,
                                         request_id: format!("plugin:load:{path}"),
                                         route: None,
@@ -1133,7 +1137,7 @@ pub(crate) fn build_js_plugin_transform_html_hook(
                                         "hook": "transformHtml",
                                         "args": { "route": route_id, "html": doc },
                                     }),
-                                    headers: Default::default(),
+                                    headers: std::collections::BTreeMap::default(),
                                     has_body: false,
                                     request_id: format!("plugin:call:{path}:transformHtml"),
                                     route: None,
@@ -1229,7 +1233,7 @@ pub(crate) async fn call_js_plugin_hook(
     for path in &plugins {
         let load = oxide_fw_jshost::CallInput {
             payload: serde_json::json!({ "path": path }),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("plugin:load:{path}"),
             route: None,
@@ -1247,7 +1251,7 @@ pub(crate) async fn call_js_plugin_hook(
                 "hook": hook_name,
                 "args": args,
             }),
-            headers: Default::default(),
+            headers: std::collections::BTreeMap::default(),
             has_body: false,
             request_id: format!("plugin:call:{path}:{hook_name}"),
             route: None,
@@ -1400,12 +1404,12 @@ pub(crate) async fn resolve_cache_handler_via_plugin(
     cfg: &OxideConfig,
     w: Writer<'_>,
 ) -> anyhow::Result<Option<oxide_fw_config::CacheHandlerConfig>> {
+    use oxide_fw_jshost::JsHost as _;
     if collect_plugin_paths_for_hook(root, cfg, "cacheHandler").is_empty() {
         return Ok(None);
     }
     // The hook runs on the tooling pool — which is built without a cache
     // handler, since choosing it is the whole point.
-    use oxide_fw_jshost::JsHost as _;
     let host = oxide_fw_jshost::NodeHost::new(oxide_fw_jshost::NodeHost::worker_script_default());
     let Some(pool) = host
         .tooling_pool(oxide_fw_jshost::PoolConfig::default())
@@ -1539,6 +1543,7 @@ fn cache_handler_from_hook_result(
 /// JSON-LD); this covers the four fields a plugin contributes — meta, link,
 /// style, script — which is what the placeholder document can carry.
 pub(crate) fn neutral_head_to_html(head: &serde_json::Value) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
     let Some(obj) = head.as_object() else {
         return out;
@@ -1546,7 +1551,7 @@ pub(crate) fn neutral_head_to_html(head: &serde_json::Value) -> String {
     // `title` is a scalar, not an array — a route's `meta` sets it and it
     // belongs first in the head.
     if let Some(t) = obj.get("title").and_then(|v| v.as_str()) {
-        out.push_str(&format!("<title>{}</title>", html_escape(t)));
+        let _ = write!(out, "<title>{}</title>", html_escape(t));
     }
     for field in ["meta", "link", "style", "script"] {
         let Some(arr) = obj.get(field).and_then(|v| v.as_array()) else {
@@ -1557,7 +1562,7 @@ pub(crate) fn neutral_head_to_html(head: &serde_json::Value) -> String {
                 // A bare string: treat as the element's text content.
                 if let Some(text) = entry.as_str() {
                     let tag = if field == "style" { "style" } else { "script" };
-                    out.push_str(&format!("<{tag}>{}</{tag}>", html_escape(text)));
+                    let _ = write!(out, "<{tag}>{}</{tag}>", html_escape(text));
                 }
                 continue;
             };
@@ -1586,12 +1591,12 @@ pub(crate) fn neutral_head_to_html(head: &serde_json::Value) -> String {
                     continue;
                 }
                 if let Some(v) = attrs.get(k).and_then(|v| v.as_str()) {
-                    tag_out.push_str(&format!(" {}=\"{}\"", k, html_escape(v)));
+                    let _ = write!(tag_out, " {}=\"{}\"", k, html_escape(v));
                 }
             }
             match body {
                 Some(b) if matches!(tag, "style" | "script") => {
-                    tag_out.push_str(&format!(">{}</{tag}>", html_escape(b)));
+                    let _ = write!(tag_out, ">{}</{tag}>", html_escape(b));
                 }
                 _ => tag_out.push('>'),
             }
@@ -1605,12 +1610,12 @@ pub(crate) fn neutral_head_to_html(head: &serde_json::Value) -> String {
         for entry in arr {
             let body = entry
                 .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| entry.to_string());
-            out.push_str(&format!(
+                .map_or_else(|| entry.to_string(), str::to_string);
+            let _ = write!(
+                out,
                 "<script type=\"application/ld+json\">{}</script>",
                 html_escape(&body)
-            ));
+            );
         }
     }
     out
@@ -1632,10 +1637,10 @@ pub(crate) fn html_escape(s: &str) -> String {
 /// already return the structured shape pass through unchanged; a flat object
 /// is lifted field-by-field so richer fields are not silently dropped.
 pub(crate) fn normalize_route_meta(meta: serde_json::Value) -> serde_json::Value {
+    const NEUTRAL: [&str; 5] = ["meta", "link", "style", "script", "jsonLd"];
     let Some(obj) = meta.as_object() else {
         return meta;
     };
-    const NEUTRAL: [&str; 5] = ["meta", "link", "style", "script", "jsonLd"];
     if NEUTRAL.iter().any(|k| obj.contains_key(*k)) {
         return meta;
     }
@@ -1643,11 +1648,8 @@ pub(crate) fn normalize_route_meta(meta: serde_json::Value) -> serde_json::Value
     let mut metas: Vec<serde_json::Value> = Vec::new();
     let mut links: Vec<serde_json::Value> = Vec::new();
     let mut json_ld: Vec<serde_json::Value> = Vec::new();
-    let stringify = |v: &serde_json::Value| {
-        v.as_str()
-            .map(str::to_string)
-            .unwrap_or_else(|| v.to_string())
-    };
+    let stringify =
+        |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
     for (k, v) in obj {
         match k.as_str() {
             "title" | "titleTemplate" | "base" => {
@@ -1703,7 +1705,7 @@ pub(crate) fn normalize_route_meta(meta: serde_json::Value) -> serde_json::Value
 /// author's value. `title` is inner-wins.
 pub(crate) fn merge_neutral_head(
     outer: serde_json::Value,
-    inner: serde_json::Value,
+    inner: &serde_json::Value,
 ) -> serde_json::Value {
     let mut out = match outer {
         serde_json::Value::Object(o) => o,

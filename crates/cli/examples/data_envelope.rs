@@ -29,7 +29,7 @@ struct FixtureLoader {
 
 #[async_trait::async_trait]
 impl LoaderRunner for FixtureLoader {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "envelope-fixture"
     }
     async fn run(&self, _input: LoaderRunInput) -> oxide_fw_server::Result<LoaderOutput> {
@@ -47,7 +47,7 @@ fn data_request() -> OxideRequest {
         method: "GET".into(),
         url: "/__data?route=%2Fblog".into(),
         headers: Arc::new(Vec::new()),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: bytes::Bytes::new(),
         request_id: "example-envelope".into(),
         trace: None,
@@ -62,8 +62,7 @@ fn describe(label: &str, resp: &oxide_fw_server::OxideResponse) {
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("<none>");
+        .map_or("<none>", |(_, v)| v.as_str());
     println!(
         "{label}: status {} content-type {content_type}",
         resp.status
@@ -76,8 +75,7 @@ fn describe(label: &str, resp: &oxide_fw_server::OxideResponse) {
             .get("data")
             .and_then(|d| d.get("blob"))
             .and_then(|v| v.as_str())
-            .map(str::len)
-            .unwrap_or(0);
+            .map_or(0, str::len);
         println!(
             "  route {:} — the loader's {blob}-byte blob survives the round trip",
             json["route"]

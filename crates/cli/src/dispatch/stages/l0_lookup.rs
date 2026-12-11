@@ -1,12 +1,12 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_l0_lookup — the §11.1 L0 cache-hit arm + PERF-04 single
+//! `stage_l0_lookup` — the §11.1 L0 cache-hit arm + PERF-04 single
 //! /// flight (the sketch's `stage_l0_lookup`): the F12 stale-ceiling
 //! /// lookup, 304 handling, P-05 stale-while-revalidate, the compressed
 //! /// materialization and the follower coalescing.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx, l0_cache};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
@@ -141,7 +141,7 @@ pub(crate) async fn stage_l0_lookup(d: &DispatchDeps, cx: &mut RequestCtx) -> Fl
         // after; the entry is the shared `Arc<Entry>` the P-03 seam
         // serves, so the stored pair is the only source and the
         // response's own clone is the one it keeps.
-        for (k, v) in hit.entry.headers.iter() {
+        for (k, v) in &hit.entry.headers {
             resp = resp.with_header(k, v.clone());
         }
         if let Some(enc) = &encoding {
@@ -206,10 +206,7 @@ pub(crate) async fn stage_l0_lookup(d: &DispatchDeps, cx: &mut RequestCtx) -> Fl
     let mut flight_owner: Option<oxide_fw_cache::FlightOwnerGuard> = None;
     if l0_eligible && l0.is_some() {
         use oxide_fw_cache::FlightSlot;
-        match oxide_fw_cache::SingleFlight::new()
-            .acquire(&flight_map, flight_key)
-            .await
-        {
+        match oxide_fw_cache::SingleFlight::new().acquire(&flight_map, flight_key) {
             FlightSlot::Follower(mut rx) => {
                 if let Ok(Ok(entry)) =
                     tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await
@@ -237,7 +234,7 @@ pub(crate) async fn stage_l0_lookup(d: &DispatchDeps, cx: &mut RequestCtx) -> Fl
                     std::sync::Arc::clone(&flight_map),
                     flight_key.clone(),
                     tx,
-                ))
+                ));
             }
         }
     }

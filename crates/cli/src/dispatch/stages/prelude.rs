@@ -1,13 +1,13 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_prelude — the sync request prelude (spec WP-A01 phase 3,
+//! `stage_prelude` — the sync request prelude (spec WP-A01 phase 3,
 //! /// the sketch's `stage_prelude` + its dev intercepts): per-request tree
 //! /// load, boot-id read, rewrite-hop guard, the ESM dev intercept, the pool
 //! /// gauge refresh, the §13.5 proxy arm, the F05 live endpoint, the F07
 //! /// stream-reattach route. Every arm short-circuits through `Flow`.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
@@ -40,8 +40,7 @@ pub(crate) async fn stage_prelude(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
     // internal `rewrite_hops` field, never a client-supplied header — a
     // client cannot pre-set it to exhaust the rewrite budget. Inbound
     // `x-oxide-rewrite-hop` headers are stripped at `from_hyper_request`.
-    let rewrite_hop: u32 = req.rewrite_hops as u32;
-    let _is_rewritten = rewrite_hop > 0;
+    let rewrite_hop: u32 = u32::from(req.rewrite_hops);
     if rewrite_hop > 8 {
         return Flow::Respond(oxide_fw_server::OxideResponse::html(
             508,
@@ -86,8 +85,7 @@ pub(crate) async fn stage_prelude(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
             std::sync::atomic::AtomicU64::new(0);
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let last = POOL_GAUGE_LAST_MS.load(std::sync::atomic::Ordering::Relaxed);
         if now_ms.saturating_sub(last) >= POOL_GAUGE_INTERVAL_MS
             && POOL_GAUGE_LAST_MS
@@ -161,7 +159,7 @@ pub(crate) async fn stage_prelude(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
                 "live: cross-origin connections are refused",
             ));
         }
-        let query = req.url.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let query = req.url.split_once('?').map_or("", |(_, q)| q);
         let Some(parsed) = oxide_fw_server::live::parse_live_query(query) else {
             return Flow::Respond(not_accepted(400, "live: missing route parameter"));
         };
@@ -190,7 +188,10 @@ pub(crate) async fn stage_prelude(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
             Some(a) => oxide_fw_router::MatchedView::archived(a, p),
             None => oxide_fw_router::MatchedView::live(&tree, p),
         });
-        if !matched.as_ref().is_some_and(|m| m.is_live_route()) {
+        if !matched
+            .as_ref()
+            .is_some_and(oxide_fw_router::MatchedView::is_live_route)
+        {
             return Flow::Respond(not_accepted(404, "live: no live route at that path"));
         }
         // The header snapshot the rerun replays (cookies included; the
@@ -240,8 +241,7 @@ pub(crate) async fn stage_prelude(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
         // pin or a well-behaved client needs.
         let peer_key = req
             .peer
-            .map(|p| p.to_string())
-            .unwrap_or_else(|| "stream-synthetic".to_string());
+            .map_or_else(|| "stream-synthetic".to_string(), |p| p.to_string());
         if !sw.limiter.allow(
             &format!("stream-reattach:{peer_key}"),
             crate::serve::streams::REATTACH_RATE_MAX,

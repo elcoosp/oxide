@@ -1,17 +1,19 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_route — per-route input precompute + the F10 generation
+//! `stage_route` — per-route input precompute + the F10 generation
 //! /// routing + the F12 brownout decision + the §11 L0 keying (the hot-path
 //! /// hoists B03 targets): loader inputs, endpoint module path, middleware
 //! /// chain paths, request nonce, not-found/error boundaries, layout chains,
 //! /// action eligibility, the recording capture and the single-flight key.
 
-use crate::*;
+use crate::{
+    DispatchDeps, LayoutLoadSpec, LoaderInputs, RequestCtx, RoutedGenerationHandles, l0_cache,
+};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
-pub(crate) async fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
+pub(crate) fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     let req = &cx.req;
     let tree = &cx.tree;
     let matched = &cx.matched;
@@ -158,7 +160,7 @@ pub(crate) async fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     let answers = oxide_fw_dispatch::route_ctx::resolve_answers(
         route_ctx.as_deref(),
         cx.ctx_table.as_deref(),
-        &tree,
+        tree,
         route_id.as_deref(),
         &routes_root,
     );
@@ -245,7 +247,7 @@ pub(crate) async fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     // pipeline is the same one dispatch matched.
     let req_recording = record
         .as_ref()
-        .and_then(|c| crate::record_wire::RequestRecording::start(c, recordings, req_owned));
+        .map(|c| crate::record_wire::RequestRecording::start(c, recordings, req_owned));
     if let Some(rec) = req_recording.as_ref() {
         rec.set_route(route_id.as_deref().unwrap_or(""), &params);
     }

@@ -16,7 +16,9 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_millis() as u64
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 fn entry(body: &[u8], tags: &[&str], policy: Policy) -> Entry {
@@ -662,7 +664,7 @@ async fn single_flight_coalesces_five_concurrent_acquires() {
         let (b1, b2, map) = (barrier.clone(), barrier2.clone(), map.clone());
         tasks.push(tokio::spawn(async move {
             b1.wait().await;
-            let slot = SingleFlight::new().acquire(&map, "render:/x").await;
+            let slot = SingleFlight::new().acquire(&map, "render:/x");
             b2.wait().await; // all acquires done before anyone publishes
             slot
         }));
@@ -684,14 +686,12 @@ async fn single_flight_coalesces_five_concurrent_acquires() {
 
     // Owner publishes; every follower receives the owner's value.
     let winner = Arc::new(entry(b"winner-body", &[], Policy::default()));
-    let n = sf
-        .publish_and_cleanup(
-            &map,
-            "render:/x",
-            FlightSlot::Owner(owner_tx.unwrap()),
-            Some(winner.clone()),
-        )
-        .await;
+    let n = sf.publish_and_cleanup(
+        &map,
+        "render:/x",
+        FlightSlot::Owner(owner_tx.unwrap()),
+        Some(winner.clone()),
+    );
     assert_eq!(n, 4, "all four followers were reached");
     for mut f in followers {
         let got = f.recv().await.expect("follower receives owner value");
@@ -706,25 +706,21 @@ async fn single_flight_owner_cleanup_allows_next_owner() {
     let sf = SingleFlight::new();
     let map: dashmap::DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>> = dashmap::DashMap::new();
 
-    let first = sf.acquire(&map, "k").await;
+    let first = sf.acquire(&map, "k");
     assert!(matches!(first, FlightSlot::Owner(_)));
     // A second acquire while the owner is in flight coalesces.
-    assert!(matches!(
-        sf.acquire(&map, "k").await,
-        FlightSlot::Follower(_)
-    ));
+    assert!(matches!(sf.acquire(&map, "k"), FlightSlot::Follower(_)));
 
     // Owner fails: cleanup without publishing removes the entry.
     match first {
         FlightSlot::Owner(tx) => {
-            sf.publish_and_cleanup(&map, "k", FlightSlot::Owner(tx), None)
-                .await;
+            let _ = sf.publish_and_cleanup(&map, "k", FlightSlot::Owner(tx), None);
         }
-        _ => unreachable!(),
+        FlightSlot::Follower(_) => unreachable!(),
     }
     assert!(map.is_empty());
     // Next acquire is a fresh owner (nobody is stuck as follower).
-    assert!(matches!(sf.acquire(&map, "k").await, FlightSlot::Owner(_)));
+    assert!(matches!(sf.acquire(&map, "k"), FlightSlot::Owner(_)));
 }
 
 #[tokio::test]
@@ -732,16 +728,14 @@ async fn single_flight_publish_without_followers_is_fine() {
     use tokio::sync::broadcast;
     let sf = SingleFlight::new();
     let map: dashmap::DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>> = dashmap::DashMap::new();
-    let slot = sf.acquire(&map, "solo").await;
+    let slot = sf.acquire(&map, "solo");
     if let FlightSlot::Owner(tx) = slot {
-        let n = sf
-            .publish_and_cleanup(
-                &map,
-                "solo",
-                FlightSlot::Owner(tx),
-                Some(Arc::new(entry(b"v", &[], Policy::default()))),
-            )
-            .await;
+        let n = sf.publish_and_cleanup(
+            &map,
+            "solo",
+            FlightSlot::Owner(tx),
+            Some(Arc::new(entry(b"v", &[], Policy::default()))),
+        );
         assert_eq!(n, 0, "send with no followers fails silently");
     } else {
         panic!("first acquire must own");
@@ -930,10 +924,9 @@ async fn owner_drop_clears_entry_even_with_a_live_follower() {
     let map: Arc<Map> = Arc::new(dashmap::DashMap::new());
     let sf = SingleFlight::new();
 
-    let slot = sf.acquire(&map, "k").await;
-    let tx = match slot {
-        FlightSlot::Owner(tx) => tx,
-        _ => panic!("expected owner"),
+    let slot = sf.acquire(&map, "k");
+    let FlightSlot::Owner(tx) = slot else {
+        panic!("expected owner")
     };
     assert_eq!(map.len(), 1, "owner inserted");
 
@@ -958,10 +951,9 @@ async fn follower_drop_does_not_remove_the_owners_entry() {
     let map: Arc<Map> = Arc::new(dashmap::DashMap::new());
     let sf = SingleFlight::new();
 
-    let slot = sf.acquire(&map, "k").await;
-    let tx = match slot {
-        FlightSlot::Owner(tx) => tx,
-        _ => panic!("expected owner"),
+    let slot = sf.acquire(&map, "k");
+    let FlightSlot::Owner(tx) = slot else {
+        panic!("expected owner")
     };
     let _guard = FlightOwnerGuard::new(Arc::clone(&map), "k".to_string(), tx);
 
@@ -1090,7 +1082,10 @@ async fn retag_removes_stale_membership() {
 /// well under 250 ms in release builds (ignored in debug — opt-level 0 would
 /// make the assertion flaky for the wrong reason).
 #[tokio::test]
-#[cfg_attr(debug_assertions, ignore)]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "release-only perf pin: debug opt-level 0 makes the 250ms bound flaky"
+)]
 async fn tag_insert_scales() {
     let cache = TieredCache::new_memory();
     let start = std::time::Instant::now();

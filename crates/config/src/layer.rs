@@ -433,6 +433,18 @@ fn validate(value: &Value, framework_source: &str) -> Result<()> {
     if let Some(v) = map.get("security") {
         validate_security(v)?;
     }
+    validate_sections(map)?;
+    Ok(())
+}
+
+fn validate_sections(map: &serde_json::Map<String, Value>) -> Result<()> {
+    // The cache handler's own keys (incl. every shard's, recursively):
+    // an unknown key is the CFG-UNKNOWN-KEY class the top level uses,
+    // not a silently ignored serde field — a `shardz` typo must not
+    // quietly drop a plane from the sharded set.
+    if let Some(v) = map.get("cache") {
+        validate_cache_handler(v)?;
+    }
     // V2-F13: the prefetch knobs carry their own load-time bounds
     // (DSP-115) — a real boolean for `learned`, a fraction in 0.0..=1.0
     // for `minProbability` (the client threshold; outside the range the
@@ -558,6 +570,61 @@ fn dsp_110(msg: &str) -> OxideError {
             .into(),
     );
     OxideError(Box::new(d))
+}
+
+/// The keys each `cache.handler` backend speaks, by its `type` tag
+/// (the typed enum's fields, camelCase wire spellings included).
+fn cache_handler_keys(tag: Option<&str>) -> Option<&'static [&'static str]> {
+    match tag {
+        None | Some("memory" | "disk") => Some(&["type"]),
+        Some("redis" | "http") => Some(&["type", "url"]),
+        Some("s3") => Some(&["type", "bucket"]),
+        Some("sharded") => Some(&["type", "shards"]),
+        Some(_) => None,
+    }
+}
+
+fn validate_cache_handler_value(handler: &Value) -> Result<()> {
+    let Value::Object(map) = handler else {
+        return Ok(());
+    };
+    let tag = map.get("type").and_then(Value::as_str);
+    let Some(known) = cache_handler_keys(tag) else {
+        // An unknown backend tag is the typed parse's error to name.
+        return Ok(());
+    };
+    for key in map.keys() {
+        if !known.contains(&key.as_str()) {
+            let e = match closest_key(key, known) {
+                Some(s) => err(
+                    "CFG-UNKNOWN-KEY",
+                    format!("unknown cache handler key `{key}` — did you mean `{s}`?"),
+                ),
+                None => err(
+                    "CFG-UNKNOWN-KEY",
+                    format!("unknown cache handler key `{key}`"),
+                ),
+            };
+            return Err(OxideError(Box::new(e.0.with_fix(format!(
+                "rename `{key}` to a valid cache handler key (one of {known:?})"
+            )))));
+        }
+    }
+    if tag == Some("sharded")
+        && let Some(Value::Array(shards)) = map.get("shards")
+    {
+        for shard in shards {
+            validate_cache_handler_value(shard)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_cache_handler(cache: &Value) -> Result<()> {
+    if let Some(handler) = cache.get("handler") {
+        validate_cache_handler_value(handler)?;
+    }
+    Ok(())
 }
 
 /// V2-F05 (§V2-F05 step 8): the `live` knobs must be physically usable —

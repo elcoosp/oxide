@@ -279,7 +279,7 @@ pub fn route_id_to_slug(route_id: &str) -> String {
     if slug == "index" || slug.is_empty() {
         "index".to_string()
     } else {
-        slug.replace('/', "/")
+        slug.to_string()
     }
 }
 
@@ -340,7 +340,7 @@ fn extract_meta(html: &str, name: &str) -> Option<String> {
 }
 
 fn extract_tag_content(html: &str, tag: &str) -> Option<String> {
-    let pattern = format!(r#"<{}[^>]*>([^<]*)</{}>"#, tag, tag);
+    let pattern = format!(r"<{tag}[^>]*>([^<]*)</{tag}>");
     if let Ok(re) = regex::Regex::new(&pattern)
         && let Some(caps) = re.captures(html)
         && let Some(m) = caps.get(1)
@@ -366,7 +366,7 @@ pub fn route_id_to_url_path(route_id: &str) -> String {
     if path == "index" || path.is_empty() {
         "/".to_string()
     } else {
-        format!("/{}", path)
+        format!("/{path}")
     }
 }
 
@@ -406,7 +406,7 @@ pub fn build_default_og_html(
     let height = cfg.og.height;
 
     format!(
-        r##"<!DOCTYPE html>
+        r#"<!DOCTYPE html>
 <html lang="{locale}">
 <head>
   <meta charset="utf-8">
@@ -442,7 +442,7 @@ pub fn build_default_og_html(
     </div>
   </div>
 </body>
-</html>"##,
+</html>"#,
         locale = locale,
         width = width,
         height = height,
@@ -450,26 +450,26 @@ pub fn build_default_og_html(
         fg = fg,
         accent = accent,
         title = html_escape(title),
-        brand_badge = if !brand.is_empty() {
+        brand_badge = if brand.is_empty() {
+            String::new()
+        } else {
             format!("<div class=\"brand\">{}</div>", html_escape(brand))
-        } else {
-            String::new()
         },
-        desc_html = if !description.is_empty() {
-            format!("<p class=\"desc\">{}</p>", html_escape(description))
-        } else {
+        desc_html = if description.is_empty() {
             String::new()
+        } else {
+            format!("<p class=\"desc\">{}</p>", html_escape(description))
         },
         url_path = url_path,
     )
 }
 
 pub fn html_escape(s: &str) -> String {
-    s.replace("&", "&")
-        .replace("<", "<")
-        .replace(">", ">")
-        .replace("\"", "\"")
-        .replace("'", "'")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// Rewrite the HTML file's OG meta tags to point to the generated image.
@@ -512,7 +512,7 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
         regex::escape(name)
     );
     if let Ok(re) = regex::Regex::new(&pattern) {
-        let replacement = format!(r#"<meta {}="{}" content="{}""#, attr, name, content);
+        let replacement = format!(r#"<meta {attr}="{name}" content="{content}""#);
         if re.is_match(html) {
             return re.replace_all(html, replacement.as_str()).to_string();
         }
@@ -524,13 +524,13 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
         regex::escape(name)
     );
     if let Ok(re) = regex::Regex::new(&pattern) {
-        let replacement = format!(r#"<meta content="{}" {}="{}""#, content, attr, name);
+        let replacement = format!(r#"<meta content="{content}" {attr}="{name}""#);
         if re.is_match(html) {
             return re.replace_all(html, replacement.as_str()).to_string();
         }
     }
 
-    let meta_tag = format!(r#"<meta {}="{}" content="{}">"#, attr, name, content);
+    let meta_tag = format!(r#"<meta {attr}="{name}" content="{content}">"#);
     if let Some(pos) = html.find("</head>") {
         let mut result = String::with_capacity(html.len() + meta_tag.len() + 2);
         result.push_str(&html[..pos]);
@@ -546,7 +546,7 @@ fn replace_or_add_meta(html: &str, attr: &str, name: &str, content: &str) -> Str
     html.to_string()
 }
 
-/// Merge font paths from og.font_paths, og.jsx_font_paths, and auto-discovery.
+/// Merge font paths from `og.font_paths`, `og.jsx_font_paths`, and auto-discovery.
 fn merge_font_paths(cfg: &OxideConfig) -> Vec<String> {
     let mut paths = Vec::new();
 
@@ -581,8 +581,8 @@ mod tests {
 
     #[test]
     fn test_html_escape() {
-        assert_eq!(html_escape("Hello & <world>"), "Hello & <world>");
-        assert_eq!(html_escape("It's \"great\""), "It's \"great\"");
+        assert_eq!(html_escape("Hello & <world>"), "Hello &amp; &lt;world&gt;");
+        assert_eq!(html_escape("It's \"great\""), "It&#39;s &quot;great&quot;");
     }
 
     #[test]

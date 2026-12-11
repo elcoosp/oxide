@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{OxideConfig, Path, canonical_route_id};
 
 /// §13.3 (HMR route-data updates): map a changed `page.server.ts` back to
 /// its route's URL path pattern and re-run the route's loader so the
@@ -187,15 +187,13 @@ pub(crate) fn enrich_manifest_layout_chains(
     manifest_path: &std::path::Path,
     tree: &oxide_fw_router::RouteTree,
 ) -> anyhow::Result<()> {
-    let bytes = match std::fs::read(manifest_path) {
-        Ok(b) => b,
-        Err(_) => return Ok(()), // no manifest yet — nothing to enrich
+    let Ok(bytes) = std::fs::read(manifest_path) else {
+        return Ok(()); // no manifest yet — nothing to enrich
     };
     let mut doc: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|e| anyhow::anyhow!("manifest {} invalid JSON: {e}", manifest_path.display()))?;
-    let routes = match doc.get_mut("routes").and_then(|v| v.as_object_mut()) {
-        Some(r) => r,
-        None => return Ok(()),
+    let Some(routes) = doc.get_mut("routes").and_then(|v| v.as_object_mut()) else {
+        return Ok(());
     };
     let mut enriched = 0usize;
     for (route_id, entry) in routes.iter_mut() {
@@ -319,20 +317,6 @@ pub(crate) fn build_hmr_graph(
     rootp: &std::path::Path,
     routes_dir: &std::path::Path,
 ) -> HmrModuleGraph {
-    use std::collections::{BTreeMap, HashSet};
-    use std::path::PathBuf;
-    let canonical_routes =
-        std::fs::canonicalize(routes_dir).unwrap_or_else(|_| routes_dir.to_path_buf());
-    let mut graph = HmrModuleGraph {
-        importers: BTreeMap::new(),
-        accepting: HashSet::new(),
-        entries: HashSet::new(),
-    };
-    let src = rootp.join("src");
-    let Ok(_) = std::fs::canonicalize(&src) else {
-        return graph;
-    };
-
     fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -364,6 +348,20 @@ pub(crate) fn build_hmr_graph(
             }
         }
     }
+    use std::collections::{BTreeMap, HashSet};
+    use std::path::PathBuf;
+    let canonical_routes =
+        std::fs::canonicalize(routes_dir).unwrap_or_else(|_| routes_dir.to_path_buf());
+    let mut graph = HmrModuleGraph {
+        importers: BTreeMap::new(),
+        accepting: HashSet::new(),
+        entries: HashSet::new(),
+    };
+    let src = rootp.join("src");
+    let Ok(_) = std::fs::canonicalize(&src) else {
+        return graph;
+    };
+
     let mut files: Vec<PathBuf> = Vec::new();
     walk(&src, &mut files);
     for file in files {

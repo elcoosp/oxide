@@ -64,7 +64,7 @@ fn main() {
 
     // (3) The PermGuard seeds the PERM_CTX thread-local per call — the
     // ops read it at the boundary.
-    let _guard = PermGuard::for_call(&call_input("checkout"));
+    let guard = PermGuard::for_call(&call_input("checkout"));
     let ctx = current_perm_ctx().expect("the guard seeded the grant");
     println!("the PermGuard seeded the PERM_CTX for the checkout call");
     println!();
@@ -138,7 +138,7 @@ fn main() {
     // route's grant. Model 2 (the profile-keyed isolate pool) bakes the
     // grant in so a detached timer cannot bypass it — see the hostile
     // fixture in `tests/perm_tdd.rs` and the decision record.
-    drop(_guard);
+    drop(guard);
     assert!(current_perm_ctx().is_none(), "cleared on drop");
     println!();
     println!("the PermGuard dropped — PERM_CTX cleared (no cross-call leakage)");

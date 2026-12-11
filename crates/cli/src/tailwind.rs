@@ -34,7 +34,7 @@ pub fn has_tailwind(cfg: &OxideConfig) -> bool {
 /// True for source files that could contain tailwind class names.
 /// Excludes .server.ts/.server.tsx (server-only, no client classes),
 /// oxide.config.* (the config file itself), and .css/.scss/.sass
-/// (those go through HmrBehavior::StyleSwap).
+/// (those go through `HmrBehavior::StyleSwap`).
 pub fn is_tailwind_relevant(path: &str) -> bool {
     is_source_file(path)
         || (path.contains("/src/styles/") && path.to_ascii_lowercase().ends_with(".css"))
@@ -309,13 +309,12 @@ fn read_workspaces_globs(manifest: &serde_json::Value) -> Vec<String> {
         Some(serde_json::Value::Object(map)) => map
             .get("packages")
             .and_then(|v| v.as_array())
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .filter_map(|v| v.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
         _ => Vec::new(),
     }
 }
@@ -393,8 +392,7 @@ async fn compute_css(
         .map_err(|e| bld_err(format!("read {}: {e}", entry.display())))?;
     let base = entry
         .parent()
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_default();
+        .map_or_default(|p| p.to_string_lossy().to_string());
     let tailwind_css = tooling.tailwind_build(&css_src, &base, &candidates).await?;
     if candidates.len() >= 8 && tailwind_css.trim().len() < 64 {
         return Err(bld_err(
@@ -433,7 +431,7 @@ fn css_has_tailwind_import(root: &Path) -> bool {
                 }
                 continue;
             }
-            if !path.extension().map(|e| e == "css").unwrap_or(false) {
+            if path.extension().is_none_or(|e| e != "css") {
                 continue;
             }
             let Ok(content) = std::fs::read_to_string(&path) else {
@@ -480,8 +478,7 @@ pub async fn rebuild_for_dev(
         rd.filter_map(Result::ok).map(|e| e.path()).find(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("tailwind-") && n.ends_with(".css"))
-                .unwrap_or(false)
+                .is_some_and(|n| n.starts_with("tailwind-") && n.ends_with(".css"))
         })
     });
     let Some(existing_path) = existing else {
@@ -704,16 +701,13 @@ mod tests {
                         .cloned()
                         .unwrap_or(serde_json::Value::Null);
                     if let Ok(mut guard) = seen.lock() {
-                        *guard = sources
-                            .as_array()
-                            .map(|arr| {
-                                arr.iter()
-                                    .filter_map(|s| {
-                                        s.get("base").and_then(|b| b.as_str()).map(str::to_string)
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        *guard = sources.as_array().map_or_default(|arr| {
+                            arr.iter()
+                                .filter_map(|s| {
+                                    s.get("base").and_then(|b| b.as_str()).map(str::to_string)
+                                })
+                                .collect()
+                        });
                     }
                     let body =
                         serde_json::to_vec(&serde_json::json!(["flex", "col-start-1", "sr-only"]))

@@ -1,4 +1,4 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
 /// §9.4 / BUG-05: read (or create) the per-project build secret.
 ///
@@ -12,6 +12,7 @@
 /// A malformed file (wrong length, non-hex) is a hard error: silently
 /// regenerating would churn every fn id without telling anyone.
 pub(crate) fn build_secret(rootp: &std::path::Path) -> anyhow::Result<String> {
+    use ring::rand::SecureRandom as _;
     let key_file = rootp.join(".oxide/secret");
     if let Ok(existing) = std::fs::read_to_string(&key_file) {
         let s = existing.trim();
@@ -29,7 +30,6 @@ pub(crate) fn build_secret(rootp: &std::path::Path) -> anyhow::Result<String> {
     // every build_secret() call failed there with
     // "cannot read /dev/urandom for the build secret: The system cannot
     // find the path specified. (os error 3)".
-    use ring::rand::SecureRandom as _;
     let mut rnd = [0u8; 32];
     ring::rand::SystemRandom::new()
         .fill(&mut rnd)

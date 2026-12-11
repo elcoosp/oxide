@@ -87,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bare = HttpCacheService::new(tier.clone() as Arc<dyn CacheHandler>);
 
     rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         // 1. Two entries land through the plane; one GET serves the hit
         //    the exposition will count.
         for (name, body) in [("route:/metrics-1", "one"), ("route:/metrics-2", "two")] {
@@ -129,7 +130,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             svc.serve(listener).await.expect("the accept loop serves");
         });
         let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         sock.write_all(b"GET /metrics HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();

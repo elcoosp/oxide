@@ -41,6 +41,7 @@ pub struct ComponentSource {
 }
 
 impl ComponentSource {
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entry.is_none() && self.sources.is_empty()
     }
@@ -72,7 +73,7 @@ pub enum ModuleSource {
     Bundle(PathBuf),
 }
 
-/// The per-request shape the pipeline hands to a renderer (spec §7 RenderInput).
+/// The per-request shape the pipeline hands to a renderer (spec §7 `RenderInput`).
 ///
 /// Fields map 1:1 to the JS-side `RenderInput` in packages/core/src/types.ts,
 /// minus the optional `odf` (a serialized byte blob the JS side accepts but
@@ -149,8 +150,8 @@ impl FrameworkRenderInput {
         Self {
             route: route.into(),
             url: url.into(),
-            params: Value::Object(Default::default()),
-            data: Value::Object(Default::default()),
+            params: Value::Object(serde_json::Map::default()),
+            data: Value::Object(serde_json::Map::default()),
             head: serde_json::json!({
                 "meta": [], "link": [], "style": [], "script": []
             }),
@@ -267,6 +268,9 @@ impl std::fmt::Debug for FrameworkHostRenderer {
 impl FrameworkHostRenderer {
     /// Load the config once, cache the descriptor, and hand back a renderer
     /// that can service many requests against the same Node pool.
+    ///
+    /// # Errors
+    /// Returns an error when loading the framework config (`framework:load`) fails or the worker response cannot be parsed as a framework descriptor.
     pub async fn new(pool: Arc<dyn Pool>, config_path: impl Into<String>) -> Result<Self> {
         let config_path = config_path.into();
         let host = FrameworkHost::new(pool);
@@ -279,11 +283,13 @@ impl FrameworkHostRenderer {
     }
 
     /// The descriptor loaded at construction time.
+    #[must_use]
     pub fn descriptor(&self) -> &FrameworkDescriptor {
         &self.descriptor
     }
 
     /// Config path this renderer was built for.
+    #[must_use]
     pub fn config_path(&self) -> &str {
         &self.config_path
     }
@@ -301,7 +307,7 @@ impl FrameworkRenderer for FrameworkHostRenderer {
             .await
     }
 
-    /// Override: use the raw worker CallStream and forward each chunk as
+    /// Override: use the raw worker `CallStream` and forward each chunk as
     /// it arrives, instead of collecting the whole payload first. This is
     /// the version a hyper body writer wants — TTFB is the first chunk's
     /// arrival, not the whole response's.
@@ -455,12 +461,14 @@ mod tests {
 
     #[tokio::test]
     async fn render_streaming_default_collects() {
+        use futures::StreamExt;
+
         // A renderer that only implements `render`. The default
         // `render_streaming` should collect it into one chunk.
         struct StaticRenderer;
         #[async_trait]
         impl FrameworkRenderer for StaticRenderer {
-            fn name(&self) -> &str {
+            fn name(&self) -> &'static str {
                 "static"
             }
             async fn render(&self, _input: FrameworkRenderInput) -> Result<String> {
@@ -473,7 +481,6 @@ mod tests {
             .await
             .unwrap();
         let mut chunks: Vec<Bytes> = Vec::new();
-        use futures::StreamExt;
         while let Some(item) = stream.next().await {
             chunks.push(item.unwrap());
         }

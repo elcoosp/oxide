@@ -288,7 +288,7 @@ impl ReferenceGenerator for ConfigPage {
                 .with_fix(DOC_001_FIX),
             ));
         }
-        render_config_page(&rows)
+        Ok(render_config_page(&rows))
     }
 }
 
@@ -358,7 +358,7 @@ fn walk_schema(
         kind: schema_type(node),
         default: obj
             .get("default")
-            .map(|d| d.to_string())
+            .map(std::string::ToString::to_string)
             .filter(|d| d != "null"),
         description,
     });
@@ -392,7 +392,7 @@ fn schema_type(node: &serde_json::Value) -> String {
 /// Lay the flattened rows out: one `##` section per top-level key (the
 /// rows arrive grouped because the walk recurses depth-first in sorted
 /// order), leaves as bullets, branches as tables.
-fn render_config_page(rows: &[SchemaRow]) -> Result<String> {
+fn render_config_page(rows: &[SchemaRow]) -> String {
     let mut out = String::from(BANNER);
     let _ = writeln!(out, "# `oxide.config.ts` reference\n");
     let _ = writeln!(
@@ -419,8 +419,7 @@ fn render_config_page(rows: &[SchemaRow]) -> Result<String> {
         let default = row
             .default
             .as_deref()
-            .map(|d| format!("`{}`", cell(d)))
-            .unwrap_or_else(|| "—".to_string());
+            .map_or_else(|| "—".to_string(), |d| format!("`{}`", cell(d)));
         let _ = writeln!(
             out,
             "- `{}` — `{}` — default {default}: {}",
@@ -429,7 +428,7 @@ fn render_config_page(rows: &[SchemaRow]) -> Result<String> {
             cell(desc)
         );
     }
-    Ok(out)
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -491,7 +490,7 @@ fn unescape(body: &str, line: usize) -> Result<String> {
                     line,
                     &format!(
                         "unsupported escape `\\{}` in a registry string",
-                        other.map(String::from).unwrap_or_default()
+                        other.map_or_default(String::from)
                     ),
                 ));
             }
@@ -642,11 +641,7 @@ impl ReferenceGenerator for ErrorsPage {
             if entry.spec_only {
                 continue;
             }
-            let fix = entry
-                .fix
-                .as_deref()
-                .map(cell)
-                .unwrap_or_else(|| "—".to_string());
+            let fix = entry.fix.as_deref().map_or_else(|| "—".to_string(), cell);
             let _ = writeln!(
                 out,
                 "| `{}` | {} | {fix} |",
@@ -664,11 +659,7 @@ impl ReferenceGenerator for ErrorsPage {
             );
             out.push_str("\n| code | message | fix |\n| --- | --- | --- |\n");
             for entry in spec {
-                let fix = entry
-                    .fix
-                    .as_deref()
-                    .map(cell)
-                    .unwrap_or_else(|| "—".to_string());
+                let fix = entry.fix.as_deref().map_or_else(|| "—".to_string(), cell);
                 let _ = writeln!(
                     out,
                     "| `{}` | {} | {fix} |",
@@ -766,8 +757,7 @@ impl ReferenceGenerator for CliPage {
                 let help = a
                     .get_long_help()
                     .or_else(|| a.get_help())
-                    .map(|h| cell(h.to_string().trim()))
-                    .unwrap_or_default();
+                    .map_or_default(|h| cell(h.to_string().trim()));
                 let _ = writeln!(out, "| {} | {help} |", arg_label(a));
                 out.push_str(&enum_values(a));
             }
@@ -786,8 +776,7 @@ fn arg_label(a: &clap::builder::Arg) -> String {
     let value = a
         .get_value_names()
         .and_then(|names| names.first())
-        .map(|n| format!(" <{n}>"))
-        .unwrap_or_default();
+        .map_or_default(|n| format!(" <{n}>"));
     match (a.get_short(), a.get_long()) {
         (_, Some(long)) => {
             format!("`--{long}{value}`")
@@ -811,10 +800,7 @@ fn enum_values(a: &clap::builder::Arg) -> String {
         if v.is_hide_set() {
             continue;
         }
-        let help = v
-            .get_help()
-            .map(|h| cell(h.to_string().trim()))
-            .unwrap_or_default();
+        let help = v.get_help().map_or_default(|h| cell(h.to_string().trim()));
         let _ = writeln!(out, "| `{} = {}` | {help} |", a.get_id(), v.get_name());
     }
     out

@@ -1,7 +1,7 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_render — the §7 render + finish pipeline (the sketch's
+//! `stage_render` — the §7 render + finish pipeline (the sketch's
 //! /// `stage_render` + `stage_finish` pair, merged because the finish work
 //! /// (Server-Timing, header application, the F15 tee) is interleaved with
 //! /// the response construction): the streamed render with the error-status
@@ -9,7 +9,11 @@
 //! /// the placeholder arm. The LAST stage: returns `OxideResponse` directly
 //! /// instead of `Flow` (there is nothing left to continue to).
 
-use crate::*;
+use crate::{
+    DispatchDeps, RequestCtx, boot_script_tag, dev_token_tag, l0_cache, merge_neutral_head,
+    normalize_route_meta, ppr_filter_stream, ppr_tap_stream, probe_render_error_status,
+    render_stream_with_recovery, strip_close_and_append_settles,
+};
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
 pub(crate) async fn stage_render(
@@ -173,7 +177,7 @@ pub(crate) async fn stage_render(
         // merge with here (that is a build-time hook); the route's
         // meta is the whole contribution.
         if let Some(meta) = route_meta.as_ref() {
-            input.head = merge_neutral_head(input.head, normalize_route_meta(meta.clone()));
+            input.head = merge_neutral_head(input.head, &normalize_route_meta(meta.clone()));
         }
         match renderer.render_streaming(input).await {
             Ok(render_stream) => {
@@ -213,7 +217,6 @@ pub(crate) async fn stage_render(
                     // paid — this is the rare mid-stream-error path).
                     Some(label.to_string()),
                     Some(request_nonce.clone()),
-                    label.to_string(),
                 );
 
                 // B2: when the load declared at least one
@@ -321,39 +324,27 @@ pub(crate) async fn stage_render(
                 // a module/server update. Inlined (not a bundled
                 // module) so it works in dev without a build step.
                 let hmr_tag = String::new(); // HMR is handled by bootWithRouter via connectHmr();
-                let body = match boot_script_url_for_render.as_deref() {
-                    Some(url) => {
-                        // The tag is built by the same helper the
-                        // prerender path uses — one definition site
-                        // for the attribute order. V2-E04: when the
-                        // manifest carries the boot chunk's digest
-                        // and `security.sri` is on, the tag gains
-                        // `integrity` + `crossorigin="anonymous"`;
-                        // the dev `/@boot/` URL has no digest and
-                        // stays byte-identical.
-                        let tag = format!(
-                            "{odf_tag}{deferred_tag}{hmr_tag}{search_flag_tag}{dev_token_tag}{}",
-                            boot_script_tag(
-                                url,
-                                &nonce,
-                                boot_script_integrity_for_render.as_deref(),
-                            ),
-                        );
-                        oxide_fw_server::inject_before_close(bridged, b"</body>", tag.as_bytes())
-                    }
-                    None => {
-                        let extra = format!(
-                            "{odf_tag}{deferred_tag}{hmr_tag}{search_flag_tag}{dev_token_tag}"
-                        );
-                        if extra.is_empty() {
-                            bridged
-                        } else {
-                            oxide_fw_server::inject_before_close(
-                                bridged,
-                                b"</body>",
-                                extra.as_bytes(),
-                            )
-                        }
+                let body = if let Some(url) = boot_script_url_for_render.as_deref() {
+                    // The tag is built by the same helper the
+                    // prerender path uses — one definition site
+                    // for the attribute order. V2-E04: when the
+                    // manifest carries the boot chunk's digest
+                    // and `security.sri` is on, the tag gains
+                    // `integrity` + `crossorigin="anonymous"`;
+                    // the dev `/@boot/` URL has no digest and
+                    // stays byte-identical.
+                    let tag = format!(
+                        "{odf_tag}{deferred_tag}{hmr_tag}{search_flag_tag}{dev_token_tag}{}",
+                        boot_script_tag(url, &nonce, boot_script_integrity_for_render.as_deref(),),
+                    );
+                    oxide_fw_server::inject_before_close(bridged, b"</body>", tag.as_bytes())
+                } else {
+                    let extra =
+                        format!("{odf_tag}{deferred_tag}{hmr_tag}{search_flag_tag}{dev_token_tag}");
+                    if extra.is_empty() {
+                        bridged
+                    } else {
+                        oxide_fw_server::inject_before_close(bridged, b"</body>", extra.as_bytes())
                     }
                 };
                 // §10.8 / B-27: serve a previously captured static
@@ -406,7 +397,7 @@ pub(crate) async fn stage_render(
                             // L0 object, so use the stable `"dev"`
                             // namespace; the watcher clears shells on
                             // every edit.
-                            let ppr_build_id = l0.as_ref().map(|c| c.build_id()).unwrap_or("dev");
+                            let ppr_build_id = l0.as_ref().map_or("dev", |c| c.build_id());
                             let pkey = l0_cache::L0Cache::key_for(
                                 l0_route,
                                 l0_params,

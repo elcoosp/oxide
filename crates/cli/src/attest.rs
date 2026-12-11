@@ -1,6 +1,6 @@
 //! The V2-F20 attested-reproducible-builds substrate (spec v0.2 §V2-F20).
 //!
-//! `oxide build --attest` writes `dist/attest/`: a CycloneDX 1.5 SBOM
+//! `oxide build --attest` writes `dist/attest/`: a `CycloneDX` 1.5 SBOM
 //! (`sbom.cdx.json`), an in-toto Statement v1 provenance with the SLSA v1
 //! predicate (`provenance.intoto.json`) whose subjects are the SHA-256 of
 //! `dist/build-id` and every top-level artifact, and an ed25519 signature
@@ -56,7 +56,7 @@ pub const ATTEST_DIRNAME: &str = "attest";
 /// The build-id file under `dist/`, written (and subject #1) by
 /// `--attest`. The id itself is the A04 canonical `build_id_of_dist`.
 pub const BUILD_ID_FILE: &str = "build-id";
-/// The CycloneDX 1.5 SBOM file name.
+/// The `CycloneDX` 1.5 SBOM file name.
 pub const SBOM_FILENAME: &str = "sbom.cdx.json";
 /// The in-toto Statement v1 provenance file name.
 pub const PROVENANCE_FILENAME: &str = "provenance.intoto.json";
@@ -164,6 +164,7 @@ pub enum AttestError {
 
 impl AttestError {
     /// The stable diagnostic code for this error.
+    #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
             AttestError::KeyMissing | AttestError::KeyUnreadable { .. } => "ATT-KEY",
@@ -180,6 +181,7 @@ impl AttestError {
     }
 
     /// The miette-style help text: what to do about this error.
+    #[must_use]
     pub fn fix(&self) -> String {
         match self {
             AttestError::KeyMissing => format!(
@@ -229,6 +231,7 @@ impl AttestError {
     }
 
     /// The full diagnostic for the CLI boundary: code, message and fix.
+    #[must_use]
     pub fn diagnostic(&self) -> OxideError {
         OxideError(Box::new(
             Diagnostic::error(self.code(), self.to_string()).with_fix(self.fix()),
@@ -262,6 +265,9 @@ fn sorted_value(v: &serde_json::Value) -> serde_json::Value {
 /// arrays preserved in order, no whitespace. Sorting is explicit (not an
 /// artifact of `serde_json`'s map type), so the bytes stay identical even
 /// if a dependency ever unifies in `serde_json/preserve_order`.
+#[must_use]
+/// # Panics
+/// Panics if the sorted value fails to serialize (the `a Value always serializes` expect on `serde_json::to_string`).
 pub fn canonical_json(value: &serde_json::Value) -> String {
     serde_json::to_string(&sorted_value(value)).expect("a Value always serializes")
 }
@@ -269,6 +275,7 @@ pub fn canonical_json(value: &serde_json::Value) -> String {
 /// True when `bytes` are exactly the canonical JSON spelling of the value
 /// they encode. The verify flow refuses non-canonical statements so a
 /// whitespace-only tamper cannot sneak past the signature check.
+#[must_use]
 pub fn is_canonical(bytes: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return false;
@@ -311,6 +318,7 @@ pub struct LockPackage {
 
 impl LockPackage {
     /// A `(name, version)` pair, for fixtures and callers.
+    #[must_use]
     pub fn new(name: &str, version: &str) -> Self {
         Self {
             name: name.to_string(),
@@ -475,7 +483,7 @@ fn strip_yaml_quotes(key: &str) -> &str {
 // SBOM (CycloneDX 1.5)
 // ---------------------------------------------------------------------------
 
-/// The CycloneDX 1.5 SBOM over the parsed lockfiles: one `library`
+/// The `CycloneDX` 1.5 SBOM over the parsed lockfiles: one `library`
 /// component per locked package (`pkg:cargo/…` for the binary's crates,
 /// `pkg:npm/…` for the packages that reached the bundle), the oxide CLI
 /// itself under `metadata.tools.components`, and `metadata.timestamp` only
@@ -604,9 +612,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -714,8 +723,7 @@ pub fn dist_subjects(dist: &Path) -> Result<Vec<Subject>, AttestError> {
     for path in entries {
         let file_name = path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         if file_name == ATTEST_DIRNAME {
             continue;
         }

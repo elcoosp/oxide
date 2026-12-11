@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{OxideError, Path, Writer, search_emit};
 
 /// Emit a search index per configured content collection (§16.5). Writes
 /// `<dist>/content/<name>.index.json` — a deterministic JSON document the

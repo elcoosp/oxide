@@ -81,10 +81,10 @@ fn main() {
         let flights: Arc<DashMap<String, Arc<tokio::sync::broadcast::Sender<Arc<Entry>>>>> =
             Arc::new(DashMap::new());
         let single = SingleFlight::new();
-        let owner = single.acquire(&flights, "route:/a").await;
+        let owner = single.acquire(&flights, "route:/a");
         let mut followers = Vec::new();
         for _ in 0..2 {
-            followers.push(single.acquire(&flights, "route:/a").await);
+            followers.push(single.acquire(&flights, "route:/a"));
         }
 
         // 3. The owner completes: the publish RETURNS the join count (the

@@ -69,24 +69,22 @@ fn main() {
         let flights: DashMap<String, Arc<tokio::sync::broadcast::Sender<Arc<Entry>>>> =
             DashMap::new();
         let flight = oxide_fw_cache::SingleFlight::new();
-        let owner = flight.acquire(&flights, "route:/a").await;
+        let owner = flight.acquire(&flights, "route:/a");
         let mut followers = Vec::new();
         for _ in 0..3 {
-            followers.push(flight.acquire(&flights, "route:/a").await);
+            followers.push(flight.acquire(&flights, "route:/a"));
         }
 
         // 3. The owner completes: the publish reaches the followers (the
         //    count `publish_and_cleanup` returns is the honest join
         //    count), the cache records the flight, and the row rides the
         //    push channel beside the pull counter's bump.
-        let reached = flight
-            .publish_and_cleanup(
-                &flights,
-                "route:/a",
-                owner,
-                Some(Arc::new(entry(b"<html>a</html>"))),
-            )
-            .await;
+        let reached = flight.publish_and_cleanup(
+            &flights,
+            "route:/a",
+            owner,
+            Some(Arc::new(entry(b"<html>a</html>"))),
+        );
         let joins = u64::try_from(reached).unwrap_or_default();
         cache.record_coalesced("route:/a", joins);
 

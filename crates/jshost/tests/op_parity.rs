@@ -8,7 +8,7 @@
 //!
 //! Acceptance (§V2-A08): `cargo test -p oxide-fw-jshost --features v8
 //! --test op_parity -- --ignored` green. Engine dependent, so the target is
-//! `required-features = ["v8"]` (the V8 host needs deno_core) and every test
+//! `required-features = ["v8"]` (the V8 host needs `deno_core`) and every test
 //! is `#[ignore]`-gated — it rides the `jshost-e2e` CI job, like the other
 //! isolate-booting pins.
 //!
@@ -88,7 +88,7 @@ fn entry_for(kind: &str, payload: &serde_json::Value) -> EntryRef {
 fn call_input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "op-parity".into(),
         route: None,
@@ -129,17 +129,17 @@ fn decode_body_b64(v: serde_json::Value) -> serde_json::Value {
         serde_json::Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (k, val) in map {
-                if k == "body_b64" {
-                    if let Some(s) = val.as_str() {
-                        let bytes = base64::engine::general_purpose::STANDARD
-                            .decode(s)
-                            .unwrap_or_default();
-                        out.insert(
-                            "body".into(),
-                            serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                        );
-                        continue;
-                    }
+                if k == "body_b64"
+                    && let Some(s) = val.as_str()
+                {
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(s)
+                        .unwrap_or_default();
+                    out.insert(
+                        "body".into(),
+                        serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                    );
+                    continue;
                 }
                 out.insert(k, decode_body_b64(val));
             }
@@ -191,7 +191,10 @@ async fn host_output(
             // `{deferredSettle}` line the host folds into `deferred`
             // (`merge_settle_stream`). Endpoints stream a header frame then
             // raw body bytes instead — the payload shape decides.
-            let is_ndjson = header.get("ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let is_ndjson = header
+                .get("ok")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
             if is_ndjson {
                 let mut merged = header;
                 while let Some(chunk) = rx.recv().await {

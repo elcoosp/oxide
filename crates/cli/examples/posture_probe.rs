@@ -64,10 +64,13 @@ fn main() {
                         stale_if_error: None,
                         soft_tags: true,
                     },
-                    stored_at: std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .expect("the wall clock runs")
-                        .as_millis() as u64,
+                    stored_at: u64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .expect("the wall clock runs")
+                            .as_millis(),
+                    )
+                    .unwrap_or(u64::MAX),
                     etag: "\"v1\"".into(),
                 },
             )
@@ -171,7 +174,7 @@ fn get_request(url: &str) -> OxideRequest {
         method: "GET".into(),
         url: url.into(),
         headers: Arc::new(Vec::new()),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: Bytes::new(),
         request_id: "example-get".into(),
         trace: None,
@@ -186,7 +189,7 @@ fn post_request(url: &str) -> OxideRequest {
         method: "POST".into(),
         url: url.into(),
         headers: Arc::new(Vec::new()),
-        header_index: Default::default(),
+        header_index: std::sync::OnceLock::default(),
         body: Bytes::new(),
         request_id: "example-post".into(),
         trace: None,

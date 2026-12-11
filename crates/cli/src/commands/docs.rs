@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{PathBuf, Writer, docs_gen};
 
 /// `oxide docs generate` (§V2-E11): render the docs pages via [`docs_gen`]
 /// and write them under `<root>/docs` — the reference pages under

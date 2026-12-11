@@ -1,6 +1,9 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BTreeMap, OxideConfig, Path, PathBuf, RouteTree, call_js_plugin_hook,
+    collect_plugin_paths_for_hook, write_routes_reasons,
+};
 
 /// Tolerant config load for informational commands (§14): a missing/invalid config
 /// falls back to defaults so `routes`/`doctor` still work on fresh projects.
@@ -103,10 +106,7 @@ pub(crate) fn refine_render_modes_from_ast(
             // therefore reads no request state — it is `static`. Without this
             // the mode stays `None`, and the §11 L0 layer cannot tell it can
             // be cached. An explicit mode the scanner already set is kept.
-            if matches!(
-                e.render_mode.as_deref(),
-                Some("static") | Some("dynamic") | None
-            ) {
+            if matches!(e.render_mode.as_deref(), Some("static" | "dynamic") | None) {
                 e.render_mode = Some("static".to_string());
             }
             continue;
@@ -124,10 +124,8 @@ pub(crate) fn refine_render_modes_from_ast(
         // or `dynamic` when it inferred, and the literal string from an
         // explicit `config.render` otherwise. An explicit `isr` / `spa` /
         // `islands` / `auto` is left as-is.
-        let inferred_by_scanner = matches!(
-            e.render_mode.as_deref(),
-            Some("static") | Some("dynamic") | None
-        );
+        let inferred_by_scanner =
+            matches!(e.render_mode.as_deref(), Some("static" | "dynamic") | None);
         if !inferred_by_scanner {
             continue;
         }
@@ -135,7 +133,7 @@ pub(crate) fn refine_render_modes_from_ast(
         let rows: Vec<oxide_fw_compiler::RouteReasonRow> =
             oxide_fw_compiler::infer_reasons(&source, &server.to_string_lossy())
                 .iter()
-                .map(|r| r.row())
+                .map(oxide_fw_compiler::DynamicReason::row)
                 .collect();
         if !rows.is_empty() {
             reasons.insert(route_id, rows);
@@ -186,8 +184,7 @@ pub(crate) async fn scan_routes(
             let name = r
                 .get("name")
                 .and_then(|n| n.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("plugin-{i}"));
+                .map_or_else(|| format!("plugin-{i}"), str::to_string);
             let safe: String = name
                 .chars()
                 .map(|c| {
@@ -291,7 +288,7 @@ pub(crate) async fn scan_routes(
             // §15 / WP-r9: keep in sync with the message — transform,
             // resolveId and load all route through the pipeline.
             .filter(|h| !matches!(h.as_str(), "transform" | "resolveId" | "load"))
-            .map(|s| s.as_str())
+            .map(std::string::String::as_str)
             .collect();
         eprintln!(
             "modules: `{}` declares hook(s) [{}] — transform, resolveId and load are merged; the rest are deferred",
@@ -340,12 +337,11 @@ pub(crate) async fn scan_routes(
                 let segments: Vec<String> = e
                     .get("segments")
                     .and_then(|v| v.as_array())
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .filter_map(|x| x.as_str().map(str::to_string))
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 tree.insert(oxide_fw_router::RouteEntry {
                     live: None,
                     priority: None,

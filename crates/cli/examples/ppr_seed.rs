@@ -113,13 +113,13 @@ fn main() {
         PprShellSeed::StaleBuild => {
             println!(
                 "  another build's manifest -> StaleBuild (the same_build skip; a redeploy leaves it behind)"
-            )
+            );
         }
         other => println!("  unexpected: {other:?}"),
     }
     match parse_ppr_shell_seed(b"{not json", build_id) {
         PprShellSeed::Corrupt(e) => {
-            println!("  corrupt manifest -> Corrupt({e}) (the boot warns under CACHE-SEED)")
+            println!("  corrupt manifest -> Corrupt({e}) (the boot warns under CACHE-SEED)");
         }
         other => println!("  unexpected: {other:?}"),
     }

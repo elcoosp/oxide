@@ -1,10 +1,10 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{BTreeMap, Path, PathBuf, Writer, default_ssr_externals, find_config_file};
 
 /// §4.2: for the V8 backend, bundle `oxide.config.ts` (and the framework
 /// adapter it imports) into a single self-contained ESM file. Bare V8 ESM has
-/// no CommonJS interop — `react` is CJS and `import('react')` fails with
+/// no `CommonJS` interop — `react` is CJS and `import('react')` fails with
 /// "does not provide an export named 'createElement'". Rolldown resolves CJS,
 /// so bundling the config graph once at build gives V8 a file it can import.
 ///
@@ -17,6 +17,7 @@ pub(crate) fn emit_config_bundle(
     precompiled: BTreeMap<PathBuf, String>,
     w: Writer<'_>,
 ) -> anyhow::Result<()> {
+    use oxide_fw_bundler::Bundler as _;
     // Always bundle the config — do NOT gate on `cfg.server.backend`. The
     // static extractor's view of a nested `server.backend` is not reliable
     // enough to gate a file another component needs: when extraction returned
@@ -93,9 +94,8 @@ pub(crate) fn emit_config_bundle(
             "module".into(),
             "default".into(),
         ]),
-        virtual_modules: Default::default(),
+        virtual_modules: BTreeMap::default(),
     };
-    use oxide_fw_bundler::Bundler as _;
     let backend = oxide_fw_bundler::RolldownBundler::new(root);
     match backend.bundle(&opts) {
         Ok(out) => {

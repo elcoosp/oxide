@@ -1,7 +1,7 @@
 //! §4.2: a `ModuleLoader` for the V8 runtime that transpiles and resolves the
 //! way the Node worker's `tsx-loader.mjs` does — but in Rust.
 //!
-//! `FsModuleLoader` (deno_core's) reads files verbatim, which fails on any
+//! `FsModuleLoader` (`deno_core`'s) reads files verbatim, which fails on any
 //! `.ts`/`.tsx`: V8 cannot parse type annotations or JSX. This loader reads the
 //! file, runs `oxide_fw_compiler::lower_to_js` (Oxc type-strip + JSX lowering),
 //! and returns the plain JS. It resolves a relative specifier against the
@@ -147,7 +147,7 @@ impl TranspileLoader {
         self.resolver()
             .resolve(&base_dir, specifier)
             .ok()
-            .map(|r| crate::strip_verbatim(r.full_path().to_path_buf()))
+            .map(|r| crate::strip_verbatim(r.full_path().clone()))
     }
 }
 
@@ -244,7 +244,7 @@ fn node_shim(specifier: &str) -> String {
         // URL scheme (ERR_UNSUPPORTED_ESM_URL_SCHEME). `fileURLToPath`
         // mirrors it: strip the scheme+slashes, and re-add the leading `/`
         // a Windows path does not carry (`file:///D:/x` -> `D:/x`).
-        "url" => r#"export function fileURLToPath(u) {
+        "url" => r"export function fileURLToPath(u) {
   let s = String(u).replace(/^file:\/\//, '');
   if (/^\/[A-Za-z]:/.test(s)) s = s.slice(1);
   return s;
@@ -257,7 +257,7 @@ export function pathToFileURL(p) {
   if (norm.startsWith('//')) return new URL('file:' + norm);
   return new URL('file://' + (norm.startsWith('/') ? '' : '/') + norm);
 }
-export default { fileURLToPath, pathToFileURL };"#.to_string(),
+export default { fileURLToPath, pathToFileURL };".to_string(),
         // node:crypto — synchronous sha256 only. `@oxide-fw/core` keys its
         // content cache on `createHash('sha256').update(raw).digest('hex')`;
         // the isolate has no async digest op, so this is a real pure-JS
@@ -455,8 +455,7 @@ fn lang_of(path: &Path) -> &'static str {
         Some("ts") => "ts",
         Some("tsx") => "tsx",
         Some("jsx") => "jsx",
-        Some("js") => "js",
-        Some("mjs") => "mjs",
+        // "js" / "mjs" / anything else: plain JS.
         _ => "js",
     }
 }
@@ -704,10 +703,9 @@ fn extract_reexport_names(source: &str, path: &std::path::Path, depth: u32) -> V
     }
     vec![]
 }
-fn transform_cjs_to_esm(
-    source: &str,
-    path: &std::path::Path,
-) -> Result<String, deno_error::JsErrorBox> {
+fn transform_cjs_to_esm(source: &str, path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+
     let requires = extract_requires(source);
     let mut named = extract_named_exports(source);
     if named.is_empty() {
@@ -716,16 +714,13 @@ fn transform_cjs_to_esm(
     let mut import_lines = String::new();
     let mut require_shim = String::new();
     for (i, spec) in requires.iter().enumerate() {
-        let local = format!("__cjs_import_{}", i);
-        import_lines.push_str(&format!("import {} from {:?};\n", local, spec));
-        require_shim.push_str(&format!("  if (spec === {:?}) return {};\n", spec, local));
+        let local = format!("__cjs_import_{i}");
+        let _ = writeln!(import_lines, "import {local} from {spec:?};");
+        let _ = writeln!(require_shim, "  if (spec === {spec:?}) return {local};");
     }
     let path_display = path.display();
     let mut out = String::new();
-    out.push_str(&format!(
-        "// @oxide-cjs-interop: transformed ({})\n",
-        path_display
-    ));
+    let _ = writeln!(out, "// @oxide-cjs-interop: transformed ({path_display})");
     out.push_str(&import_lines);
     out.push_str("const __cjs_module = { exports: {} };\n");
     out.push_str("const __cjs_require = (spec) => {\n");
@@ -736,13 +731,10 @@ fn transform_cjs_to_esm(
     out.push_str(source);
     out.push_str("\n})(__cjs_module, __cjs_module.exports, __cjs_require);\n");
     for name in &named {
-        out.push_str(&format!(
-            "export const {} = __cjs_module.exports.{};\n",
-            name, name
-        ));
+        let _ = writeln!(out, "export const {name} = __cjs_module.exports.{name};");
     }
     out.push_str("export default __cjs_module.exports;\n");
-    Ok(out)
+    out
 }
 impl ModuleLoader for TranspileLoader {
     fn resolve(
@@ -778,7 +770,7 @@ impl ModuleLoader for TranspileLoader {
             )));
         };
         let mut url = deno_core::ModuleSpecifier::from_file_path(&path)
-            .map_err(|_| deno_error::JsErrorBox::generic("path is not a file URL"))?;
+            .map_err(|()| deno_error::JsErrorBox::generic("path is not a file URL"))?;
         if let Some(q) = query {
             url.set_query(Some(q));
         }
@@ -806,7 +798,7 @@ impl ModuleLoader for TranspileLoader {
         let path = match deno_core::ModuleSpecifier::parse(spec_no_query)
             .map_err(|_| deno_error::JsErrorBox::generic("module specifier is not a file path"))
             .and_then(|u| {
-                u.to_file_path().map_err(|_| {
+                u.to_file_path().map_err(|()| {
                     deno_error::JsErrorBox::generic("module specifier is not a file path")
                 })
             }) {
@@ -820,7 +812,7 @@ impl ModuleLoader for TranspileLoader {
         let spec = module_specifier.clone();
         // G1: retained as a field read for test introspection; the
         // compile path now routes through compile_module_sync.
-        let _jsx = self.jsx_import_source.clone();
+        let jsx = self.jsx_import_source.clone();
         let fut = async move {
             let src = std::fs::read_to_string(&path).map_err(|e| {
                 deno_error::JsErrorBox::generic(format!("read {}: {e}", path.display()))
@@ -897,7 +889,7 @@ impl ModuleLoader for TranspileLoader {
                         e.0.message
                     ))
                 })?;
-                oxide_fw_compiler::lower_to_js(&after_plugins, lang, &path_str, _jsx.as_deref())
+                oxide_fw_compiler::lower_to_js(&after_plugins, lang, &path_str, jsx.as_deref())
                     .map(|(c, _map)| c)
                     .map_err(|e| {
                         deno_error::JsErrorBox::generic(format!(
@@ -910,7 +902,7 @@ impl ModuleLoader for TranspileLoader {
             } else if path.extension().and_then(|e| e.to_str()) == Some("js")
                 && looks_like_cjs(&src)
             {
-                transform_cjs_to_esm(&src, &path)?
+                transform_cjs_to_esm(&src, &path)
             } else {
                 src
             };
@@ -990,8 +982,7 @@ mod node_shim_tests {
         for name in ["readFile", "mkdir", "readdir", "writeFile"] {
             assert!(
                 src.contains(name),
-                "node:fs/promises arm missing export: {}",
-                name
+                "node:fs/promises arm missing export: {name}"
             );
         }
         assert!(
@@ -1094,9 +1085,8 @@ mod node_shim_tests {
             "fs/promises",
         ] {
             assert!(
-                requires_node_backend(&format!("node:{}", name)).is_none(),
-                "node:{} must be shimmed (requires_node_backend should return None)",
-                name
+                requires_node_backend(&format!("node:{name}")).is_none(),
+                "node:{name} must be shimmed (requires_node_backend should return None)"
             );
         }
     }
@@ -1105,9 +1095,8 @@ mod node_shim_tests {
     fn requires_node_backend_rejects_unshimmed_builtins() {
         for name in ["child_process", "worker_threads", "net", "http"] {
             assert!(
-                requires_node_backend(&format!("node:{}", name)).is_some(),
-                "node:{} must NOT be shimmed — it needs the Node backend",
-                name
+                requires_node_backend(&format!("node:{name}")).is_some(),
+                "node:{name} must NOT be shimmed — it needs the Node backend"
             );
         }
     }

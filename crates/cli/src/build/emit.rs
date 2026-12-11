@@ -1,6 +1,6 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_emit — manifest enrichment, adapter artifacts, stamps, summary
+//! `phase_emit` — manifest enrichment, adapter artifacts, stamps, summary
 //! (spec WP-A01 phase 2). Infers render modes into the server manifest, fires
 //! the adapter hook, runs the §18 config refusal, compiles the edge artifacts,
 //! emits the deploy target, the typegen/sitemap/llms/PWA/fonts/snapshot tail,
@@ -8,7 +8,13 @@
 //! + fingerprint, attests, GCs the artifact cache and prints the summary.
 
 use crate::emit_og_images;
-use crate::*;
+use crate::{
+    BuildCtx, build_cache, bundle_edge_entry, canonical_route_id, capability_row_lines,
+    cmd_attest_write, collect_plugin_options, collect_route_chunks, compile_edge_wasm, emit_fonts,
+    emit_pwa_worker, emit_sitemap_and_robots, emit_snapshot_blob, emit_web_manifest,
+    find_edge_entry, fire_lifecycle_hook, has_rust_fn_sources, llms, perf_bisect,
+    plugin_declares_any, project_facts_from_tree, stamp_i18n_locales, walk_files,
+};
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_emit(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
@@ -512,8 +518,7 @@ pub(crate) async fn phase_emit(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
                         .modified()
                         .ok()
                         .and_then(|m| now.duration_since(m).ok())
-                        .map(|d| d > idle)
-                        .unwrap_or(false);
+                        .is_some_and(|d| d > idle);
                     if is_idle && std::fs::remove_file(f).is_ok() {
                         removed += 1;
                     } else if let Ok(m) = meta.modified() {

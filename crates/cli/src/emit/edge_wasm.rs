@@ -1,6 +1,9 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BTreeMap, BundleEnvArgs, EDGE_GLUE_JS, EDGE_WASM_BYTES, Path, PathBuf, Writer,
+    bundle_env_options,
+};
 
 /// `oxide build` (§6, §10.5): bundle client + ssr, prerender static routes, emit the
 /// deploy artifact for the configured adapter (§18). `--static` forces a static

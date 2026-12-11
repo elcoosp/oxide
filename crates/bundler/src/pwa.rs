@@ -20,7 +20,7 @@
 //!    fallback always joins the precache set** — the install step fetches
 //!    `PRECACHE` and only `PRECACHE`, so a fallback outside it (the
 //!    override, or the no-shell SPA posture) resolved and rendered but
-//!    could never answer an offline navigation (the r9-K3 hazard).
+//!    could never answer an offline navigation (the offline-fallback hazard).
 //! 3. [`sw_source`] / [`emit_pwa`] — the deterministic worker source and
 //!    its write to the dist root (`/sw.js`, the scope the worker needs to
 //!    answer navigations) plus the registration snippet the page loads

@@ -8,7 +8,7 @@
 //! take `&DispatchDeps`; the dispatch closure captures one `Arc<DispatchDeps>`,
 //! which is what keeps it an `Fn`.
 
-use crate::*;
+use crate::{BoxedResponse, PprShells, SwappableRouteTree, l0_cache};
 
 /// PERF-04: the single-flight map (one per process, shared across every
 /// dispatch call).

@@ -1,11 +1,11 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_seed_l0 — route search index + L0 seed manifest
+//! `phase_seed_l0` — route search index + L0 seed manifest
 //! (spec WP-A01 phase 2). Emits the §16.5 route search index and the
 //! PERF-04 L0 seed manifest (default-locale variants only) so `oxide start`
 //! serves seeded routes as first-request hits.
 
-use crate::*;
+use crate::{BuildCtx, l0_cache};
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) fn phase_seed_l0(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {

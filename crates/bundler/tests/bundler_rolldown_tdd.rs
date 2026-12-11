@@ -41,7 +41,7 @@ fn opts(root: &Path, env: BundleEnv, entries: &[(&str, &str)]) -> BundleOptions 
         vendor_groups: Vec::new(),
         inline_dynamic_imports: false,
         resolve_conditions: None,
-        virtual_modules: Default::default(),
+        virtual_modules: BTreeMap::default(),
     }
 }
 
@@ -671,6 +671,7 @@ fn rolldown_without_a_css_import_is_unaffected() {
 
 #[test]
 fn render_chunk_hook_rewrites_emitted_files() {
+    use oxide_fw_bundler::Bundler as _;
     // A renderChunk hook receives the emitted chunk file name + its source
     // and returns the rewritten source; the bundler writes it back.
     let dir = tempfile::tempdir().unwrap();
@@ -689,7 +690,6 @@ fn render_chunk_hook_rewrites_emitted_files() {
     o.render_chunk_hook = Some(hook);
 
     let rb = oxide_fw_bundler::RolldownBundler::new(root);
-    use oxide_fw_bundler::Bundler as _;
     let _ = rb.bundle(&o).expect("bundle");
 
     assert!(
@@ -714,6 +714,7 @@ fn render_chunk_hook_rewrites_emitted_files() {
 
 #[test]
 fn generate_bundle_hook_can_veto_a_chunk() {
+    use oxide_fw_bundler::Bundler as _;
     // A generateBundle hook returns the file list the build should expose.
     // The bundler keeps only chunks whose file is in the returned list.
     let dir = tempfile::tempdir().unwrap();
@@ -726,7 +727,6 @@ fn generate_bundle_hook_can_veto_a_chunk() {
     o.generate_bundle_hook = Some(hook);
 
     let rb = oxide_fw_bundler::RolldownBundler::new(root);
-    use oxide_fw_bundler::Bundler as _;
     let outcome = rb.bundle(&o).expect("bundle");
     assert!(
         outcome.chunks.is_empty(),

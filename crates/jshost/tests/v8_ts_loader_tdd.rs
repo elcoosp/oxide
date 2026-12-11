@@ -9,7 +9,7 @@ use oxide_fw_jshost::{CallInput, EntryRef, JsHost, PoolConfig, V8Host};
 fn call_input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "ts-loader".into(),
         route: None,
@@ -62,7 +62,7 @@ async fn v8_reports_a_typescript_syntax_error_clearly() {
     std::fs::write(&entry, "export function broken( {\n").unwrap();
 
     let pool = V8Host::new().render_pool(PoolConfig::default()).unwrap();
-    let err = match pool
+    let Err(err) = pool
         .call(
             EntryRef {
                 kind: "render".into(),
@@ -72,9 +72,8 @@ async fn v8_reports_a_typescript_syntax_error_clearly() {
             call_input(serde_json::json!({})),
         )
         .await
-    {
-        Ok(_) => panic!("a syntax error must fail the load"),
-        Err(e) => e,
+    else {
+        panic!("a syntax error must fail the load");
     };
     // The loader's error names the file; the failure is not a silent success.
     assert!(

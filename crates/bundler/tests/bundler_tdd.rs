@@ -140,7 +140,7 @@ fn opts(root: &Path, env: BundleEnv, entries: &[(&str, &str)]) -> BundleOptions 
         vendor_groups: Vec::new(),
         inline_dynamic_imports: false,
         resolve_conditions: None,
-        virtual_modules: Default::default(),
+        virtual_modules: BTreeMap::default(),
     }
 }
 
@@ -256,7 +256,10 @@ fn module_used_by_two_entries_lands_in_shared_chunk() {
         1
     );
     assert_eq!(shared.css.len(), 1);
-    assert!(shared.css[0].ends_with(".css"));
+    assert_eq!(
+        std::path::Path::new(&shared.css[0]).extension(),
+        Some(std::ffi::OsStr::new("css"))
+    );
     // shared chunks re-export their scanned binding names for cross-chunk imports
     let sbody = body(dir.path(), &shared.file);
     assert!(
@@ -322,7 +325,10 @@ fn chunks_and_css_files_are_written_non_empty_with_hashed_names() {
     }
     let entry = chunk_named(&out, "index");
     assert_eq!(entry.file.split('-').next().unwrap(), "index");
-    assert!(entry.file.ends_with(".js"));
+    assert_eq!(
+        std::path::Path::new(&entry.file).extension(),
+        Some(std::ffi::OsStr::new("js"))
+    );
     assert_eq!(entry.hash.len(), 12);
     assert!(entry.hash.chars().all(|c| c.is_ascii_hexdigit()));
 }

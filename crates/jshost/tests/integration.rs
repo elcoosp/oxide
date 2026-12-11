@@ -1,8 +1,8 @@
 //! TDD suite for oxide-fw-jshost (spec §4, §4.2–§4.3, §4.5).
 //!
 //! Covers: framing (§4.2 "same op protocol"), least-loaded dispatch with
-//! route-affinity (§4.3), the scripted test backend, the real NodeHost child
-//! workers, the V8Host stub and the ops table (§4.5).
+//! route-affinity (§4.3), the scripted test backend, the real `NodeHost` child
+//! workers, the `V8Host` stub and the ops table (§4.5).
 
 use bytes::Bytes;
 use oxide_fw_jshost::*;
@@ -29,7 +29,7 @@ fn entry(kind: &str) -> EntryRef {
 fn input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "req-1".into(),
         route: None,
@@ -155,7 +155,10 @@ fn unframe_protocol_errors() {
 
     // complete frame (kind 0) whose payload is not protocol JSON → JSH-JSON
     let payload = b"not json at all";
-    let mut buf2 = ((payload.len() + 1) as u32).to_le_bytes().to_vec();
+    let mut buf2 = u32::try_from(payload.len() + 1)
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
     buf2.push(0); // kind byte
     buf2.extend_from_slice(payload);
     let e = unframe(&buf2).unwrap_err();
@@ -205,7 +208,7 @@ fn ops_table_roundtrip_and_names() {
         let op = Op::from_u16(v).unwrap_or_else(|| panic!("op {v} must exist"));
         assert_eq!(op as u16, v);
         assert_eq!(Op::from_u16(op as u16), Some(op));
-        assert!(!op_name(op).is_empty());
+        assert_ne!(op_name(op), "");
     }
     assert_eq!(Op::from_u16(0), None);
     // `CompileModule = 12` was added for the loader-path compilation

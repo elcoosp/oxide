@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, PrerenderedShells, Writer};
 
 /// SPEC-21 / §16.6 / §V2-F14: emit the PWA worker + its registration over
 /// the bundler's emitter (`oxide_fw_bundler::pwa`). The call-site gate is
@@ -36,7 +36,7 @@ pub(crate) fn emit_pwa_worker(
     let manifest: oxide_fw_bundler::ClientManifest =
         serde_json::from_value(client_manifest_snapshot.clone())
             .map_err(|e| anyhow::anyhow!("pwa: client manifest does not deserialize: {e}"))?;
-    let shells = PrerenderedShells::collect(&dist.join("prerendered"))?;
+    let shells = PrerenderedShells::collect(&dist.join("prerendered"));
     let plan = oxide_fw_bundler::pwa::plan_precache(&manifest, &cfg.sw, &cfg.offline, &shells);
     // The navigation contract's audit arm: the plan guarantees the
     // fallback rides the install fetch; only the dist can say whether
@@ -70,7 +70,7 @@ impl oxide_fw_bundler::pwa::ShellSource for PrerenderedShells {
 
 /// Whether THIS BUILD can answer the resolved offline-fallback URL — the
 /// emit-site half of the navigation contract's precache guarantee (the
-/// r9-K3 hazard's audit arm). The pure plan sees only the manifest and
+/// the offline-fallback hazard's audit arm). The pure plan sees only the manifest and
 /// the shells, so it can guarantee the fallback rides the install fetch
 /// but not that the fetch SUCCEEDS; the emit site is where the dist
 /// exists, so the answerability check lives here: the URL is answerable

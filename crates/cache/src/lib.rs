@@ -157,14 +157,17 @@ impl Entry {
     #[must_use]
     pub fn fresh_until(&self) -> u64 {
         self.stored_at
-            .saturating_add(self.policy.ttl.as_millis() as u64)
+            .saturating_add(u64::try_from(self.policy.ttl.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// Last unix-ms instant at which this entry may still be served stale (TTL + SWR).
     /// `stale_if_error` is honored by the caller (render layer), not by this window.
     #[must_use]
     pub fn stale_until(&self) -> u64 {
-        let swr = self.policy.swr.map_or(0, |d| d.as_millis() as u64);
+        let swr = self
+            .policy
+            .swr
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         self.fresh_until().saturating_add(swr)
     }
 }
@@ -275,7 +278,7 @@ pub trait CacheHandler: Send + Sync {
 pub fn build_id(parts: &[&[u8]]) -> String {
     let mut h = Hasher::new();
     for p in parts {
-        h.update(&(p.len() as u32).to_le_bytes());
+        h.update(&u32::try_from(p.len()).unwrap_or(u32::MAX).to_le_bytes());
         h.update(p);
     }
     h.finalize().to_hex().to_string()[..16].to_string()

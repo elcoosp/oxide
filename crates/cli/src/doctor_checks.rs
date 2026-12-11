@@ -126,9 +126,6 @@ pub(crate) fn cache_handler_reachability(
     handler: &CacheHandlerConfig,
     probes: &DoctorProbes,
 ) -> Vec<CheckRow> {
-    let mut rows = Vec::new();
-    // A declaration-order walk: the sharded composite folds its members
-    // in the order the config declared them.
     fn walk(handler: &CacheHandlerConfig, probes: &DoctorProbes, rows: &mut Vec<CheckRow>) {
         match handler {
             CacheHandlerConfig::Memory | CacheHandlerConfig::Disk => {}
@@ -177,6 +174,9 @@ pub(crate) fn cache_handler_reachability(
             }
         }
     }
+    let mut rows = Vec::new();
+    // A declaration-order walk: the sharded composite folds its members
+    // in the order the config declared them.
     walk(handler, probes, &mut rows);
     rows
 }
@@ -257,7 +257,7 @@ pub(crate) fn clock_skew_check(pair: Option<(i64, i64)>) -> CheckRow {
 // ------------------------------------------------------------- real probes
 
 /// The real reachability probe: a 1-second-bounded TCP connect. DNS
-/// resolution rides the same bound's to_socket_addrs call (a doctor check
+/// resolution rides the same bound's `to_socket_addrs` call (a doctor check
 /// may wait one second; it may not hang).
 pub(crate) fn tcp_connect(host: &str, port: u16) -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
@@ -338,7 +338,9 @@ pub(crate) fn authority_clock(handler: &CacheHandlerConfig) -> Option<(i64, i64)
     let system = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
-        .as_secs() as i64;
+        .as_secs()
+        .try_into()
+        .unwrap_or(i64::MAX);
     Some((system, authority))
 }
 

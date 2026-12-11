@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::Path;
 
 /// §16.4: stamp the project's locales into `dist/client/client.manifest.json`.
 ///
@@ -28,12 +28,10 @@ pub(crate) fn stamp_i18n_locales(root: &Path, cfg: &oxide_fw_config::OxideConfig
     // 404 on every load. `dist/client/messages/` is the artifact that
     // decides it.
     let emitted = root.join("dist/client/messages");
-    let has_catalogs = std::fs::read_dir(&emitted)
-        .map(|rd| {
-            rd.flatten()
-                .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
-        })
-        .unwrap_or(false);
+    let has_catalogs = std::fs::read_dir(&emitted).is_ok_and(|rd| {
+        rd.flatten()
+            .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("json"))
+    });
     if has_catalogs {
         obj.insert(
             "i18n_locales".to_string(),

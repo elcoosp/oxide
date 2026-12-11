@@ -24,7 +24,7 @@
 //! file's ([`scanned_sources`]), so dev and build can never disagree
 //! about what was scanned.
 
-use crate::*;
+use crate::Writer;
 
 /// The framework string the §V2-F01 inference order answers, mapped onto
 /// the scan dialect. `.tsx` files that declare Solid (pragma or project)
@@ -80,7 +80,7 @@ fn walk_client_sources(dir: &std::path::Path, rel: &str, files: &mut Vec<std::pa
         return;
     };
     let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
+    entries.sort_by_key(std::fs::DirEntry::file_name);
     for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
         let child_rel = if rel.is_empty() {

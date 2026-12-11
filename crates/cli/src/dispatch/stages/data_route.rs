@@ -1,7 +1,7 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_data_route — the §8.4 `/__data` endpoint (the sketch's
+//! `stage_data_route` — the §8.4 `/__data` endpoint (the sketch's
 //! `stage_data_route`): the loader-only route-data response with the same
 //! middleware locals/headers the SSR render saw. Since the V2-A06
 //! follow-up adoption the load phase runs the §9.2 parallel load graph
@@ -9,7 +9,7 @@
 //! plus the page's own `parent()` verdict the graph serializes the page
 //! node on.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx, RouteDataArgs, route_data_response};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)

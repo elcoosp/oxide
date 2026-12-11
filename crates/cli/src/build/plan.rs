@@ -1,13 +1,22 @@
-//! Moved verbatim from build/cmd.rs by scripts/build_phase_split.py (V2-A01 phase 2).
+//! Moved verbatim from build/cmd.rs by `scripts/build_phase_split.py` (V2-A01 phase 2).
 //!
-//! phase_plan — entry sets, boot entry, precompile pass, bundle options
+//! `phase_plan` — entry sets, boot entry, precompile pass, bundle options
 //! (spec WP-A01 phase 2, the front half of `phase_bundle_client`). Builds the
 //! client/server entry maps, the synthetic `__boot__` entry, the Tier-B-backed
 //! precompile pass for both envs, the config bundle, the transform hooks, the
 //! two `BundleOptions` (svg?react + img?w virtual modules included) and the
 //! `RolldownBundler`. Produces everything the two bundle phases read.
 
-use crate::*;
+use crate::{
+    BTreeMap, BuildCtx, BundleEnvArgs, PathBuf, build_css_transform_hook,
+    build_js_plugin_generate_bundle_hook, build_js_plugin_hook, build_js_plugin_load_hook,
+    build_js_plugin_render_chunk_hook, build_js_plugin_resolve_hook,
+    build_js_plugin_transform_html_hook, build_secret, build_transform_hook,
+    build_wasm_load_resolve_hooks, bundle_env_options, canonical_route_id,
+    compose_transform_outputs, copy_tree, emit_config_bundle, extract_img_w_spec,
+    extract_svg_react_spec, fire_lifecycle_hook, generate_island_boot_entry, islands_for_boot,
+    jsx_import_source_for, plugin_declares_any, precompile, precompile_cache, tailwind,
+};
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
@@ -86,9 +95,7 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
             .entries
             .iter()
             .any(|e| matches!(e.kind, oxide_fw_router::RouteKind::Page));
-        if !has_page_routes {
-            None
-        } else {
+        if has_page_routes {
             let framework = cfg
                 .framework
                 .adapter
@@ -128,6 +135,8 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
                 );
             }
             Some("__boot__".to_string())
+        } else {
+            None
         }
     };
 
@@ -163,11 +172,8 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
         (Some(_), Some(list), Some(b)) => list.iter().any(|t| t == b),
         (Some(_), None, _) => {
             // No explicit list — default trusted: main + release/*.
-            matches!(branch.as_deref(), Some("main") | Some("master"))
-                || branch
-                    .as_deref()
-                    .map(|b| b.starts_with("release/"))
-                    .unwrap_or(false)
+            matches!(branch.as_deref(), Some("main" | "master"))
+                || branch.as_deref().is_some_and(|b| b.starts_with("release/"))
         }
         (Some(_), _, None) => {
             eprintln!(
@@ -202,8 +208,7 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
             if cfg.build.remote_cache.is_some() {
                 eprintln!(
                     "cache: remote attached only for trusted branches (writeBranches); \
-                         current branch = {:?}, using local only",
-                    branch
+                         current branch = {branch:?}, using local only"
                 );
             }
             local
@@ -321,7 +326,8 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("copying public/ into dist/: {e}"))?;
     }
 
-    let css_transform = build_css_transform_hook(cfg, tw_output.map(std::sync::Arc::new));
+    let tw_arc = tw_output.map(std::sync::Arc::new);
+    let css_transform = build_css_transform_hook(cfg, tw_arc.as_ref());
 
     let client_opts = bundle_env_options(BundleEnvArgs {
         env: oxide_fw_bundler::BundleEnv::Client,
@@ -468,8 +474,12 @@ pub(crate) async fn phase_plan(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {
         build_js_plugin_generate_bundle_hook(rootp, cfg, stack.tooling_pool.as_ref());
     let js_transform_html_hook =
         build_js_plugin_transform_html_hook(rootp, cfg, stack.tooling_pool.as_ref());
-    client_opts.render_chunk_hook = js_render_chunk_hook.clone();
-    client_opts.generate_bundle_hook = js_generate_bundle_hook.clone();
+    client_opts
+        .render_chunk_hook
+        .clone_from(&js_render_chunk_hook);
+    client_opts
+        .generate_bundle_hook
+        .clone_from(&js_generate_bundle_hook);
     server_opts.render_chunk_hook = js_render_chunk_hook;
     server_opts.generate_bundle_hook = js_generate_bundle_hook;
     let transform_html_hook = js_transform_html_hook;

@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{OxideError, PathBuf, Writer};
 
 /// V2-F15: the replay executor the [`ReplayRunner`] drives — one HTTP
 /// request against the replay server's loopback address, built from the
@@ -18,6 +18,21 @@ impl oxide_fw_dispatch::replay::ReplayExecutor for ReplayHttpExecutor {
         &self,
         record: &oxide_fw_dispatch::record::RequestRecord,
     ) -> Result<oxide_fw_dispatch::replay::ExecutedResponse, oxide_fw_diagnostics::OxideError> {
+        const SKIP_REQUEST_HEADERS: [&str; 6] = [
+            "host",
+            "content-length",
+            "connection",
+            "transfer-encoding",
+            "keep-alive",
+            "upgrade",
+        ];
+        const SKIP_RESPONSE_HEADERS: [&str; 5] = [
+            "date",
+            "content-length",
+            "transfer-encoding",
+            "connection",
+            "keep-alive",
+        ];
         use oxide_fw_diagnostics::Diagnostic;
         let client = reqwest::Client::new();
         let url = format!("http://{}{}", self.addr, record.request.url);
@@ -34,14 +49,6 @@ impl oxide_fw_dispatch::replay::ReplayExecutor for ReplayHttpExecutor {
                 })?;
         // The transport headers are per-connection state, not recorded
         // request identity — the client mints its own.
-        const SKIP_REQUEST_HEADERS: [&str; 6] = [
-            "host",
-            "content-length",
-            "connection",
-            "transfer-encoding",
-            "keep-alive",
-            "upgrade",
-        ];
         let mut req = client.request(method, &url);
         for (k, v) in &record.request.headers {
             if SKIP_REQUEST_HEADERS
@@ -64,13 +71,6 @@ impl oxide_fw_dispatch::replay::ReplayExecutor for ReplayHttpExecutor {
         // The transport-added headers are per-response state the diff
         // already treats as re-derived or would misread (a reqwest body
         // length is not the app's answer).
-        const SKIP_RESPONSE_HEADERS: [&str; 5] = [
-            "date",
-            "content-length",
-            "transfer-encoding",
-            "connection",
-            "keep-alive",
-        ];
         let status = resp.status().as_u16();
         let headers: Vec<(String, String)> = resp
             .headers()
@@ -229,7 +229,7 @@ pub(crate) async fn cmd_replay(
                     "{}",
                     serde_json::json!({"ok": report.ok, "divergences": report.divergences})
                 );
-                return Ok(if report.ok { 0 } else { 1 });
+                return Ok(i32::from(!report.ok));
             }
             if report.stale_build {
                 outln!(
@@ -248,7 +248,7 @@ pub(crate) async fn cmd_replay(
             // The `--diff` verdict decides the exit; without `--diff` a
             // clean run is a clean exit.
             if diff {
-                Ok(if report.ok { 0 } else { 1 })
+                Ok(i32::from(!report.ok))
             } else {
                 Ok(0)
             }

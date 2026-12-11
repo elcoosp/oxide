@@ -1,6 +1,17 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    DevFlags, PathBuf, StartedServer, Writer, build_client_bundle, build_hmr_graph, build_secret,
+    call_js_plugin_hook, canonical_route_id, collect_plugin_paths_for_hook,
+    consolidate_tailwind_css_and_manifest, content_source_changed, emit_content_search_indexes,
+    enrich_manifest_layout_chains, ensure_dev_client_bundle, find_config_file, framework_shim,
+    hmr_route_data_update, is_client_source, load_config_or_default, populate_dev_component_source,
+    read_json, refine_render_modes_from_ast, resolve_cache_handler_via_plugin, scan_routes,
+    scan_routes_with_plugins, stamp_i18n_locales, start_server_inner, start_server_inner_full,
+    tailwind,
+};
+#[cfg(feature = "search")]
+use crate::{emit_search_engine_index, refresh_search_index};
 
 /// [wr208] Rebuild local workspace packages whose `dist/` is older than `src/`.
 /// Without this, edits to `packages/core/src/*.ts` never reach the client
@@ -63,17 +74,18 @@ pub(crate) fn rebuild_stale_workspace_packages(rootp: &std::path::Path) {
     // the exact binary that is serving right now.
     let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
     let mut paths: Vec<std::path::PathBuf> = exe_dir.into_iter().collect();
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let path_env = std::env::join_paths(&paths)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default());
+    let path_env = std::env::join_paths(&paths).map_or_else(
+        |_| std::env::var("PATH").unwrap_or_default(),
+        |p| p.to_string_lossy().into_owned(),
+    );
     for pkg in &to_rebuild {
         let name = pkg.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-        eprintln!("  · packages/{}", name);
+        eprintln!("  · packages/{name}");
         let _ = std::process::Command::new("pnpm")
             .args(["build"])
             .current_dir(pkg)
@@ -94,6 +106,7 @@ pub(crate) fn rebuild_stale_workspace_packages(rootp: &std::path::Path) {
 pub(crate) fn install_dev_log_file() {
     use std::io::Write as _;
     use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt as _;
 
     let raw = match std::env::var("OXIDE_DEV_LOG_FILE") {
         Ok(v) if !v.is_empty() => v,
@@ -116,10 +129,10 @@ pub(crate) fn install_dev_log_file() {
     let panic_sink = Arc::clone(&sink);
     std::panic::set_hook(Box::new(move |info| {
         if let Ok(mut f) = panic_sink.lock() {
-            let loc = info
-                .location()
-                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-                .unwrap_or_else(|| "<unknown>".to_string());
+            let loc = info.location().map_or_else(
+                || "<unknown>".to_string(),
+                |l| format!("{}:{}:{}", l.file(), l.line(), l.column()),
+            );
             let msg = info.payload();
             let msg = msg
                 .downcast_ref::<&str>()
@@ -158,7 +171,6 @@ pub(crate) fn install_dev_log_file() {
     // self-contained, initialize a dedicated global default here — calls
     // that initialize their own subscriber later will override it, which is
     // acceptable: the panic hook above is the critical capture path.
-    use tracing_subscriber::layer::SubscriberExt as _;
     let _ =
         tracing::subscriber::set_global_default(tracing_subscriber::registry().with(file_layer));
     eprintln!("oxide dev: logging to {path} (OXIDE_DEV_LOG_FILE)");
@@ -170,6 +182,119 @@ pub(crate) async fn cmd_dev(
     flags: DevFlags,
     w: Writer<'_>,
 ) -> anyhow::Result<i32> {
+    use tokio::io::AsyncReadExt as _;
+    struct LockFileCompute(std::path::PathBuf);
+    impl oxide_fw_graph::Compute for LockFileCompute {
+        fn compute(
+            &self,
+            ctx: &mut oxide_fw_graph::ComputeCtx,
+        ) -> oxide_fw_diagnostics::Result<oxide_fw_graph::NodeOutput> {
+            let bytes = ctx.fs.read_file(&self.0).unwrap_or_default();
+            Ok(oxide_fw_graph::NodeOutput {
+                hash: blake3::hash(&bytes),
+                artifact: None,
+                deps: std::collections::BTreeSet::default(),
+            })
+        }
+    }
+
+    struct FileCompute(std::path::PathBuf);
+    impl oxide_fw_graph::Compute for FileCompute {
+        fn compute(
+            &self,
+            ctx: &mut oxide_fw_graph::ComputeCtx,
+        ) -> oxide_fw_diagnostics::Result<oxide_fw_graph::NodeOutput> {
+            let bytes = ctx.fs.read_file(&self.0).unwrap_or_default();
+            Ok(oxide_fw_graph::NodeOutput {
+                hash: blake3::hash(&bytes),
+                artifact: None,
+                deps: std::collections::BTreeSet::default(),
+            })
+        }
+    }
+
+    const IDLE_WARM: std::time::Duration = std::time::Duration::from_secs(2);
+
+    async fn invalidate_framework_modules(
+        pool: Option<&std::sync::Arc<dyn oxide_fw_jshost::Pool>>,
+        root: &std::path::Path,
+    ) {
+        if let Some(pool) = pool {
+            let host = oxide_fw_jshost::FrameworkHost::new(std::sync::Arc::clone(pool));
+            match host.invalidate_all().await {
+                Ok(generation) => {
+                    let gen_path = root.join(".oxide").join("hmr-generation");
+                    if let Some(parent) = gen_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&gen_path, generation.to_string());
+                    tracing::debug!(generation, "framework modules invalidated on ALL workers");
+                }
+                Err(e) => tracing::warn!(
+                    code = %e.0.code,
+                    error = %e.0.message,
+                    "framework invalidate_all failed",
+                ),
+            }
+        }
+    }
+
+    fn graph_invalidated(
+        dev_graph: &oxide_fw_graph::DemandGraph,
+        ev: &oxide_fw_dev::FileEvent,
+    ) -> bool {
+        let path = match ev {
+            oxide_fw_dev::FileEvent::Modified(p)
+            | oxide_fw_dev::FileEvent::Created(p)
+            | oxide_fw_dev::FileEvent::Removed(p) => p.clone(),
+        };
+        // §5.5 / §5-E: a lockfile change invalidates every resolver edge. A
+        // `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` / `bun.lockb`
+        // / `Cargo.lock` change can bump a package version that a module's
+        // import resolved against — the file's own hash does not change, so
+        // only the resolver edge catches it. `Input::Resolver` collapses to
+        // the specifier's identity in `InputId::of`, so there is no
+        // specifier to name here; instead the invalidation is broadcast by
+        // bumping the graph's version epoch, which the demand graph treats as
+        // a revalidation of every node whose deps cannot prove they survived.
+        //
+        // A directory-scoped invalidation of every `Input::Resolver` is what
+        // the spec's §5.5 says a lockfile change must do; the graph's API
+        // does not currently expose "invalidate by input kind" (its
+        // `invalidate(&[Input])` names a specific input), so the honest
+        // shape today is: an empty `invalidate([])` bumps the epoch and
+        // forces every node without a proven-survivor dep to recompute.
+        let base_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if matches!(
+            base_name,
+            "package-lock.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
+                | "bun.lockb"
+                | "Cargo.lock"
+                | "bun.lock"
+        ) {
+            // Broadcast: bump the epoch, then re-seed the lockfile's own node
+            // so the graph has something to invalidate against.
+            let _ = dev_graph.invalidate(&[]);
+            let lock_key = oxide_fw_graph::NodeKey::new(path.to_string_lossy().as_ref());
+            dev_graph.register(
+                lock_key.clone(),
+                std::sync::Arc::new(LockFileCompute(path.clone())),
+            );
+            let _ = dev_graph.get(&lock_key, &LockFileCompute(path.clone()));
+            return true;
+        }
+        let key = oxide_fw_graph::NodeKey::new(path.to_string_lossy().as_ref());
+        // (Re)register a compute that reads the file.
+        dev_graph.register(key.clone(), std::sync::Arc::new(FileCompute(path.clone())));
+        // Seed the node and, on a re-read, let early cutoff decide.
+        let _ = dev_graph.get(&key, &FileCompute(path.clone()));
+        !dev_graph
+            .invalidate(&[oxide_fw_graph::Input::Node(key, blake3::hash(&[]))])
+            .is_empty()
+    }
+
     install_dev_log_file();
     // V2-F15: the `--include-secrets` toggle rides the env the way the
     // other dev toggles do (`OXIDE_DEV_NO_ESM`) — the stack builder reads
@@ -419,7 +544,7 @@ pub(crate) async fn cmd_dev(
         )
         .await?;
         tracing::info!(
-            elapsed_ms = t0.elapsed().as_millis() as u64,
+            elapsed_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),
             "dev: initial client bundle (cold worker)"
         );
     }
@@ -582,14 +707,16 @@ pub(crate) async fn cmd_dev(
         }
     }
     // Watch the OG JSX component file if configured (for hot reload of custom OG images)
-    if cfg.og.use_jsx && cfg.og.jsx_component.is_some() {
-        if let Some(jsx_path) = &cfg.og.jsx_component {
-            let jsx_full_path = rootp.join(jsx_path);
-            if let Some(parent) = jsx_full_path.parent() {
-                if parent.is_dir() && !watch_roots.iter().any(|r| jsx_full_path.starts_with(r)) {
-                    watch_roots.push(parent.to_path_buf());
-                }
-            }
+    if cfg.og.use_jsx
+        && cfg.og.jsx_component.is_some()
+        && let Some(jsx_path) = &cfg.og.jsx_component
+    {
+        let jsx_full_path = rootp.join(jsx_path);
+        if let Some(parent) = jsx_full_path.parent()
+            && parent.is_dir()
+            && !watch_roots.iter().any(|r| jsx_full_path.starts_with(r))
+        {
+            watch_roots.push(parent.to_path_buf());
         }
     }
     // V2-E12: the workspace links join the watch set — the linked packages
@@ -634,117 +761,11 @@ pub(crate) async fn cmd_dev(
     // §13.3: on any file-change event, bump the worker's module generation
     // so the next render/load sees fresh code. Best-effort: log a warning
     // if the worker is unavailable; never fails the dev loop.
-    async fn invalidate_framework_modules(
-        pool: &Option<std::sync::Arc<dyn oxide_fw_jshost::Pool>>,
-        root: &std::path::Path,
-    ) {
-        if let Some(pool) = pool.as_ref() {
-            let host = oxide_fw_jshost::FrameworkHost::new(std::sync::Arc::clone(pool));
-            match host.invalidate_all().await {
-                Ok(generation) => {
-                    let gen_path = root.join(".oxide").join("hmr-generation");
-                    if let Some(parent) = gen_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = std::fs::write(&gen_path, generation.to_string());
-                    tracing::debug!(generation, "framework modules invalidated on ALL workers");
-                }
-                Err(e) => tracing::warn!(
-                    code = %e.0.code,
-                    error = %e.0.message,
-                    "framework invalidate_all failed",
-                ),
-            }
-        }
-    }
 
     // PERF-08: register a graph node per changed file and invalidate it. The
     // returned set is non-empty only when a node actually recomputed (early
     // cutoff spares unchanged content), so the worker generation bumps only
     // when there is real new code to see.
-    fn graph_invalidated(
-        dev_graph: &oxide_fw_graph::DemandGraph,
-        ev: &oxide_fw_dev::FileEvent,
-    ) -> bool {
-        let path = match ev {
-            oxide_fw_dev::FileEvent::Modified(p)
-            | oxide_fw_dev::FileEvent::Created(p)
-            | oxide_fw_dev::FileEvent::Removed(p) => p.clone(),
-        };
-        // §5.5 / §5-E: a lockfile change invalidates every resolver edge. A
-        // `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` / `bun.lockb`
-        // / `Cargo.lock` change can bump a package version that a module's
-        // import resolved against — the file's own hash does not change, so
-        // only the resolver edge catches it. `Input::Resolver` collapses to
-        // the specifier's identity in `InputId::of`, so there is no
-        // specifier to name here; instead the invalidation is broadcast by
-        // bumping the graph's version epoch, which the demand graph treats as
-        // a revalidation of every node whose deps cannot prove they survived.
-        //
-        // A directory-scoped invalidation of every `Input::Resolver` is what
-        // the spec's §5.5 says a lockfile change must do; the graph's API
-        // does not currently expose "invalidate by input kind" (its
-        // `invalidate(&[Input])` names a specific input), so the honest
-        // shape today is: an empty `invalidate([])` bumps the epoch and
-        // forces every node without a proven-survivor dep to recompute.
-        let base_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if matches!(
-            base_name,
-            "package-lock.json"
-                | "pnpm-lock.yaml"
-                | "yarn.lock"
-                | "bun.lockb"
-                | "Cargo.lock"
-                | "bun.lock"
-        ) {
-            // Broadcast: bump the epoch, then re-seed the lockfile's own node
-            // so the graph has something to invalidate against.
-            let _ = dev_graph.invalidate(&[]);
-            let lock_key = oxide_fw_graph::NodeKey::new(path.to_string_lossy().as_ref());
-            struct LockFileCompute(std::path::PathBuf);
-            impl oxide_fw_graph::Compute for LockFileCompute {
-                fn compute(
-                    &self,
-                    ctx: &mut oxide_fw_graph::ComputeCtx,
-                ) -> oxide_fw_diagnostics::Result<oxide_fw_graph::NodeOutput> {
-                    let bytes = ctx.fs.read_file(&self.0).unwrap_or_default();
-                    Ok(oxide_fw_graph::NodeOutput {
-                        hash: blake3::hash(&bytes),
-                        artifact: None,
-                        deps: Default::default(),
-                    })
-                }
-            }
-            dev_graph.register(
-                lock_key.clone(),
-                std::sync::Arc::new(LockFileCompute(path.clone())),
-            );
-            let _ = dev_graph.get(&lock_key, &LockFileCompute(path.clone()));
-            return true;
-        }
-        let key = oxide_fw_graph::NodeKey::new(path.to_string_lossy().as_ref());
-        // (Re)register a compute that reads the file.
-        struct FileCompute(std::path::PathBuf);
-        impl oxide_fw_graph::Compute for FileCompute {
-            fn compute(
-                &self,
-                ctx: &mut oxide_fw_graph::ComputeCtx,
-            ) -> oxide_fw_diagnostics::Result<oxide_fw_graph::NodeOutput> {
-                let bytes = ctx.fs.read_file(&self.0).unwrap_or_default();
-                Ok(oxide_fw_graph::NodeOutput {
-                    hash: blake3::hash(&bytes),
-                    artifact: None,
-                    deps: Default::default(),
-                })
-            }
-        }
-        dev_graph.register(key.clone(), std::sync::Arc::new(FileCompute(path.clone())));
-        // Seed the node and, on a re-read, let early cutoff decide.
-        let _ = dev_graph.get(&key, &FileCompute(path.clone()));
-        !dev_graph
-            .invalidate(&[oxide_fw_graph::Input::Node(key, blake3::hash(&[]))])
-            .is_empty()
-    }
 
     if once {
         let events = watcher
@@ -776,7 +797,7 @@ pub(crate) async fn cmd_dev(
                 )
                 .await;
                 for r in results {
-                    if r.get("reload").and_then(|b| b.as_bool()) == Some(true) {
+                    if r.get("reload").and_then(serde_json::Value::as_bool) == Some(true) {
                         force_reload = true;
                     }
                 }
@@ -790,7 +811,7 @@ pub(crate) async fn cmd_dev(
         }
         let any = events.iter().any(|e| graph_invalidated(&dev_graph, e));
         if any {
-            invalidate_framework_modules(&hmr_pool, &rootp).await;
+            invalidate_framework_modules(hmr_pool.as_ref(), &rootp).await;
         }
         outln!(w, "dev ready — {} change(s) in first poll", events.len());
         let _ = started.shutdown.send(true);
@@ -801,7 +822,6 @@ pub(crate) async fn cmd_dev(
     // PERF-11: idle pre-warm (§13.1). After `IDLE_WARM` with no change, issue
     // a request for each page route so the first real hit is warm. The set is
     // warmed once per quiet period; a change resets the timer.
-    const IDLE_WARM: std::time::Duration = std::time::Duration::from_secs(2);
     let dev_addr = started.addr;
     let page_routes: Vec<String> = tree
         .entries
@@ -864,7 +884,7 @@ pub(crate) async fn cmd_dev(
                     | oxide_fw_dev::FileEvent::Created(p)
                     | oxide_fw_dev::FileEvent::Removed(p) => p,
                 };
-                !p.components().any(|c| c.as_os_str() == ".oxide")
+                p.components().all(|c| c.as_os_str() != ".oxide")
                     // The app's own dist AND every workspace package's dist
                     // (the packages/* dirs are watch roots of their own):
                     // framework dist churn is picked up by
@@ -914,11 +934,13 @@ pub(crate) async fn cmd_dev(
                 };
                 matches!(
                     p.file_name().and_then(|n| n.to_str()),
-                    Some("package-lock.json")
-                        | Some("pnpm-lock.yaml")
-                        | Some("yarn.lock")
-                        | Some("bun.lockb")
-                        | Some("Cargo.lock")
+                    Some(
+                        "package-lock.json"
+                            | "pnpm-lock.yaml"
+                            | "yarn.lock"
+                            | "bun.lockb"
+                            | "Cargo.lock"
+                    )
                 )
             });
             // §3.3: a lockfile change OR a `node_modules/<pkg>/package.json`
@@ -1048,10 +1070,7 @@ pub(crate) async fn cmd_dev(
                 let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
                     return false;
                 };
-                name.starts_with(".env")
-                    && p.parent()
-                        .map(|par| par == rootp.as_path())
-                        .unwrap_or(false)
+                name.starts_with(".env") && p.parent().is_some_and(|par| par == rootp.as_path())
             });
             if env_file_changed {
                 // §3.4: full reload. `serve_source_file` reads the env fresh
@@ -1085,20 +1104,20 @@ pub(crate) async fn cmd_dev(
             if og_jsx_changed {
                 tracing::info!("§16.3: OG JSX component changed — clearing OG cache");
                 let og_cache_dir = rootp.join(".oxide").join("cache").join("og");
-                if og_cache_dir.is_dir() {
-                    if let Ok(entries) = std::fs::read_dir(&og_cache_dir) {
-                        for entry in entries.flatten() {
-                            let _ = std::fs::remove_file(entry.path());
-                        }
+                if og_cache_dir.is_dir()
+                    && let Ok(entries) = std::fs::read_dir(&og_cache_dir)
+                {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::remove_file(entry.path());
                     }
                 }
                 // Also clear the output directory if it exists
                 let og_out_dir = rootp.join("dist").join("_oxide").join("og");
-                if og_out_dir.is_dir() {
-                    if let Ok(entries) = std::fs::read_dir(&og_out_dir) {
-                        for entry in entries.flatten() {
-                            let _ = std::fs::remove_file(entry.path());
-                        }
+                if og_out_dir.is_dir()
+                    && let Ok(entries) = std::fs::read_dir(&og_out_dir)
+                {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::remove_file(entry.path());
                     }
                 }
                 if let Some(hub) = started.hmr.as_ref() {
@@ -1108,7 +1127,7 @@ pub(crate) async fn cmd_dev(
                     });
                 }
             }
-            invalidate_framework_modules(&hmr_pool, &rootp).await;
+            invalidate_framework_modules(hmr_pool.as_ref(), &rootp).await;
             let needs_client_rebuild = !cfg.dev.esm
                 && events.iter().any(|e| {
                     let p = match e {
@@ -1158,7 +1177,8 @@ pub(crate) async fn cmd_dev(
                     Ok(()) => {
                         tracing::info!(
                             changed = changed_paths.len(),
-                            elapsed_ms = t0.elapsed().as_millis() as u64,
+                            elapsed_ms =
+                                u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX),
                             "watcher: incremental client bundle OK"
                         );
                         let manifest_path = rootp.join("dist/client/client.manifest.json");
@@ -1229,7 +1249,7 @@ pub(crate) async fn cmd_dev(
                     )
                     .await;
                     for r in results {
-                        if r.get("reload").and_then(|b| b.as_bool()) == Some(true) {
+                        if r.get("reload").and_then(serde_json::Value::as_bool) == Some(true) {
                             force_reload = true;
                         }
                     }
@@ -1342,9 +1362,7 @@ pub(crate) async fn cmd_dev(
                                 // the synthetic plan the policy reads says so.
                                 &oxide_fw_dev::boundary::ClassifiedPlan {
                                     kind: oxide_fw_dev::UpdateKind::Css,
-                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![
-                                        path.to_path_buf(),
-                                    ]),
+                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![path.clone()]),
                                 },
                                 &state_policy,
                                 // The rebuilt sheet is served at `url` — the
@@ -1400,7 +1418,7 @@ pub(crate) async fn cmd_dev(
                             // changed sheet — and the emitted frames below
                             // stay byte-identical to the pre-substrate wire.
                             let changed_pb =
-                                std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                                std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                             let graph = build_hmr_graph(&rootp, &rootp.join(&cfg.routes.dir));
                             let classified = {
                                 let importers: std::collections::HashMap<
@@ -1432,10 +1450,10 @@ pub(crate) async fn cmd_dev(
                                         "DEV-HMR: a style swap planned a full reload"
                                     );
                                 }
-                            } else if !graph
+                            } else if graph
                                 .importers
                                 .get(&changed_pb)
-                                .is_some_and(|imps| !imps.is_empty())
+                                .is_none_or(std::collections::BTreeSet::is_empty)
                             {
                                 // DEV-HMR-002: the graph has no edge for this
                                 // stylesheet — the swap still runs (a static
@@ -1497,9 +1515,7 @@ pub(crate) async fn cmd_dev(
                                 // construction).
                                 &oxide_fw_dev::boundary::ClassifiedPlan {
                                     kind: oxide_fw_dev::UpdateKind::Css,
-                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![
-                                        path.to_path_buf(),
-                                    ]),
+                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![path.clone()]),
                                 },
                                 &state_policy,
                                 vec![oxide_fw_dev::UpdateEntry::stamped(
@@ -1559,9 +1575,7 @@ pub(crate) async fn cmd_dev(
                                 // surface (boundary-scoped by construction).
                                 &oxide_fw_dev::boundary::ClassifiedPlan {
                                     kind: oxide_fw_dev::UpdateKind::Data,
-                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![
-                                        path.to_path_buf(),
-                                    ]),
+                                    plan: oxide_fw_dev::boundary::Plan::Update(vec![path.clone()]),
                                 },
                                 &state_policy,
                                 vec![oxide_fw_dev::UpdateEntry::stamped(
@@ -1659,7 +1673,7 @@ pub(crate) async fn cmd_dev(
                                     // so the page's import binding kept the
                                     // old module bytes).
                                     let changed_pb = std::fs::canonicalize(path)
-                                        .unwrap_or_else(|_| path.to_path_buf());
+                                        .unwrap_or_else(|_| path.clone());
                                     let graph =
                                         build_hmr_graph(&rootp, &rootp.join(&cfg.routes.dir));
                                     // An orphan (nothing imports the changed
@@ -2035,7 +2049,6 @@ pub(crate) async fn cmd_dev(
                     );
                     let _ = s.write_all(req.as_bytes()).await;
                     let mut buf = [0u8; 512];
-                    use tokio::io::AsyncReadExt as _;
                     let _ = s.read(&mut buf).await;
                 }
             }
@@ -2049,6 +2062,9 @@ pub(crate) async fn cmd_dev(
 /// The dev server start with the §V2-F08 finish's native consult threaded
 /// through: `native_fns` is the caller-held live host (`cmd_dev` passes the
 /// dev loop's handle; `None` rides the boot mount walk).
+///
+/// # Errors
+/// Propagates startup failures (config load, bind, backend spawn) via `anyhow`.
 pub async fn start_dev_server_full(
     root: &str,
     port: Option<u16>,
@@ -2072,6 +2088,8 @@ pub async fn start_dev_server_full(
     .await
 }
 
+/// # Errors
+/// Propagates `start_server_inner`'s startup failure unchanged.
 pub async fn start_dev_server(root: &str, port: Option<u16>) -> anyhow::Result<StartedServer> {
     start_server_inner(root, port, true).await
 }

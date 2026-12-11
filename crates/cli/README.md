@@ -26,7 +26,7 @@ The commands:
 - **`oxide routes`** — print the route table with render modes and L0 eligibility
 - **`oxide analyze`** — per-route JS byte budget report
 - **`oxide why`** — importers of a module (§13.4) or why a route is dynamic with OX-DYN reasons (`--route`)
-- **`oxide migrate`** — codemod from Next / Nuxt / SvelteKit / Vite
+- **`oxide migrate`** — codemod from Next / Nuxt / `SvelteKit` / Vite
 - **`oxide doctor`** — environment and config health
 - **`oxide add <pkg>`** — install and register an Oxide module
 - **`oxide generate`** — scaffold a route / layout / action

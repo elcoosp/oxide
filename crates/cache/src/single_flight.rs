@@ -37,7 +37,8 @@ impl SingleFlight {
 
     /// Acquire the right to compute `key`: `Owner(tx)` if no flight is in progress,
     /// otherwise `Follower(rx)` subscribed to the owner's channel.
-    pub async fn acquire(
+    #[must_use]
+    pub fn acquire(
         &self,
         map: &DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>,
         key: &str,
@@ -60,7 +61,8 @@ impl SingleFlight {
     /// followers. `entry = None` models an owner that failed to compute — the entry is
     /// still removed so the next acquirer can start a fresh flight. Returns the number
     /// of followers reached (send failures with no subscribers are ignored).
-    pub async fn publish_and_cleanup(
+    #[must_use]
+    pub fn publish_and_cleanup(
         &self,
         map: &DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>,
         key: &str,
@@ -199,29 +201,27 @@ mod tests {
         let map: DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>> = DashMap::new();
 
         // First acquire owns; follow-up acquires coalesce onto it.
-        let FlightSlot::Owner(owner) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Owner(owner) = sf.acquire(&map, "k") else {
             panic!("first acquire must own");
         };
-        let f1 = sf.acquire(&map, "k").await;
-        let f2 = sf.acquire(&map, "k").await;
+        let f1 = sf.acquire(&map, "k");
+        let f2 = sf.acquire(&map, "k");
         assert!(matches!(f1, FlightSlot::Follower(_)));
         assert!(matches!(f2, FlightSlot::Follower(_)));
         assert_eq!(map.len(), 1);
 
         // Publish reaches both followers and removes the in-flight entry.
-        let n = sf
-            .publish_and_cleanup(
-                &map,
-                "k",
-                FlightSlot::Owner(owner),
-                Some(Arc::new(entry(b"v"))),
-            )
-            .await;
+        let n = sf.publish_and_cleanup(
+            &map,
+            "k",
+            FlightSlot::Owner(owner),
+            Some(Arc::new(entry(b"v"))),
+        );
         assert_eq!(n, 2);
         assert!(map.is_empty());
 
         // Next acquire starts a fresh flight.
-        assert!(matches!(sf.acquire(&map, "k").await, FlightSlot::Owner(_)));
+        assert!(matches!(sf.acquire(&map, "k"), FlightSlot::Owner(_)));
     }
 
     #[tokio::test]
@@ -231,7 +231,7 @@ mod tests {
         let map: Arc<DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>> =
             Arc::new(DashMap::new());
         let sf = SingleFlight::new();
-        let FlightSlot::Owner(tx) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Owner(tx) = sf.acquire(&map, "k") else {
             panic!("owner");
         };
         assert_eq!(map.len(), 1);
@@ -241,7 +241,7 @@ mod tests {
         }
         assert!(map.is_empty(), "early exit must clear the flight entry");
         // A fresh acquire owns again.
-        assert!(matches!(sf.acquire(&map, "k").await, FlightSlot::Owner(_)));
+        assert!(matches!(sf.acquire(&map, "k"), FlightSlot::Owner(_)));
     }
 
     #[tokio::test]
@@ -249,10 +249,10 @@ mod tests {
         let map: Arc<DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>> =
             Arc::new(DashMap::new());
         let sf = SingleFlight::new();
-        let FlightSlot::Owner(tx) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Owner(tx) = sf.acquire(&map, "k") else {
             panic!("owner");
         };
-        let FlightSlot::Follower(mut follower) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Follower(mut follower) = sf.acquire(&map, "k") else {
             panic!("follower");
         };
         let guard = FlightOwnerGuard::new(Arc::clone(&map), "k".to_string(), tx);
@@ -272,10 +272,10 @@ mod tests {
         let map: Arc<DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>> =
             Arc::new(DashMap::new());
         let sf = SingleFlight::new();
-        let FlightSlot::Owner(tx) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Owner(tx) = sf.acquire(&map, "k") else {
             panic!("owner");
         };
-        let FlightSlot::Follower(mut follower) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Follower(mut follower) = sf.acquire(&map, "k") else {
             panic!("follower");
         };
         let guard = FlightOwnerGuard::new(Arc::clone(&map), "k".to_string(), tx);
@@ -291,7 +291,7 @@ mod tests {
         let map: Arc<DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>>> =
             Arc::new(DashMap::new());
         let sf = SingleFlight::new();
-        let FlightSlot::Owner(tx) = sf.acquire(&map, "k").await else {
+        let FlightSlot::Owner(tx) = sf.acquire(&map, "k") else {
             panic!("owner");
         };
         let guard = FlightOwnerGuard::new(Arc::clone(&map), "k".to_string(), tx);
@@ -303,12 +303,10 @@ mod tests {
     async fn follower_slot_cleanup_is_a_no_op_publish() {
         let sf = SingleFlight::new();
         let map: DashMap<String, Arc<broadcast::Sender<Arc<Entry>>>> = DashMap::new();
-        let _owner = sf.acquire(&map, "k").await;
-        let follower = sf.acquire(&map, "k").await;
+        let _owner = sf.acquire(&map, "k");
+        let follower = sf.acquire(&map, "k");
         // A follower cannot publish; cleanup still removes the (now ownerless) entry.
-        let n = sf
-            .publish_and_cleanup(&map, "k", follower, Some(Arc::new(entry(b"v"))))
-            .await;
+        let n = sf.publish_and_cleanup(&map, "k", follower, Some(Arc::new(entry(b"v"))));
         assert_eq!(n, 0);
         assert!(map.is_empty());
     }

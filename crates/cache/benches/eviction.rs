@@ -64,6 +64,10 @@ fn bench_evict_write(c: &mut Criterion) {
             BenchmarkId::new("steady-state-set", label),
             &label,
             |b, _| {
+                // Criterion invokes this closure more than once (warmup +
+                // measurement), resetting `i` each time while the disk
+                // counter is cumulative — assert on the delta.
+                let base_evict = disk.evictions();
                 let mut i = 0u64;
                 b.iter(|| {
                     rt_handle.block_on(async {
@@ -80,7 +84,7 @@ fn bench_evict_write(c: &mut Criterion) {
                 // The honest post-condition: every set was also one
                 // eviction (the counter tells the truth).
                 assert_eq!(
-                    disk.evictions(),
+                    disk.evictions() - base_evict,
                     i,
                     "each steady-state set completed exactly one eviction"
                 );

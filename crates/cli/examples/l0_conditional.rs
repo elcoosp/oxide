@@ -90,7 +90,7 @@ fn main() {
     let ims = [("if-modified-since".to_string(), lm.clone())];
     match hit.serve_conditional(&ims, 1_700_000_000) {
         ServeOutcome::NotModified { .. } => {
-            println!("\nif-modified-since (unchanged) -> 304 (no re-download)")
+            println!("\nif-modified-since (unchanged) -> 304 (no re-download)");
         }
         ServeOutcome::Full { status, .. } => {
             panic!("the unchanged-entity IMS must answer 304, got {status}")
@@ -125,7 +125,7 @@ fn main() {
     ];
     match hit.serve_conditional(&both, 1_700_000_000) {
         ServeOutcome::Full { status, .. } => {
-            println!("both validators, INM mismatched -> {status} in full (the INM decided)")
+            println!("both validators, INM mismatched -> {status} in full (the INM decided)");
         }
         ServeOutcome::NotModified { .. } => {
             panic!("the INM precedence must short-circuit past the matching IMS")

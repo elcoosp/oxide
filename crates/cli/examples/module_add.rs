@@ -64,8 +64,7 @@ fn main() {
         resolved
             .routes_dir
             .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "(none)".to_string())
+            .map_or_else(|| "(none)".to_string(), |p| p.display().to_string())
     );
     println!("  middlewares: {}", resolved.middlewares.len());
     println!("  serverFns:   {}", resolved.server_fns.len());

@@ -50,10 +50,11 @@ const SKIP_FILES: &[&str] = &[".oxide-tsconfig.json"];
 /// compute the hint identically so the stored fingerprint matches the
 /// next build's computation.
 pub fn fingerprint(root: &Path, mode: &str, static_export: bool, backend_hint: &str) -> String {
+    use rayon::prelude::*;
     let mut h = blake3::Hasher::new();
     h.update(b"oxide-build-fingerprint-v1");
     h.update(mode.as_bytes());
-    h.update(&[static_export as u8]);
+    h.update(&[u8::from(static_export)]);
     // §V2-C01: the compiler-backend selection is a build input.
     h.update(backend_hint.as_bytes());
     h.update(&[0]);
@@ -78,7 +79,6 @@ pub fn fingerprint(root: &Path, mode: &str, static_export: bool, backend_hint: &
     // P-22: read + hash in parallel; `par_iter().map().collect()` over a
     // sorted `Vec` preserves index order, so the digest is byte-identical
     // to the sequential walk while the hashing scales across cores.
-    use rayon::prelude::*;
     let mut hashed: Vec<(&Path, Option<blake3::Hash>)> = files
         .par_iter()
         .map(|f| {
@@ -154,9 +154,7 @@ fn fingerprint_path(root: &Path) -> PathBuf {
 
 /// True when the stored fingerprint for `root` equals `fp`.
 pub fn is_up_to_date(root: &Path, fp: &str) -> bool {
-    std::fs::read_to_string(fingerprint_path(root))
-        .map(|s| s.trim() == fp)
-        .unwrap_or(false)
+    std::fs::read_to_string(fingerprint_path(root)).is_ok_and(|s| s.trim() == fp)
 }
 
 /// Persist `fp` for the next build.
@@ -250,9 +248,7 @@ fn env_fingerprint_path(root: &Path, env: &str) -> PathBuf {
 
 /// True when the stored per-env fingerprint equals `fp`.
 pub fn env_is_up_to_date(root: &Path, env: &str, fp: &str) -> bool {
-    std::fs::read_to_string(env_fingerprint_path(root, env))
-        .map(|s| s.trim() == fp)
-        .unwrap_or(false)
+    std::fs::read_to_string(env_fingerprint_path(root, env)).is_ok_and(|s| s.trim() == fp)
 }
 
 /// Persist a per-env fingerprint.

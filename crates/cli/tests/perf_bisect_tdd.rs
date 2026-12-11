@@ -320,7 +320,10 @@ fn rev_list_parse_is_oldest_first() {
         parse_rev_list_oldest_first(out),
         vec!["0badcafe", "deadbee", "c0ffee3"]
     );
-    assert!(parse_rev_list_oldest_first("").is_empty());
+    assert_eq!(
+        parse_rev_list_oldest_first(""),
+        [] as [std::string::String; 0]
+    );
 }
 
 #[test]

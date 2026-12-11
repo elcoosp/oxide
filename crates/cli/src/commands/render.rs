@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{BTreeMap, PathBuf, Writer, find_config_file, load_config_or_default};
 
 /// `oxide render` (§7): load the framework adapter and dispatch a page
 /// render through it. Writes the resulting HTML to stdout. This is the
@@ -55,10 +55,13 @@ pub(crate) async fn cmd_render(
     let data: serde_json::Value = serde_json::from_str(data_json)
         .map_err(|e| anyhow::anyhow!("--data is not valid JSON: {e}"))?;
 
-    let url_str = url.map(String::from).unwrap_or_else(|| {
-        let stripped = route.strip_prefix("routes/").unwrap_or(route);
-        format!("/{stripped}")
-    });
+    let url_str = url.map_or_else(
+        || {
+            let stripped = route.strip_prefix("routes/").unwrap_or(route);
+            format!("/{stripped}")
+        },
+        String::from,
+    );
 
     // One worker pool backs both the loader and the renderer.
     let host = NodeHost::new(NodeHost::worker_script_default());
@@ -93,7 +96,12 @@ pub(crate) async fn cmd_render(
             .await
         {
             Ok(out) => {
-                let status = out.get("status").and_then(|v| v.as_u64()).unwrap_or(200) as u16;
+                let status = u16::try_from(
+                    out.get("status")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(200),
+                )
+                .unwrap_or(200);
                 if status != 200 {
                     let loc = out.get("location").and_then(|v| v.as_str()).unwrap_or("");
                     anyhow::bail!(

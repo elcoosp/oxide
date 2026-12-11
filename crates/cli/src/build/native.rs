@@ -1,4 +1,4 @@
-//! phase_native — the §V2-F08 finish's production emission: build the
+//! `phase_native` — the §V2-F08 finish's production emission: build the
 //! native server-fn crate in release, deploy the cdylib under
 //! `dist/native/` beside the types payload, and leave the mount copy under
 //! `.oxide/rust/` for the serve boot walk. The A04 build id covers
@@ -9,7 +9,7 @@
 //! `phase_bundle_client` — the bundle-time `.server.rs` stub hooks read
 //! the payload the emission writes (`.oxide/rust/types.json`).
 
-use crate::*;
+use crate::{BuildCtx, build_secret};
 
 // >>> phase-wrapper (not part of the moved body; split_selfcheck --phases strips this block)
 pub(crate) async fn phase_native(cx: &mut BuildCtx<'_>) -> anyhow::Result<()> {

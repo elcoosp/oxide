@@ -1,6 +1,8 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+#[cfg(test)]
+use crate::PprShells;
+use crate::{BoxedResponse, DispatchDeps, RequestCtx, stages};
 
 /// WP-B (deviation 3): a swappable slot for the route tree. The dispatch
 /// closure reads through this on every request, so a dev-watcher rescan can
@@ -81,7 +83,7 @@ pub(crate) struct DispatchOpts {
     pub(crate) boot_script_url: Option<String>,
     /// V2-E04: the manifest's integrity digest for the boot chunk.
     pub(crate) boot_script_integrity: Option<String>,
-    pub(crate) l0: Option<std::sync::Arc<l0_cache::L0Cache>>,
+    pub(crate) l0: Option<std::sync::Arc<crate::l0_cache::L0Cache>>,
     /// F36: the typed `TieredCache` half the render stage records the
     /// flight count through (see `DispatchDeps::l0_tiered`). `None` (the
     /// test default) keeps the pre-wire shapes — no coalesce row lands.
@@ -211,7 +213,7 @@ pub(crate) fn build_dispatch(
 /// §9.3 / B6: copy an action response's Set-Cookie headers into the
 /// middleware-headers list, which the render path applies to every response
 /// it produces. Before this helper existed, the 200 re-render path dropped
-/// the action response entirely (extracting only the body into action_form),
+/// the action response entirely (extracting only the body into `action_form`),
 /// so a cookie-setting action that re-rendered lost its cookie.
 ///
 /// Kept as a named helper so a unit test can exercise the pattern without
@@ -245,7 +247,7 @@ pub(crate) fn build_params_json(
 /// The framework dispatch itself: the stage runner over one shared
 /// `Arc<DispatchDeps>` (the A04 wrapper below wraps it). The old
 /// ~30-capture closure became the stage table — the bodies moved verbatim
-/// into `stages/` (see scripts/build_stage_split.py + split_selfcheck --stages).
+/// into `stages/` (see `scripts/build_stage_split.py` + `split_selfcheck` --stages).
 pub(crate) fn build_dispatch_swappable(
     args: DispatchDeps,
 ) -> std::sync::Arc<dyn Fn(oxide_fw_server::OxideRequest) -> BoxedResponse + Send + Sync> {

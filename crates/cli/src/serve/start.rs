@@ -1,6 +1,17 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BoxedResponse, CliInspector, DispatchDeps, PathBuf, PprShellStore, PprShells,
+    SwappableRouteTree, Writer, build_action_dispatcher, build_dispatch_swappable,
+    build_endpoint_dispatcher, build_image_endpoint, build_middleware_dispatcher,
+    build_og_endpoint, build_secret, build_socket_dispatcher, cfg_socket_routes,
+    config_rules_to_router, find_config_file, framework_shim, jsx_import_source_for, l0_cache,
+    load_client_assets, load_config_or_default, manifest_integrity_for, outln,
+    populate_dev_component_source, refine_render_modes_from_ast, resolve_cache_handler_via_plugin,
+    scan_routes, set_session_ttl, start_server,
+};
+#[cfg(feature = "search")]
+use crate::build_search_endpoint;
 
 /// A handle over a started server, so tests can shut it down deterministically.
 /// Optional dev-server feature flags (§13.5).
@@ -25,6 +36,7 @@ pub struct DevFlags {
 impl DevFlags {
     /// Parse the `--proxy` strings into `ProxyRule`s. Format:
     /// `[!]PREFIX=TARGET`, where a leading `!` requests prefix stripping.
+    #[must_use]
     pub fn proxy_rules(&self) -> Vec<oxide_fw_dev::ProxyRule> {
         self.proxy
             .iter()
@@ -132,7 +144,7 @@ pub(crate) fn wrap_dispatch_with_stale_guard(
             let fut = inner(req);
             let result = tokio::select! {
                 r = fut => r,
-                _ = hub.wait_stale_generation() => {
+                () = hub.wait_stale_generation() => {
                     return stale_503(start, hub.stale_generation());
                 }
             };
@@ -153,9 +165,8 @@ pub(crate) fn wrap_dispatch_with_stale_guard(
 pub(crate) fn stale_503(start: u64, now: u64) -> oxide_fw_server::OxideResponse {
     let body = format!(
         "<!doctype html><html><head><title>stale</title></head><body>\
-         <p>file changed during dispatch (generation {} to {}); retry</p>\
-         </body></html>",
-        start, now
+         <p>file changed during dispatch (generation {start} to {now}); retry</p>\
+         </body></html>"
     );
     let mut resp = oxide_fw_server::OxideResponse::html(503, body);
     resp.headers
@@ -370,8 +381,7 @@ pub(crate) async fn start_server_inner_full(
         let already_populated = stack
             .component_source
             .read()
-            .map(|s| !s.sources.is_empty())
-            .unwrap_or(false);
+            .is_ok_and(|s| !s.sources.is_empty());
         if !already_populated {
             populate_dev_component_source(&rootp, &cfg, &tree, &stack).await;
         }
@@ -443,7 +453,7 @@ pub(crate) async fn start_server_inner_full(
     // S-09: the OG rasterization endpoint is opt-in (`og.enabled: true`) — it
     // is CPU-bound and, when reachable, unauthenticated.
     let og_endpoint = if cfg.og.enabled {
-        build_og_endpoint(&rootp, &cfg)
+        Some(build_og_endpoint(&rootp, &cfg))
     } else {
         None
     };
@@ -1054,14 +1064,15 @@ pub(crate) async fn start_server_inner_full(
     // F36/F37: the typed half + the §20 exporter handle travel beside the
     // erased handler (the stack carries both; this arm builds its own).
     // F40: the hot-key ledger rides the same shape.
-    let (l0_tier, l0_tiered, cache_exporter, cache_hot_keys) = match stack.cache_tier.clone() {
-        Some(tier) => (
-            tier,
-            stack.cache_tier_typed.clone(),
-            stack.cache_exporter.clone(),
-            stack.cache_hot_keys.clone(),
-        ),
-        None => {
+    let (l0_tier, l0_tiered, cache_exporter, cache_hot_keys) =
+        if let Some(tier) = stack.cache_tier.clone() {
+            (
+                tier,
+                stack.cache_tier_typed.clone(),
+                stack.cache_exporter.clone(),
+                stack.cache_hot_keys.clone(),
+            )
+        } else {
             let mut tier = oxide_fw_cache::TieredCache::new(l0_bytes);
             match &cfg.cache.handler {
                 oxide_fw_config::CacheHandlerConfig::Memory => {}
@@ -1165,8 +1176,7 @@ pub(crate) async fn start_server_inner_full(
                 Some(cache_exporter),
                 Some(cache_hot_keys),
             )
-        }
-    };
+        };
     // §13 / HMR: `dev` must always re-render — a stale L0 entry would shadow
     // every file edit (the watcher bumps the worker generation but L0 short-
     // circuits the render path entirely). `hmr: Some(_)` is the "dev mode"
@@ -1284,7 +1294,12 @@ pub(crate) async fn start_server_inner_full(
                 for e in entries {
                     let key = e.get("key").and_then(|k| k.as_str()).unwrap_or("");
                     let body = e.get("body").and_then(|b| b.as_str()).unwrap_or("");
-                    let status = e.get("status").and_then(|s| s.as_u64()).unwrap_or(200) as u16;
+                    let status = u16::try_from(
+                        e.get("status")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(200),
+                    )
+                    .unwrap_or(200);
                     if !key.is_empty() && !body.is_empty() {
                         cache
                             .seed_entry(key, body.as_bytes().to_vec(), status)
@@ -1541,16 +1556,16 @@ pub(crate) async fn start_server_inner_full(
     eprintln!();
     eprintln!("  oxide dev");
     eprintln!();
-    eprintln!("  Local:  http://localhost:{}/", port);
-    eprintln!("  Ready:  http://localhost:{}/_oxide/ready", port);
+    eprintln!("  Local:  http://localhost:{port}/");
+    eprintln!("  Ready:  http://localhost:{port}/_oxide/ready");
     eprintln!();
     let (tx, rx) = tokio::sync::watch::channel(false);
     // §12.1: HTTP/3 rides QUIC over UDP on the same port. Enabled by
     // `server.http3` + TLS (QUIC has no plaintext mode). A second listener
     // task drives it; the HTTP/1+2 server is untouched.
     let http3_cfg: Option<oxide_fw_server::H3ServerConfig> = if cfg.server.http3 {
-        match tls.as_ref() {
-            Some(tls_cfg) => match oxide_fw_server::h3_config_from_tls(tls_cfg.as_ref()) {
+        if let Some(tls_cfg) = tls.as_ref() {
+            match oxide_fw_server::h3_config_from_tls(tls_cfg.as_ref()) {
                 Ok(c) => Some(c),
                 Err(e) => {
                     tracing::warn!(
@@ -1560,11 +1575,10 @@ pub(crate) async fn start_server_inner_full(
                     );
                     None
                 }
-            },
-            None => {
-                tracing::warn!("http3: requires TLS; continuing HTTP/1+2 only");
-                None
             }
+        } else {
+            tracing::warn!("http3: requires TLS; continuing HTTP/1+2 only");
+            None
         }
     } else {
         None
@@ -1861,7 +1875,7 @@ async fn promote_sighup_generation(
     };
     match crate::serve::generations::promote_generation_over_dist(
         gens,
-        &started.serving_pools,
+        started.serving_pools.as_ref(),
         rootp,
         promote_config_path,
         promote_backend,

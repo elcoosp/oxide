@@ -1,14 +1,14 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_loaders — the §9.1/§9.2 loader phase (the sketch's
+//! `stage_loaders` — the §9.1/§9.2 loader phase (the sketch's
 //! `stage_loaders`): the V2-A06 parallel load graph over the layout chain
 //! and page (the sequential loop and the two-load pair it was adopted
 //! from), streaming settles, session persistence and
 //! the data/deferred/meta threading into the render phase.
 //!
 //! V2-A06 adoption (this file deliberately diverges from the verbatim
-//! split; recorded in `scripts/split_selfcheck.py` STAGE_ADOPTED and
+//! split; recorded in `scripts/split_selfcheck.py` `STAGE_ADOPTED` and
 //! `docs/deviations.md`): the node list is every layout with a server
 //! module (its own scanner verdict decides whether it awaits its
 //! predecessor's data) plus the page; `run_load_graph_outcomes` runs
@@ -19,7 +19,7 @@
 //! substrate-side by `loads_tdd.rs`, pipeline-side by the
 //! `layout_and_page_overlap_*` pins in `tests.rs`).
 
-use crate::*;
+use crate::{DispatchDeps, LOAD_OVERLAP_STAGE, RequestCtx, encode_session_cookie};
 use oxide_fw_dispatch::flow::Flow;
 use oxide_fw_dispatch::loads::{LoadNode, LoadResult, run_load_graph_outcomes};
 
@@ -47,7 +47,7 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
     // module and a LoaderRunner is attached, run it. A non-200
     // output (error(...) or redirect(...)) short-circuits the
     // response; a 200 output threads `data` into the render phase.
-    let mut data = serde_json::Value::Object(Default::default());
+    let mut data = serde_json::Value::Object(serde_json::Map::default());
     // B2: the page load's per-settle stream, when the runner streams.
     // `Some` only when the loader declared at least one `defer()`;
     // the render arm then holds `</body>` until the settles land.
@@ -83,11 +83,11 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
                 spec.id.clone(),
                 req_owned.url.clone(),
             );
-            linput.method = req_owned.method.clone();
-            linput.headers = req_owned.headers.as_ref().clone();
+            linput.method.clone_from(&req_owned.method);
+            linput.headers.clone_from(req_owned.headers.as_ref());
             linput.params = params.clone();
             linput.locals = middleware_locals.clone();
-            linput.locale = resolved_locale.clone();
+            linput.locale.clone_from(&resolved_locale);
             // §20 / G2: thread the inbound W3C trace so the loader's
             // server-side fetch calls join the request trace.
             linput.trace = req_owned.trace.as_ref().and_then(|t| {
@@ -121,11 +121,11 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
                 route_for_loader_page,
                 req_owned.url.clone(),
             );
-            pinput.method = req_owned.method.clone();
-            pinput.headers = req_owned.headers.as_ref().clone();
+            pinput.method.clone_from(&req_owned.method);
+            pinput.headers.clone_from(req_owned.headers.as_ref());
             pinput.params = params.clone();
             pinput.locals = middleware_locals.clone();
-            pinput.locale = resolved_locale.clone();
+            pinput.locale.clone_from(&resolved_locale);
             // The graph threads the innermost layout's data here when the
             // page's own verdict says it may call `parent()`; otherwise
             // the value stays Null (the page ran concurrently).
@@ -258,13 +258,13 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
                         // 16-G: the route's `meta = defineMeta(fn)`
                         // export, evaluated by the worker against this
                         // load's data.
-                        route_meta = out.meta.clone();
+                        route_meta.clone_from(&out.meta);
                         deferred_values = out.deferred.clone();
                         page_settles = outcomes.settles[i].take();
                         // NOTE (preexisting, preserved): overwrite, not
                         // extend — matches the sequential-path behavior.
-                        loader_set_cookies = out.set_cookies.clone();
-                        loader_headers = out.headers.clone();
+                        loader_set_cookies.clone_from(&out.set_cookies);
+                        loader_headers.clone_from(&out.headers);
                         // §16.6 / WP-D1: a loader that mutated
                         // `event.session` has its change persisted. The
                         // helper compares against the inbound session so

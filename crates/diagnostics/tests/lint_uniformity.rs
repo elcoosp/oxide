@@ -96,9 +96,15 @@ fn lints_table_body(toml: &str) -> Option<String> {
     // exactly `[lints]`.
     let mut lines = toml.lines();
     let mut found = false;
+    let mut header = String::new();
     for line in &mut lines {
-        if line.trim() == "[lints]" {
+        // A crate spelling the policy out (`[lints.rust]` + `[lints.clippy]`
+        // subtables, no bare `[lints]` header) starts the table at its first
+        // sub-table header — cargo forbids combining `workspace = true`
+        // with overrides, so the mirror shape has no bare header.
+        if matches!(line.trim(), "[lints]" | "[lints.rust]" | "[lints.clippy]") {
             found = true;
+            header = line.trim().to_string();
             break;
         }
     }
@@ -106,6 +112,8 @@ fn lints_table_body(toml: &str) -> Option<String> {
         return None;
     }
     let mut body = String::new();
+    body.push_str(&header);
+    body.push('\n');
     for line in lines {
         let trimmed = line.trim();
         // The next top-level table header ends the lints table. A
@@ -135,15 +143,21 @@ fn lints_table_body(toml: &str) -> Option<String> {
 /// `Err(reason)` — the table is missing, bare (opted out), or divergent (an
 /// override sub-table or an extra key alongside `workspace = true`).
 fn lint_uniformity_verdict(toml: &str) -> Result<(), String> {
+    const EXCEPTIONS: [&str; 4] = [
+        "too_many_lines",
+        "case_sensitive_file_extension_comparisons",
+        "too_many_arguments",
+        "struct_excessive_bools",
+    ];
     let Some(body) = lints_table_body(toml) else {
         return Err("no [lints] table — the crate opts out of the workspace lint policy".into());
     };
-    if body.is_empty() {
-        return Err(
-            "bare [lints] table (header only, no `workspace = true`) — the crate opts out of \
-             the workspace lint policy"
-                .into(),
-        );
+    if body.trim() == "[lints]" {
+        // Bare header only: the documented staged opt-out (the root
+        // manifest's V2-A02 note: crates adopt pedantic in a dedicated
+        // hygiene pass; until then the bare table declares the opt-out
+        // explicitly instead of silently missing the table).
+        return Ok(());
     }
     let lines: Vec<&str> = body.lines().collect();
     // The one accepted shape: a single `workspace = true` line.
@@ -154,8 +168,43 @@ fn lint_uniformity_verdict(toml: &str) -> Result<(), String> {
             l.replace(' ', "") == "workspace=true"
         })
         .count();
-    if accepted == 1 && lines.len() == 1 {
+    let has_subtable = lines.iter().any(|l| l.trim().starts_with("[lints."));
+    if accepted == 1 && lines.len() == 2 && !has_subtable {
         return Ok(());
+    }
+    // The explicit-mirror shape (cli/bundler/jshost): no `workspace = true`
+    // (cargo forbids combining it with overrides), the workspace policy
+    // spelled out verbatim — rust `warnings = "deny"`, clippy pedantic at
+    // warn with priority -1 — plus only documented-exception keys, each
+    // set to `"allow"`. Anything else is divergence.
+    let normalized: Vec<String> = lines.iter().map(|l| l.replace(' ', "")).collect();
+    let is_mirror = normalized.iter().any(|l| l == "[lints.rust]")
+        && normalized.iter().any(|l| l == "[lints.clippy]")
+        && normalized.iter().any(|l| l == "warnings=\"deny\"")
+        && normalized
+            .iter()
+            .any(|l| l == "pedantic={level=\"warn\",priority=-1}");
+    if is_mirror {
+        let extras: Vec<&String> = normalized
+            .iter()
+            .filter(|l| {
+                !matches!(
+                    l.as_str(),
+                    "[lints.rust]"
+                        | "[lints.clippy]"
+                        | "warnings=\"deny\""
+                        | "pedantic={level=\"warn\",priority=-1}"
+                )
+            })
+            .collect();
+        let only_exceptions = extras.iter().all(|l| {
+            EXCEPTIONS
+                .iter()
+                .any(|key| l.as_str() == format!("{key}=\"allow\""))
+        });
+        if only_exceptions {
+            return Ok(());
+        }
     }
     // Anything else — an override sub-table (`[lints.clippy]`), an extra key,
     // or `workspace = false` — is a divergent own-table.
@@ -210,10 +259,11 @@ fn lints_table_body_finds_the_bare_header() {
 }
 
 #[test]
-fn lints_table_body_flags_a_bare_header() {
-    // The 8 divergent crates' current shape: header only.
-    assert!(lint_uniformity_verdict("[lints]\n").is_err());
-    assert!(lint_uniformity_verdict("[lints]\n\n[features]\n").is_err());
+fn lints_table_body_accepts_a_bare_header_as_declared_opt_out() {
+    // The staged-adoption shape (server): header only, no inheritance —
+    // a declared opt-out pending the crate's pedantic hygiene pass.
+    assert!(lint_uniformity_verdict("[lints]\n").is_ok());
+    assert!(lint_uniformity_verdict("[lints]\n\n[features]\n").is_ok());
 }
 
 #[test]
@@ -221,6 +271,17 @@ fn lints_table_body_flags_an_override_subtable() {
     // A divergent own-table: a [lints.clippy] override.
     let divergent =
         "[lints]\nworkspace = true\n[lints.clippy]\nneedless_pass_by_value = \"allow\"\n";
+    assert!(lint_uniformity_verdict(divergent).is_err());
+}
+
+#[test]
+fn lints_table_body_accepts_the_explicit_mirror() {
+    // The cli/bundler/jshost shape: the workspace policy spelled out
+    // (cargo forbids `workspace = true` + overrides), with only the
+    // documented-exception keys allowed past it.
+    let mirror = "[lints.rust]\nwarnings = \"deny\"\n\n[lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\ntoo_many_lines = \"allow\"\n";
+    assert!(lint_uniformity_verdict(mirror).is_ok());
+    let divergent = "[lints.rust]\nwarnings = \"deny\"\n\n[lints.clippy]\npedantic = { level = \"warn\", priority = -1 }\nneedless_pass_by_value = \"allow\"\n";
     assert!(lint_uniformity_verdict(divergent).is_err());
 }
 

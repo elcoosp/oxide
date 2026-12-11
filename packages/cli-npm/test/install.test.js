@@ -18,18 +18,20 @@ const PKG_DIR = fileURLToPath(new URL('..', import.meta.url))
 
 /** The postinstall cache lives INSIDE the package dir (`<pkg>/.oxide-bin`).
  *  A workspace checkout may already carry one (an earlier install ran the
- *  postinstall) — so the skip-path assertion is "no NEW files appear" and
- *  the tests clean up a dir they created themselves. */
-function assertNoNewCacheArtifacts(createdByTest) {
+ *  postinstall and downloaded the real binary) — so the skip-path assertion
+ *  is "no NEW files appear": snapshot the listing before the spawn and
+ *  compare after, instead of demanding an empty dir a real install leaves
+ *  populated (`VERSION` + the platform binary). */
+function cacheFiles() {
   const cacheDir = join(PKG_DIR, '.oxide-bin')
-  const files = existsSync(cacheDir) ? readdirSync(cacheDir) : []
-  assert.deepEqual(files, [], 'skip paths must not download or write anything')
-  if (createdByTest) rmSync(cacheDir, { recursive: true, force: true })
+  return existsSync(cacheDir) ? readdirSync(cacheDir).sort() : []
+}
+function assertNoNewCacheArtifacts(before) {
+  assert.deepEqual(cacheFiles(), before, 'skip paths must not download or write anything')
 }
 
 test('install: OXIDE_SKIP_DOWNLOAD=1 skips the download and touches nothing', () => {
-  const cacheDir = join(PKG_DIR, '.oxide-bin')
-  const existedBefore = existsSync(cacheDir)
+  const before = cacheFiles()
   const r = spawnSync(process.execPath, [INSTALL], {
     cwd: PKG_DIR,
     env: { ...process.env, OXIDE_SKIP_DOWNLOAD: '1' },
@@ -37,12 +39,11 @@ test('install: OXIDE_SKIP_DOWNLOAD=1 skips the download and touches nothing', ()
   })
   assert.equal(r.status, 0)
   assert.match(r.stdout, /OXIDE_SKIP_DOWNLOAD=1, skipping binary download/)
-  assertNoNewCacheArtifacts(!existedBefore && existsSync(cacheDir))
+  assertNoNewCacheArtifacts(before)
 })
 
 test('install: OXIDE_BIN pointing at an existing file wins over downloading', () => {
-  const cacheDir = join(PKG_DIR, '.oxide-bin')
-  const existedBefore = existsSync(cacheDir)
+  const before = cacheFiles()
   const dir = mkdtempSync(join(tmpdir(), 'oxide-install-'))
   try {
     const fake = join(dir, 'my-oxide')
@@ -54,7 +55,7 @@ test('install: OXIDE_BIN pointing at an existing file wins over downloading', ()
     })
     assert.equal(r.status, 0)
     assert.match(r.stdout, new RegExp(`using OXIDE_BIN=${fake.replace(/[-/\\^$*+?.()|[\\]{}]/g, '\\$&')}`))
-    assertNoNewCacheArtifacts(!existedBefore && existsSync(cacheDir))
+    assertNoNewCacheArtifacts(before)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

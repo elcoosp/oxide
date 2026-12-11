@@ -1,6 +1,6 @@
 //! BUG-04: V8 dispatch parity for the envelope-semantic kinds.
 //!
-//! Ignored by default: boots a V8 isolate (same reason as v8_module_tdd).
+//! Ignored by default: boots a V8 isolate (same reason as `v8_module_tdd`).
 //! Run with `--ignored`. No Node needed — all modules are plain ESM.
 
 use oxide_fw_jshost::{CallInput, EntryRef, JsHost, Pool, PoolConfig, V8Host};
@@ -8,7 +8,7 @@ use oxide_fw_jshost::{CallInput, EntryRef, JsHost, Pool, PoolConfig, V8Host};
 fn input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "v8-bug04".into(),
         route: None,
@@ -53,7 +53,7 @@ async fn v8_action_run_envelope_parity() {
     let module = dir.path().join("page.server.mjs");
     std::fs::write(
         &module,
-        r#"
+        r"
 export const actions = {
   greet: async (event) => {
     event.revalidate.tag('posts');
@@ -62,7 +62,7 @@ export const actions = {
     return { hello: form.name ?? 'nobody', p: event.params.slug ?? null };
   },
 };
-"#,
+",
     )
     .unwrap();
     let m = module.to_string_lossy().to_string();
@@ -171,12 +171,12 @@ async fn v8_server_fn_run_envelope_parity() {
     let entry = dir.path().join("ssr-entry.mjs");
     std::fs::write(
         &entry,
-        r#"
+        r"
 globalThis.__oxide_fn_registry = {
   add: async (a, b) => a + b,
   boom: async () => { throw new Error('kaput'); },
 };
-"#,
+",
     )
     .unwrap();
     let m = entry.to_string_lossy().to_string();
@@ -371,12 +371,12 @@ async fn v8_streaming_loader_emits_settles_after_initial() {
     let module = dir.path().join("page.server.mjs");
     std::fs::write(
         &module,
-        r#"
+        r"
 export async function load(event) {
   event.defer(new Promise((r) => setTimeout(() => r({ a: 1 }), 40)));
   return { ok: 1 };
 }
-"#,
+",
     )
     .unwrap();
     let m = module.to_string_lossy().to_string();

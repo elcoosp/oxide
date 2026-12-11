@@ -80,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     rt.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         // 1. Two entries land through the plane.
         for (name, body) in [("route:/health-1", "one"), ("route:/health-2", "two")] {
             let sealed = oxide_fw_cache::seal_entry(
@@ -108,7 +109,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wired.serve(listener).await.expect("the accept loop serves");
         });
         let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         sock.write_all(b"GET /health HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n")
             .await
             .unwrap();

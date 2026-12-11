@@ -1,8 +1,8 @@
-//! BUG-07: V8 prelude correctness — stream-safe TextDecoder, macrotask
-//! MessagePort, robust setInterval.
+//! BUG-07: V8 prelude correctness — stream-safe `TextDecoder`, macrotask
+//! `MessagePort`, robust setInterval.
 //!
 //! Ignored by default: boots a V8 isolate. Run with `--ignored`.
-//! deno_core ships no native TextDecoder (it lives in deno_web, which the
+//! `deno_core` ships no native `TextDecoder` (it lives in `deno_web`, which the
 //! oxide extension does not include), so `new TextDecoder()` answers with
 //! the bootstrap shim — these tests exercise the live path, including the
 //! exact chunked-decode shape `__oxideFrameworkRender` uses.
@@ -12,7 +12,7 @@ use oxide_fw_jshost::{CallInput, EntryRef, JsHost, Pool, PoolConfig, V8Host};
 fn input(payload: serde_json::Value) -> CallInput {
     CallInput {
         payload,
-        headers: Default::default(),
+        headers: std::collections::BTreeMap::default(),
         has_body: false,
         request_id: "v8-bug07".into(),
         route: None,
@@ -44,7 +44,7 @@ async fn run(pool: &std::sync::Arc<dyn Pool>, module: &str, export: &str) -> ser
     serde_json::from_slice(&bytes).unwrap()
 }
 
-const PRELUDE_MOD: &str = r#"
+const PRELUDE_MOD: &str = r"
 // '€' is E2 82 AC — split across two chunks, as a streamed render does.
 export function splitEuro() {
   const d = new TextDecoder();
@@ -92,7 +92,7 @@ export async function intervalSurvivesThrow() {
   await new Promise((r) => setTimeout(r, 40));
   return { ticks: atClear, afterClear: count };
 }
-"#;
+";
 
 #[tokio::test]
 #[ignore = "boots a V8 isolate; run with --ignored"]
@@ -156,7 +156,7 @@ async fn v8_interval_survives_throw_and_stops_on_clear() {
 // in-process Map — the entry never reached the tiered cache.
 // ---------------------------------------------------------------------------
 
-const OP_BRIDGE_MOD: &str = r#"
+const OP_BRIDGE_MOD: &str = r"
 export function bridgePresent() {
   return {
     isFunction: typeof globalThis.__oxide_op_request === 'function',
@@ -183,7 +183,7 @@ export async function unknownOpRejects() {
     return { threw: true, message: String(e && e.message) };
   }
 }
-"#;
+";
 
 fn write_probe_module(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("oxide-v8-probe-{}-{}", std::process::id(), name));

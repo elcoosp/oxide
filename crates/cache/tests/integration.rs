@@ -20,7 +20,9 @@ fn row(tags: &[&str], ttl: Duration, swr: Option<Duration>) -> Entry {
     let stored_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("the wall clock")
-        .as_millis() as u64;
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX);
     Entry {
         body: b"<html>ok</html>".to_vec(),
         status: 200,
@@ -161,16 +163,15 @@ async fn single_flight_coalesces_a_rebuild_over_the_tiered_store() {
     let single = SingleFlight::new();
 
     // The first acquirer owns the flight.
-    let first = single.acquire(&flights, &digest).await;
+    let first = single.acquire(&flights, &digest);
     let owner_tx = match &first {
         FlightSlot::Owner(tx) => tx.clone(),
-        _ => panic!("the first acquirer owns the flight"),
+        FlightSlot::Follower(_) => panic!("the first acquirer owns the flight"),
     };
     // A concurrent acquirer follows (subscribed to the owner's channel).
-    let second = single.acquire(&flights, &digest).await;
-    let mut rx = match second {
-        FlightSlot::Follower(rx) => rx,
-        _ => panic!("the second acquirer follows"),
+    let second = single.acquire(&flights, &digest);
+    let FlightSlot::Follower(mut rx) = second else {
+        panic!("the second acquirer follows")
     };
 
     // The owner computes (stores the row), then publishes through the
@@ -193,7 +194,7 @@ async fn single_flight_coalesces_a_rebuild_over_the_tiered_store() {
     );
 
     // The map is clean, so the next acquire starts a fresh flight.
-    let third = single.acquire(&flights, &digest).await;
+    let third = single.acquire(&flights, &digest);
     assert!(
         matches!(third, FlightSlot::Owner(_)),
         "after the flight ended, the next acquirer owns again"

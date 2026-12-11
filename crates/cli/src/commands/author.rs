@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, PathBuf, Writer, git_tree_dirty, load_config_or_default, read_json};
 
 /// `oxide add <module>` (§15.4): records the module in `.oxide/modules.json` and
 /// prints next steps. (TS config writes are fragile; the list file is the contract.)
@@ -12,7 +12,9 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
     // (the `module_config_edit::detect_pm_from_root` table — one source of
     // truth, replacing the inline if-chain).
     let no_install = std::env::var_os("OXIDE_ADD_NO_INSTALL").is_some();
-    if !no_install {
+    if no_install {
+        outln!(w, "OXIDE_ADD_NO_INSTALL=1 — skipping the install step");
+    } else {
         let pm = crate::module_config_edit::detect_pm_from_root(&rootp);
         let (cmd, args) = crate::module_config_edit::pm_install_command(pm, module);
         outln!(w, "installing {} via {}", module, cmd);
@@ -21,7 +23,7 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
             .current_dir(&rootp)
             .status()
             .await
-            .map_err(|e| anyhow::anyhow!("spawn `{cmd} {}`: {e}", module))?;
+            .map_err(|e| anyhow::anyhow!("spawn `{cmd} {module}`: {e}"))?;
         if !status.success() {
             anyhow::bail!(
                 "`{cmd} {}` exited {}; not recording the module",
@@ -29,8 +31,6 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
                 status.code().unwrap_or(-1),
             );
         }
-    } else {
-        outln!(w, "OXIDE_ADD_NO_INSTALL=1 — skipping the install step");
     }
 
     // SPEC-15.4: read the module's `oxide.module` contract. A package with
@@ -76,12 +76,11 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
     // Persist to `.oxide/modules.json` (what `audit` reads).
     let mut list: Vec<String> = read_json(&modules_path)
         .and_then(|v| v.as_array().cloned())
-        .map(|a| {
+        .map_or_default(|a| {
             a.into_iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     if !list.iter().any(|m| m == module) {
         list.push(module.to_string());
     }
@@ -141,14 +140,12 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
             outln!(w, "  oxide module detected — contributes:");
             match &m.routes_dir {
                 Some(p) if p.is_dir() => {
-                    let pages = oxide_fw_router::RouteTree::scan(p)
-                        .map(|t| {
-                            t.entries
-                                .iter()
-                                .filter(|e| matches!(e.kind, oxide_fw_router::RouteKind::Page))
-                                .count()
-                        })
-                        .unwrap_or(0);
+                    let pages = oxide_fw_router::RouteTree::scan(p).map_or(0, |t| {
+                        t.entries
+                            .iter()
+                            .filter(|e| matches!(e.kind, oxide_fw_router::RouteKind::Page))
+                            .count()
+                    });
                     outln!(w, "    routes: {pages} page(s) under /modules/{module}/");
                 }
                 _ => outln!(w, "    routes: (none)"),
@@ -163,13 +160,13 @@ pub(crate) async fn cmd_add(root: &str, module: &str, w: Writer<'_>) -> anyhow::
                 let merged: Vec<&str> = m
                     .hooks
                     .iter()
-                    .map(|s| s.as_str())
+                    .map(std::string::String::as_str)
                     .filter(|h| merged_set.contains(h))
                     .collect();
                 let deferred: Vec<&str> = m
                     .hooks
                     .iter()
-                    .map(|s| s.as_str())
+                    .map(std::string::String::as_str)
                     .filter(|h| !merged_set.contains(h))
                     .collect();
                 let mut parts = Vec::new();
@@ -361,15 +358,12 @@ pub(crate) async fn cmd_migrate(
     // naming the four spellings). An explicit `source` must match it.
     let detected = detect_framework(&rootp);
     if let Some(want) = source {
-        let want = match Framework::from_source_name(want) {
-            Some(f) => f,
-            None => {
-                outln!(
-                    w,
-                    "unknown source `{want}` — oxide migrate plans for sveltekit, next, nuxt or vite"
-                );
-                return Ok(2);
-            }
+        let Some(want) = Framework::from_source_name(want) else {
+            outln!(
+                w,
+                "unknown source `{want}` — oxide migrate plans for sveltekit, next, nuxt or vite"
+            );
+            return Ok(2);
         };
         if detected != Some(want) {
             match detected {
@@ -408,7 +402,7 @@ pub(crate) async fn cmd_migrate(
     outln!(
         w,
         "migration plan ({} → oxide): {} rename(s), {} import rewrite(s), {} config key(s), {} manual note(s)",
-        detected.map(Framework::as_str).unwrap_or("?"),
+        detected.map_or("?", Framework::as_str),
         plan.renames.len(),
         plan.rewrites.len(),
         plan.config.len(),

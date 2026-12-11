@@ -45,6 +45,7 @@ impl SkewState {
     /// (`deploy.generations`; the load validator refuses zero, and a
     /// hand-built state saturates at 1 so the previous build is always
     /// accepted for at least one slot).
+    #[must_use]
     pub fn from_boot(build_id: &str, skew_window: &str, generations: u32) -> Self {
         let window = Duration::from_secs(
             oxide_fw_config::parse_duration_secs(skew_window).unwrap_or(DEFAULT_SKEW_WINDOW_SECS),
@@ -61,11 +62,13 @@ impl SkewState {
     }
 
     /// The handle the dispatch wrapper and the reload path share.
+    #[must_use]
     pub fn handle(&self) -> Arc<RwLock<GenerationPool>> {
         Arc::clone(&self.pool)
     }
 
     /// The demotion window the pool runs (observability surface).
+    #[must_use]
     pub fn window(&self) -> Duration {
         self.window
     }
@@ -79,6 +82,7 @@ impl SkewState {
     /// still carries the current id) — a serve must not churn its pool on
     /// a half-written dist, and an idempotent re-deploy is a no-op (the
     /// pool's own promote contract).
+    #[must_use]
     pub fn promote_from_dist(&self, dist: &std::path::Path) -> Option<String> {
         promote_handle_from_dist(&self.pool, dist)
     }
@@ -138,6 +142,7 @@ pub struct ServingPools {
 impl ServingPools {
     /// Boot the pools: `id` is served by `gen`; the window and capacity
     /// are the same typed config the id-level pool runs.
+    #[must_use]
     pub fn from_boot(
         id: &str,
         generation: Arc<GenServing>,
@@ -271,6 +276,9 @@ fn gen_err(code: &'static str, msg: impl Into<String>) -> oxide_fw_diagnostics::
 /// names one (`previous` or an explicit id) and
 /// [`repoint_dist_to_generation`] swaps it into `dist/` — the rollback
 /// path `oxide rollback` and `oxide start --generation` drive.
+///
+/// # Errors
+/// Returns a `SRV-GEN-IO` error when there is no `src/` tree or the snapshot copy fails, and `SRV-GEN-DEPTH` when the tree exceeds the depth guard.
 pub fn snapshot_generation_sources(
     root: &std::path::Path,
     id: &str,
@@ -404,8 +412,7 @@ fn copy_tree_linked(
 fn now_nanos() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_nanos())
 }
 
 /// Retain the CURRENT build's `dist/` as
@@ -446,11 +453,11 @@ pub fn retain_dist_generation(
         ));
     }
     let gen_root = root.join(".oxide").join("generations").join(build_id);
-    let dest = gen_root.join("dist");
-    if !dest.is_dir() {
+    let dest_dir = gen_root.join("dist");
+    if !dest_dir.is_dir() {
         std::fs::create_dir_all(&gen_root)
             .map_err(|e| gen_err("SKW-RETAIN", format!("mkdir {}: {e}", gen_root.display())))?;
-        copy_tree_linked(&dist, &dest, 0)?;
+        copy_tree_linked(&dist, &dest_dir, 0)?;
         std::fs::write(gen_root.join(RETAINED_AT), now_nanos().to_string()).map_err(|e| {
             gen_err(
                 "SKW-RETAIN",
@@ -459,7 +466,7 @@ pub fn retain_dist_generation(
         })?;
     }
     prune_retained_generations(root, keep, build_id)?;
-    Ok(dest)
+    Ok(dest_dir)
 }
 
 /// The retained build ids, newest-first: the generations directory's
@@ -479,15 +486,15 @@ pub fn retained_generations(root: &std::path::Path) -> Vec<String> {
     };
     let mut retained: Vec<(u128, String)> = entries
         .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter(|e| e.path().join("dist").is_dir())
-        .filter_map(|e| {
+        .map(|e| {
             let id = e.file_name().to_string_lossy().into_owned();
             let nanos: u128 = std::fs::read_to_string(e.path().join(RETAINED_AT))
                 .ok()
                 .and_then(|s| s.trim().parse().ok())
                 .unwrap_or(0);
-            Some((nanos, id))
+            (nanos, id)
         })
         .collect();
     retained.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -755,7 +762,7 @@ pub(crate) struct DistPromote {
 /// build's rows.
 pub(crate) async fn promote_generation_over_dist(
     gens: &std::sync::Arc<std::sync::RwLock<GenerationPool>>,
-    serving_pools: &Option<std::sync::Arc<ServingPools>>,
+    serving_pools: Option<&std::sync::Arc<ServingPools>>,
     rootp: &std::path::Path,
     config_path: Option<&std::path::Path>,
     backend: oxide_fw_config::JsBackend,
@@ -802,25 +809,24 @@ pub(crate) async fn promote_generation_over_dist(
                     oxide_fw_jshost::ModuleSource::Source,
                 )
                 .await;
-                match next.pool.clone() {
-                    Some(pool) => {
-                        let next_gen = std::sync::Arc::new(GenServing {
-                            pool,
-                            runner: next.loader_runner.clone(),
-                            routes_root: snapshot_root,
-                        });
-                        booted = sp.promote_booted(&new_id, next_gen);
-                        if !booted {
-                            tracing::warn!(
-                                code = "SKW-POOL",
-                                msg = "the promoted generation's id is already current; its freshly-booted pool was not swapped in (the idempotent re-deploy contract)"
-                            );
-                        }
+                if let Some(pool) = next.pool.clone() {
+                    let next_gen = std::sync::Arc::new(GenServing {
+                        pool,
+                        runner: next.loader_runner.clone(),
+                        routes_root: snapshot_root,
+                    });
+                    booted = sp.promote_booted(&new_id, next_gen);
+                    if !booted {
+                        tracing::warn!(
+                            code = "SKW-POOL",
+                            msg = "the promoted generation's id is already current; its freshly-booted pool was not swapped in (the idempotent re-deploy contract)"
+                        );
                     }
-                    None => tracing::warn!(
+                } else {
+                    tracing::warn!(
                         code = "SKW-POOL",
                         msg = "the promoted generation has no worker pool; the boot pool keeps serving every generation",
-                    ),
+                    );
                 }
             }
             Err(e) => tracing::warn!(
@@ -865,7 +871,7 @@ pub(crate) fn spawn_dist_watch_task(
             };
             match promote_generation_over_dist(
                 &gens,
-                &serving_pools,
+                serving_pools.as_ref(),
                 &rootp,
                 config_path.as_deref(),
                 backend,
@@ -914,7 +920,7 @@ mod tests {
         std::fs::create_dir_all(dist.join("client")).expect("mkdir");
         std::fs::write(dist.join("client/a.js"), id_seed).expect("write");
         let stamped = oxide_fw_cache::stamp_build_id(&dist).expect("stamp");
-        assert!(!stamped.is_empty());
+        assert_ne!(stamped, "");
         dist
     }
 
@@ -924,7 +930,7 @@ mod tests {
         let pool = s.handle();
         let g = pool.read().expect("unpoisoned");
         assert_eq!(g.current(), "aaaaaaaaaaaaaaaa");
-        assert_eq!(s.window(), Duration::from_secs(900));
+        assert_eq!(s.window(), Duration::from_mins(15));
         assert!(g.is_empty(), "nothing demoted at boot");
         // An unparsable window literal falls back to the spec's 15 m.
         let s2 = SkewState::from_boot("bbbbbbbbbbbbbbbb", "not-a-duration", 0);
@@ -1035,7 +1041,7 @@ mod tests {
         let no_shells: Option<crate::PprShells> = None;
         let p = promote_generation_over_dist(
             &s.handle(),
-            &no_pools,
+            no_pools.as_ref(),
             tmp.path(),
             None,
             oxide_fw_config::JsBackend::default(),
@@ -1052,24 +1058,28 @@ mod tests {
             })
         );
         let handle = s.handle();
-        let g = handle.read().expect("unpoisoned");
-        let now = Instant::now();
-        assert_eq!(g.current(), id_b, "the rebuilt dist's id is current");
+        let (current, accepts_b, accepts_a, accepts_unknown) = {
+            let g = handle.read().expect("unpoisoned");
+            let now = Instant::now();
+            (
+                g.current().to_owned(),
+                g.accepts(&id_b, now),
+                g.accepts(&id_a, now),
+                g.accepts("0123456789abcdef", now),
+            )
+        };
+        assert_eq!(current, id_b, "the rebuilt dist's id is current");
+        assert_eq!(accepts_b, Some(oxide_fw_dispatch::build::Gen::Current));
         assert_eq!(
-            g.accepts(&id_b, now),
-            Some(oxide_fw_dispatch::build::Gen::Current)
-        );
-        assert_eq!(
-            g.accepts(&id_a, now),
+            accepts_a,
             Some(oxide_fw_dispatch::build::Gen::Previous),
             "the §V2-F10 step-1 keeps-G1 arm: the previous generation stays accepted"
         );
-        assert_eq!(g.accepts("0123456789abcdef", now), None);
-        drop(g);
+        assert_eq!(accepts_unknown, None);
         // The idempotent re-deploy: the same dist promotes nothing.
         let again = promote_generation_over_dist(
             &s.handle(),
-            &no_pools,
+            no_pools.as_ref(),
             tmp.path(),
             None,
             oxide_fw_config::JsBackend::default(),
@@ -1117,7 +1127,7 @@ mod tests {
         let no_pools: Option<std::sync::Arc<ServingPools>> = None;
         let promoted = promote_generation_over_dist(
             &s.handle(),
-            &no_pools,
+            no_pools.as_ref(),
             tmp.path(),
             None,
             oxide_fw_config::JsBackend::default(),
@@ -1149,7 +1159,7 @@ mod tests {
         }
         let again = promote_generation_over_dist(
             &s.handle(),
-            &no_pools,
+            no_pools.as_ref(),
             tmp.path(),
             None,
             oxide_fw_config::JsBackend::default(),

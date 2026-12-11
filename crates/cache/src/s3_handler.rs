@@ -50,6 +50,11 @@ impl S3CacheHandler {
     /// environment (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, …). A construction
     /// failure is `Err`, not a panic — the CLI logs it and continues with
     /// the local tier only.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `CACHE-S3` error when the AWS S3 client cannot be
+    /// constructed from the environment.
     pub fn new(bucket: impl Into<String>) -> Result<Self> {
         let bucket = bucket.into();
         let store = object_store::aws::AmazonS3Builder::from_env()
@@ -333,7 +338,7 @@ mod tests {
             status: 200,
             headers: vec![],
             tags: vec![tag.into()],
-            policy: Default::default(),
+            policy: crate::Policy::default(),
             stored_at: 0,
             etag: "e".into(),
         };

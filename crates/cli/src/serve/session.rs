@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::SESSION_TTL_SECS;
 
 pub(crate) fn session_ttl_secs() -> u64 {
     SESSION_TTL_SECS.load(std::sync::atomic::Ordering::Relaxed)
@@ -28,7 +28,7 @@ pub(crate) fn encode_session_cookie(
     let ttl_secs = session_ttl_secs();
     // Unchanged object → no cookie. `Some({})` (the worker's default for a
     // project with no inbound cookie) equals `None` before → not a change.
-    let is_empty_object = after.as_object().map(|o| o.is_empty()).unwrap_or(false);
+    let is_empty_object = after.as_object().is_some_and(serde_json::Map::is_empty);
     let changed = match (after, before) {
         (a, Some(b)) => a != b,
         (a, None) => !is_empty_object && !a.is_null(),

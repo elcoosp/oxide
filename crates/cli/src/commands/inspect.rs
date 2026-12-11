@@ -1,6 +1,10 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BTreeMap, OxideConfig, Path, PathBuf, RouteTree, Writer, call_js_plugin_hook,
+    load_config_or_default, perf_bisect, persist_diagnostics, plugin_declares_any, read_json,
+    refine_render_modes_from_ast, resolve_tool, run_tool, scan_routes, typecheck_backend_plan,
+};
 
 /// The §18 project facts the config-key refusal consults (V2-R02's config
 /// half, spec §V2-R02), read from the scanned route tree:
@@ -153,10 +157,10 @@ pub(crate) async fn scan_routes_with_plugins(
     root: &Path,
     cfg: &mut OxideConfig,
 ) -> anyhow::Result<RouteTree> {
+    use oxide_fw_jshost::JsHost as _;
     if !plugin_declares_any(root, cfg, &["routes", "serverMiddleware"]) {
         return scan_routes(root, cfg, None).await;
     }
-    use oxide_fw_jshost::JsHost as _;
     let host = oxide_fw_jshost::NodeHost::new(oxide_fw_jshost::NodeHost::worker_script_default());
     let pool = host
         .tooling_pool(oxide_fw_jshost::PoolConfig::default())
@@ -203,7 +207,7 @@ pub(crate) async fn cmd_routes(root: &str, w: Writer<'_>) -> anyhow::Result<i32>
     }
     outln!(w, "PATTERN | KIND | MODE | CACHE | TAGS");
     for (pattern, kind, tags) in tree.table() {
-        let mode = modes.get(&pattern).map(String::as_str).unwrap_or("-");
+        let mode = modes.get(&pattern).map_or("-", String::as_str);
         // SPEC-19C / §19.1: the CACHE column names the L0 eligibility a
         // request for this route will hit. Mirrors the runtime predicate
         // at `l0_cache::mode_is_cacheable` — a route whose mode is
@@ -250,7 +254,9 @@ pub(crate) async fn cmd_analyze(root: &str, w: Writer<'_>) -> anyhow::Result<i32
             .map(|(id, row)| {
                 (
                     id.clone(),
-                    row.get("js_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                    row.get("js_bytes")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0),
                 )
             })
             .collect()
@@ -297,7 +303,7 @@ pub(crate) async fn cmd_analyze(root: &str, w: Writer<'_>) -> anyhow::Result<i32
                 if p.is_dir() {
                     stack.push(p);
                 } else if p.extension().and_then(|x| x.to_str()) == Some("js") {
-                    total_bytes += std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                    total_bytes += std::fs::metadata(&p).map_or(0, |m| m.len());
                 }
             }
         }
@@ -317,7 +323,7 @@ pub(crate) async fn cmd_analyze(root: &str, w: Writer<'_>) -> anyhow::Result<i32
         let share = if total_bytes == 0 {
             0.0
         } else {
-            (*bytes as f64) * 100.0 / (total_bytes as f64)
+            u64_to_f64(*bytes) * 100.0 / u64_to_f64(total_bytes)
         };
         outln!(
             w,
@@ -369,9 +375,8 @@ pub(crate) async fn cmd_analyze(root: &str, w: Writer<'_>) -> anyhow::Result<i32
                 let Some(p) = m.as_str() else { continue };
                 let display = std::path::Path::new(p)
                     .strip_prefix(&root_canon)
-                    .map(|x| x.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| p.to_string());
-                let size = std::fs::metadata(p).map(|x| x.len()).unwrap_or(0);
+                    .map_or_else(|_| p.to_string(), |x| x.to_string_lossy().into_owned());
+                let size = std::fs::metadata(p).map_or(0, |x| x.len());
                 *module_bytes.entry(display).or_insert(0) += size;
             }
         }
@@ -391,11 +396,11 @@ pub(crate) async fn cmd_analyze(root: &str, w: Writer<'_>) -> anyhow::Result<i32
         outln!(w, "top {top_n} module(s) by reachable source bytes:");
         outln!(w, "MODULE | BYTES | SHARE%");
         for (module, bytes) in sorted.iter().take(top_n) {
-            let share = (*bytes as f64) * 100.0 / (denom as f64);
+            let share = u64_to_f64(*bytes) * 100.0 / u64_to_f64(denom);
             outln!(w, "{module} | {bytes} | {share:.1}");
         }
     }
-    Ok(if any_over { 1 } else { 0 })
+    Ok(i32::from(any_over))
 }
 
 pub(crate) async fn cmd_check(root: &str, w: Writer<'_>) -> anyhow::Result<i32> {
@@ -595,7 +600,7 @@ pub(crate) async fn cmd_why(
             "specify either a module argument (importers of a module, §13.4) \
              or --route <id> (why the route is dynamic, §V2-F16) — exactly one"
         )),
-        (Some(m), None) => cmd_why_module(root, m, w).await,
+        (Some(m), None) => cmd_why_module(root, m, w),
         (None, Some(r)) => cmd_why_route(root, r, w).await,
     }
 }
@@ -717,7 +722,15 @@ pub(crate) fn find_route_entry<'a>(
 }
 
 /// `oxide why <module>` (§13.4): importers and chunks of a module.
-pub(crate) async fn cmd_why_module(root: &str, module: &str, w: Writer<'_>) -> anyhow::Result<i32> {
+fn u64_to_f64(n: u64) -> f64 {
+    // Exact-enough split: both halves fit f64's 53-bit mantissa exactly,
+    // and the power-of-two scale is exact, so the sum carries the same
+    // precision the direct cast would (display percentages only).
+    f64::from(u32::try_from(n >> 32).unwrap_or(u32::MAX)) * 4_294_967_296.0
+        + f64::from(u32::try_from(n & 0xffff_ffff).unwrap_or(u32::MAX))
+}
+
+pub(crate) fn cmd_why_module(root: &str, module: &str, w: Writer<'_>) -> anyhow::Result<i32> {
     let rootp = PathBuf::from(root);
     let client_dir = rootp.join("dist/client");
     // A missing manifest means "no build yet" and keeps the friendly hint
@@ -750,15 +763,13 @@ pub(crate) async fn cmd_why_module(root: &str, module: &str, w: Writer<'_>) -> a
             let recorded = row
                 .get("modules")
                 .and_then(|m| m.as_array())
-                .map(|arr| {
+                .is_some_and(|arr| {
                     arr.iter()
-                        .any(|v| v.as_str().map(|s| s.contains(module)).unwrap_or(false))
-                })
-                .unwrap_or(false);
+                        .any(|v| v.as_str().is_some_and(|s| s.contains(module)))
+                });
             let references = recorded
                 || std::fs::read_to_string(client_dir.join(chunk))
-                    .map(|body| body.contains(module))
-                    .unwrap_or(false);
+                    .is_ok_and(|body| body.contains(module));
             if references {
                 hits.push((route.clone(), chunk.to_string()));
             }
@@ -770,7 +781,7 @@ pub(crate) async fn cmd_why_module(root: &str, module: &str, w: Writer<'_>) -> a
     }
     outln!(w, "module {module}");
     let mut chunks: Vec<&str> = hits.iter().map(|(_, c)| c.as_str()).collect();
-    chunks.sort();
+    chunks.sort_unstable();
     chunks.dedup();
     outln!(w, "  chunk: {}", chunks.join(", "));
     for (route, _) in &hits {
@@ -794,15 +805,13 @@ pub(crate) async fn cmd_doctor(root: &str, w: Writer<'_>) -> anyhow::Result<i32>
         .arg("--version")
         .output()
         .await
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+        .is_ok_and(|o| o.status.success());
     check(w, node_ok, "node runtime (node --version)")?;
     let cargo_ok = tokio::process::Command::new("cargo")
         .arg("--version")
         .output()
         .await
-        .map(|o| o.status.success())
-        .unwrap_or(false);
+        .is_ok_and(|o| o.status.success());
     check(w, cargo_ok, "cargo (cargo --version)")?;
     check(
         w,
@@ -974,7 +983,7 @@ pub(crate) async fn cmd_doctor(root: &str, w: Writer<'_>) -> anyhow::Result<i32>
             crate::doctor_checks::Verdict::Warn => outln!(w, "[warn] {}", row.what),
             crate::doctor_checks::Verdict::Fail => {
                 *all_ok = false;
-                outln!(w, "[fail] {}", row.what)
+                outln!(w, "[fail] {}", row.what);
             }
             crate::doctor_checks::Verdict::Skip => outln!(w, "[--] {}", row.what),
         }
@@ -1000,5 +1009,5 @@ pub(crate) async fn cmd_doctor(root: &str, w: Writer<'_>) -> anyhow::Result<i32>
         )),
         &mut all_ok,
     )?;
-    Ok(if all_ok { 0 } else { 1 })
+    Ok(i32::from(!all_ok))
 }

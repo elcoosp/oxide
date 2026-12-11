@@ -1,4 +1,4 @@
-//! V2-F04: stage_experiments — the §15.4 A/B evaluation stage (the wiring
+//! V2-F04: `stage_experiments` — the §15.4 A/B evaluation stage (the wiring
 //! half of cache-safe personalization).
 //!
 //! Runs between the middleware chain and the data-route/action/L0 arms so
@@ -21,7 +21,7 @@
 //! probes, the mint (the SEC-09 CSPRNG token) and the four write-backs
 //! above.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx, l0_cache};
 use oxide_fw_dispatch::experiments::{self, Experiment, Sticky};
 use oxide_fw_dispatch::flow::Flow;
 
@@ -62,7 +62,7 @@ pub(crate) fn vary_with_experiments(vary: &str, suffix: &str) -> String {
     format!("{vary}|exp:{suffix}")
 }
 
-pub(crate) async fn stage_experiments(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
+pub(crate) fn stage_experiments(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     if d.experiments.is_empty() {
         return Flow::Continue;
     }
@@ -82,7 +82,7 @@ pub(crate) async fn stage_experiments(d: &DispatchDeps, cx: &mut RequestCtx) -> 
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.clone())
     };
-    let ip = cx.req.peer.map(|p| p.to_string()).unwrap_or_default();
+    let ip = cx.req.peer.map_or_default(|p| p.to_string());
     // The §15.4 evaluation. Note the mint is NOT gated on assignment: a
     // cookie identity outside the traffic band is still minted (the
     // substrate's engine mints before the gate), so its `Set-Cookie` rides

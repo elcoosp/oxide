@@ -33,8 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// V2-B06: disk-tier tag → keys as a redb multimap (set-valued, one insert
@@ -69,11 +68,7 @@ impl MemoryTier {
         let cache = MokaCache::builder()
             .weigher(|_k: &String, v: &Arc<Entry>| {
                 let w = entry_weight(v);
-                if w > u64::from(u32::MAX) {
-                    u32::MAX
-                } else {
-                    w as u32
-                }
+                u32::try_from(w).unwrap_or(u32::MAX)
             })
             .max_capacity(max_bytes)
             .build();
@@ -115,7 +110,7 @@ impl MemoryTier {
     #[must_use]
     pub fn len(&self) -> usize {
         self.cache.run_pending_tasks();
-        self.cache.entry_count() as usize
+        usize::try_from(self.cache.entry_count()).unwrap_or(usize::MAX)
     }
 
     /// True when empty.
@@ -156,11 +151,11 @@ fn dberr(e: impl std::fmt::Display) -> OxideError {
     ))
 }
 
-fn jsonerr(e: serde_json::Error) -> OxideError {
+fn jsonerr(e: &serde_json::Error) -> OxideError {
     err("CAC-JSON", format!("index codec: {e}"))
 }
 
-fn ioerr(e: std::io::Error) -> OxideError {
+fn ioerr(e: &std::io::Error) -> OxideError {
     err("CAC-IO", format!("disk tier: {e}"))
 }
 
@@ -299,7 +294,7 @@ impl DiskTier {
                     .with_fix("check that the cache root is writable"),
             ))
         })?;
-        std::fs::create_dir_all(root.join("blobs")).map_err(ioerr)?;
+        std::fs::create_dir_all(root.join("blobs")).map_err(|e| ioerr(&e))?;
         let index = Database::create(root.join("index.redb")).map_err(dberr)?;
         let txn = index.begin_write().map_err(dberr)?;
         {
@@ -392,11 +387,15 @@ impl DiskTier {
         // number array, 3-4× its bytes).
         let mut meta = entry.clone();
         meta.body = Vec::new();
-        let meta_json = serde_json::to_vec(&meta).map_err(jsonerr)?;
+        let meta_json = serde_json::to_vec(&meta).map_err(|e| jsonerr(&e))?;
         let mut serialized =
             Vec::with_capacity(BLOB_MAGIC.len() + 4 + meta_json.len() + entry.body.len());
         serialized.extend_from_slice(BLOB_MAGIC);
-        serialized.extend_from_slice(&(meta_json.len() as u32).to_be_bytes());
+        serialized.extend_from_slice(
+            &u32::try_from(meta_json.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
         serialized.extend_from_slice(&meta_json);
         serialized.extend_from_slice(&entry.body);
         let hash = blake3::hash(&serialized).to_string();
@@ -408,11 +407,11 @@ impl DiskTier {
         let prev_size = prev.map_or(0, |(s, _)| s);
         let path = self.blob_path(key);
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(ioerr)?;
+            std::fs::create_dir_all(parent).map_err(|e| ioerr(&e))?;
         }
         let tmp = path.with_extension("bin.tmp");
-        std::fs::write(&tmp, &compressed).map_err(ioerr)?;
-        std::fs::rename(&tmp, &path).map_err(ioerr)?;
+        std::fs::write(&tmp, &compressed).map_err(|e| ioerr(&e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| ioerr(&e))?;
 
         let idx = DiskIndexEntry {
             path: path
@@ -428,7 +427,7 @@ impl DiskTier {
         let txn = self.index.begin_write().map_err(dberr)?;
         {
             let mut t = txn.open_table(ENTRY_TABLE).map_err(dberr)?;
-            let idx_bytes = serde_json::to_vec(&idx).map_err(jsonerr)?;
+            let idx_bytes = serde_json::to_vec(&idx).map_err(|e| jsonerr(&e))?;
             t.insert(key.as_bytes(), idx_bytes.as_slice())
                 .map_err(dberr)?;
             // V2-B06: one multimap insert per tag — set-valued (idempotent),
@@ -597,7 +596,9 @@ impl DiskTier {
             let txn = self.index.begin_read().map_err(dberr)?;
             let table = txn.open_table(ENTRY_TABLE).map_err(dberr)?;
             match table.get(key.as_bytes()).map_err(dberr)? {
-                Some(v) => serde_json::from_slice::<DiskIndexEntry>(v.value()).map_err(jsonerr)?,
+                Some(v) => {
+                    serde_json::from_slice::<DiskIndexEntry>(v.value()).map_err(|e| jsonerr(&e))?
+                }
                 None => return Ok(None),
             }
         };
@@ -607,11 +608,9 @@ impl DiskTier {
                 self.delete(key)?;
                 return Ok(None);
             }
-            Err(e) => return Err(ioerr(e)),
+            Err(e) => return Err(ioerr(&e)),
         };
-        let decoded = if let Ok(d) = zstd::stream::decode_all(raw.as_slice()) {
-            d
-        } else {
+        let Ok(decoded) = zstd::stream::decode_all(raw.as_slice()) else {
             self.delete(key)?; // corrupt stream — silent miss (§17.2)
             return Ok(None);
         };
@@ -970,74 +969,10 @@ impl TieredCache {
         // panic path is a poisoned pool, not a correctness bug). The handle
         // is cloned at each use site instead of being moved once, so the
         // expired-delete arm below does not re-unwrap `self.disk`.
-        if let Some(disk) = &self.disk {
-            let hit = {
-                let disk = Arc::clone(disk);
-                let k = key.to_string();
-                tokio::task::spawn_blocking(move || disk.get(&k)).await
-            };
-            let e = match hit {
-                Ok(Ok(Some(e))) => Some(e),
-                Ok(_) => None,
-                Err(_) => None,
-            };
-            if let Some(e) = e {
-                match classify(&e, now) {
-                    Freshness::Fresh => {
-                        self.memory.insert(key, e.clone());
-                        self.bump_hit(false);
-                        self.observe(
-                            key,
-                            CacheOp::Hit {
-                                layer: Layer::L1,
-                                stale: false,
-                                bytes: e.body.len() as u64,
-                            },
-                        );
-                        return Ok(Some(Hit::Fresh(Arc::new(e))));
-                    }
-                    Freshness::Stale => {
-                        self.memory.insert(key, e.clone());
-                        self.bump_hit(true);
-                        self.observe(
-                            key,
-                            CacheOp::Hit {
-                                layer: Layer::L1,
-                                stale: true,
-                                bytes: e.body.len() as u64,
-                            },
-                        );
-                        return Ok(Some(Hit::Stale(Arc::new(e))));
-                    }
-                    Freshness::Expired => {
-                        let disk = Arc::clone(disk);
-                        let k = key.to_string();
-                        // V2-F70 session micro-debt: the expired entry's
-                        // delete task was a silent `let _ =` swallow (the
-                        // F65-session repair's class): a panicked task or a
-                        // failed blob removal left an ORPHANED blob while
-                        // the S-08 budget had already released it — the
-                        // operator must see the gap. Behavior unchanged
-                        // (the L0 answer already served the delete); the
-                        // SILENCE is the repair.
-                        match tokio::task::spawn_blocking(move || disk.delete(&k)).await {
-                            Ok(Ok(_)) => {}
-                            Ok(Err(e)) => tracing::warn!(
-                                code = "CAC-DISK",
-                                key = %key,
-                                error = %e.0.message,
-                                "the expired entry's blob removal failed; the blob may be orphaned on disk"
-                            ),
-                            Err(join_err) => tracing::warn!(
-                                code = "CAC-DISK",
-                                key = %key,
-                                error = %join_err,
-                                "the expired entry's delete task panicked; the blob may be orphaned on disk"
-                            ),
-                        }
-                    }
-                }
-            }
+        if let Some(disk) = &self.disk
+            && let Some(hit) = self.get_from_disk(disk, key, now).await?
+        {
+            return Ok(Some(hit));
         }
 
         // L2: remote (promote on hit).
@@ -1079,6 +1014,81 @@ impl TieredCache {
 
         self.misses.fetch_add(1, Ordering::Relaxed);
         self.observe(key, CacheOp::Miss);
+        Ok(None)
+    }
+
+    async fn get_from_disk(
+        &self,
+        disk: &Arc<DiskTier>,
+        key: &str,
+        now: u64,
+    ) -> Result<Option<Hit>> {
+        let hit = {
+            let disk = Arc::clone(disk);
+            let k = key.to_string();
+            tokio::task::spawn_blocking(move || disk.get(&k)).await
+        };
+        let e = match hit {
+            Ok(Ok(Some(e))) => Some(e),
+            _ => None,
+        };
+        if let Some(e) = e {
+            match classify(&e, now) {
+                Freshness::Fresh => {
+                    self.memory.insert(key, e.clone());
+                    self.bump_hit(false);
+                    self.observe(
+                        key,
+                        CacheOp::Hit {
+                            layer: Layer::L1,
+                            stale: false,
+                            bytes: e.body.len() as u64,
+                        },
+                    );
+                    return Ok(Some(Hit::Fresh(Arc::new(e))));
+                }
+                Freshness::Stale => {
+                    self.memory.insert(key, e.clone());
+                    self.bump_hit(true);
+                    self.observe(
+                        key,
+                        CacheOp::Hit {
+                            layer: Layer::L1,
+                            stale: true,
+                            bytes: e.body.len() as u64,
+                        },
+                    );
+                    return Ok(Some(Hit::Stale(Arc::new(e))));
+                }
+                Freshness::Expired => {
+                    let disk = Arc::clone(disk);
+                    let k = key.to_string();
+                    // V2-F70 session micro-debt: the expired entry's
+                    // delete task was a silent `let _ =` swallow (the
+                    // F65-session repair's class): a panicked task or a
+                    // failed blob removal left an ORPHANED blob while
+                    // the S-08 budget had already released it — the
+                    // operator must see the gap. Behavior unchanged
+                    // (the L0 answer already served the delete); the
+                    // SILENCE is the repair.
+                    match tokio::task::spawn_blocking(move || disk.delete(&k)).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => tracing::warn!(
+                            code = "CAC-DISK",
+                            key = %key,
+                            error = %e.0.message,
+                            "the expired entry's blob removal failed; the blob may be orphaned on disk"
+                        ),
+                        Err(join_err) => tracing::warn!(
+                            code = "CAC-DISK",
+                            key = %key,
+                            error = %join_err,
+                            "the expired entry's delete task panicked; the blob may be orphaned on disk"
+                        ),
+                    }
+                }
+            }
+        }
         Ok(None)
     }
 

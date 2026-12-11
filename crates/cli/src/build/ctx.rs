@@ -10,13 +10,13 @@
 //! `head_producer`, `css_transform` rides `Some`, `transform_html_hook`) are
 //! bare `Option<T>` so consumers never see `Option<Option<_>>`.
 
-use crate::*;
+use crate::Writer;
 
 /// The §6.1 entry set: route id → on-disk entry path (the alias keeps the
 /// `BuildCtx` field declarations under clippy's type-complexity budget).
 pub(crate) type EntryMap = std::collections::BTreeMap<String, std::path::PathBuf>;
 
-/// One L0-seed row: (route_id, url_path, sentineled html, status, locale).
+/// One L0-seed row: (`route_id`, `url_path`, sentineled html, status, locale).
 pub(crate) type SeedBody = (String, String, String, u16, String);
 
 /// The per-build context threaded through the named phase functions.

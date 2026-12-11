@@ -1,11 +1,11 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_endpoint — the §8.1 route.ts endpoint arm (the sketch's
+//! `stage_endpoint` — the §8.1 route.ts endpoint arm (the sketch's
 //! /// `stage_endpoint`): the dispatcher call, the F07 resumable tee and
 //! /// the F15 recording tee.
 
-use crate::*;
+use crate::{DispatchDeps, EndpointDispatchArgs, RequestCtx, build_params_json};
 use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)

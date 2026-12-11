@@ -59,6 +59,7 @@ impl Metric {
     pub const ALL: [Metric; 3] = [Metric::BuildMs, Metric::ClientJsBytes, Metric::TtfbMs];
 
     /// The kebab-case spelling the CLI accepts and prints.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Metric::BuildMs => "build-ms",
@@ -68,6 +69,9 @@ impl Metric {
     }
 
     /// Parse a CLI metric spelling.
+    ///
+    /// # Errors
+    /// Returns `BisectError::UnknownMetric` when `spec` names no known metric.
     pub fn parse(spec: &str) -> Result<Metric, BisectError> {
         Metric::ALL
             .into_iter()
@@ -133,10 +137,10 @@ pub enum BisectError {
 
 impl BisectError {
     /// The stable diagnostic code for this error.
+    #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            BisectError::GitMissing => "PERF-GIT",
-            BisectError::GitFailure { .. } => "PERF-GIT",
+            BisectError::GitMissing | BisectError::GitFailure { .. } => "PERF-GIT",
             BisectError::EmptyRange { .. } => "PERF-RANGE",
             BisectError::UnknownMetric { .. } => "PERF-METRIC",
             BisectError::BadThreshold { .. } => "PERF-THRESHOLD",
@@ -146,6 +150,7 @@ impl BisectError {
     }
 
     /// The miette-style help text: what to do about this error.
+    #[must_use]
     pub fn fix(&self) -> String {
         match self {
             BisectError::GitMissing => "install git (https://git-scm.com) — the bisect \
@@ -174,6 +179,7 @@ impl BisectError {
     }
 
     /// The full diagnostic for the CLI boundary: code, message and fix.
+    #[must_use]
     pub fn diagnostic(&self) -> OxideError {
         OxideError(Box::new(
             Diagnostic::error(self.code(), self.to_string()).with_fix(self.fix()),
@@ -225,25 +231,39 @@ pub fn median_of_runs(samples: &mut [f64]) -> Option<f64> {
     if samples.len() % 2 == 1 {
         Some(samples[mid])
     } else {
-        Some((samples[mid - 1] + samples[mid]) / 2.0)
+        Some(f64::midpoint(samples[mid - 1], samples[mid]))
     }
 }
 
 /// The acceptance bound (§V2-F18: the culprit is found in at most
 /// `ceil(log2(n)) + 1` builds — one probe of the bad end plus the binary
 /// search). `0` for an empty history (no probe runs at all).
+#[must_use]
 pub fn probe_budget(n: usize) -> usize {
     if n == 0 {
         return 0;
     }
     // ceil(log2(n)): floor(log2(n)) is the highest set bit's index; a power
     // of two rounds itself up to itself instead of one below.
-    let log2 = usize::BITS - n.leading_zeros() - u32::from(n.is_power_of_two());
+    let log2 = n.bit_width() - u32::from(n.is_power_of_two());
     1 + log2 as usize
 }
 
 /// Parse the `--threshold` spelling: a non-negative finite percentage, with
 /// or without the `%` suffix (`"10"`, `"10%"`, `"0.5"`).
+fn u64_to_f64(n: u64) -> f64 {
+    // Display/median math only: split into exact halves (see the
+    // inspect command's twin helper for the rationale).
+    f64::from(u32::try_from(n >> 32).unwrap_or(u32::MAX)) * 4_294_967_296.0
+        + f64::from(u32::try_from(n & 0xffff_ffff).unwrap_or(u32::MAX))
+}
+
+fn millis_to_f64(ms: u128) -> f64 {
+    u64_to_f64(u64::try_from(ms).unwrap_or(u64::MAX))
+}
+
+/// # Errors
+/// Returns `BisectError::BadThreshold` when `spec` is not a non-negative finite percentage.
 pub fn parse_threshold_pct(spec: &str) -> Result<f64, BisectError> {
     let trimmed = spec.trim();
     let bare = trimmed.strip_suffix('%').unwrap_or(trimmed);
@@ -260,6 +280,7 @@ pub fn parse_threshold_pct(spec: &str) -> Result<f64, BisectError> {
 
 /// The exact `git` invocation that lists the candidate commits, newest
 /// first (spec §V2-F18: `git rev-list --first-parent <good>..<bad>`).
+#[must_use]
 pub fn rev_list_args(good: &str, bad: &str) -> Vec<String> {
     vec![
         "rev-list".to_string(),
@@ -285,6 +306,7 @@ pub fn parse_rev_list_oldest_first(stdout: &str) -> Vec<String> {
 /// The worktree path for probe `index` of `rev`, under
 /// `<project_root>/.oxide/bisect/`: `0007-0123456789ab` (zero-padded probe
 /// number, revision truncated to 12 characters).
+#[must_use]
 pub fn worktree_path(project_root: &Path, index: usize, rev: &str) -> PathBuf {
     let short: String = rev.chars().take(WORKTREE_REV_CHARS).collect();
     project_root
@@ -295,6 +317,7 @@ pub fn worktree_path(project_root: &Path, index: usize, rev: &str) -> PathBuf {
 /// The cache directory every candidate worktree shares: the project's own
 /// `.oxide/cache`, so a candidate's rebuild hits the parent checkout's
 /// fingerprints instead of starting cold (spec §V2-F18).
+#[must_use]
 pub fn shared_cache_dir(project_root: &Path) -> PathBuf {
     project_root.join(".oxide/cache")
 }
@@ -302,12 +325,14 @@ pub fn shared_cache_dir(project_root: &Path) -> PathBuf {
 /// The build path's cache root (§V2-F18): an `OXIDE_CACHE_DIR` override
 /// wins when set — the bisect points every candidate worktree at the same
 /// directory — and the historical `<root>/.oxide/cache` is the default.
+#[must_use]
 pub fn cache_dir_for(project_root: &Path) -> PathBuf {
     cache_dir_from(std::env::var_os(CACHE_DIR_VAR), project_root)
 }
 
 /// The pure decision behind [`cache_dir_for`], split out so the override
 /// branch is testable without mutating process state.
+#[must_use]
 pub fn cache_dir_from(override_dir: Option<std::ffi::OsString>, project_root: &Path) -> PathBuf {
     match override_dir {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
@@ -438,6 +463,7 @@ pub struct BuildProbe {
 
 impl BuildProbe {
     /// A probe rooted at the project checkout.
+    #[must_use]
     pub fn new(root: &Path, metric: Metric) -> Self {
         Self {
             root: root.to_path_buf(),
@@ -488,7 +514,7 @@ impl BuildProbe {
             })?;
         tracing::debug!(
             rev = %rev,
-            build_ms = started.elapsed().as_millis() as u64,
+            build_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "perf bisect candidate build"
         );
         if !out.status.success() {
@@ -510,7 +536,7 @@ impl BuildProbe {
         for _ in 0..runs {
             let started = Instant::now();
             self.build_once(worktree, rev)?;
-            samples.push(started.elapsed().as_millis() as f64);
+            samples.push(millis_to_f64(started.elapsed().as_millis()));
         }
         Ok(median_of_runs(&mut samples).unwrap_or(f64::INFINITY))
     }
@@ -529,7 +555,7 @@ impl BuildProbe {
         for _ in 0..runs {
             let mut total = 0_u64;
             sum_js_bytes(&dist, &mut total);
-            samples.push(total as f64);
+            samples.push(u64_to_f64(total));
         }
         Ok(median_of_runs(&mut samples).unwrap_or(f64::INFINITY))
     }
@@ -598,6 +624,7 @@ impl BisectError {
     /// Classify a `std::process` spawn failure: a missing `git` binary is
     /// [`BisectError::GitMissing`], anything else is a
     /// [`BisectError::GitFailure`] for `context`.
+    #[must_use]
     pub fn git_spawn_error(context: &str, e: &std::io::Error) -> BisectError {
         if e.kind() == std::io::ErrorKind::NotFound {
             BisectError::GitMissing
@@ -618,9 +645,9 @@ fn current_oxide() -> Result<PathBuf, BisectError> {
 }
 
 fn stderr_tail(bytes: &[u8]) -> String {
+    const TAIL: usize = 400;
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim();
-    const TAIL: usize = 400;
     if text.chars().count() <= TAIL {
         text.to_string()
     } else {
@@ -702,5 +729,5 @@ fn first_byte_ms(port: u16) -> Result<f64, BisectError> {
             rev: "<serve>".to_string(),
             detail: format!("no response byte: {e}"),
         })?;
-    Ok(started.elapsed().as_millis() as f64)
+    Ok(millis_to_f64(started.elapsed().as_millis()))
 }

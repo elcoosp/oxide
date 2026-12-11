@@ -13,7 +13,7 @@
 //! - navigation falls back to the resolved `offlineFallback` route
 //!   (`sw.offlineFallback` override → `/offline` when the build produced
 //!   it → `/`, the config comment's exact order) — and the resolved
-//!   fallback ALWAYS joins the precache set (the r9-K3 contract: the
+//!   fallback ALWAYS joins the precache set (the offline-fallback contract: the
 //!   install fetch is the only thing that can answer `FALLBACK_ROUTE`
 //!   offline, so a fallback outside `PRECACHE` was a dead knob),
 //!   deduped against a shell that already carries it;
@@ -261,7 +261,7 @@ fn offline_fallback_resolution_follows_the_config_comment_contract() {
     assert_eq!(plan.offline_fallback, "/about");
 }
 
-// --- The offline-fallback precache contract (the r9-K3 hazard) ------------
+// --- The offline-fallback precache contract (the offline-fallback hazard) ------------
 //
 // §V2-F14's navigation contract — "navigation falls back to the cached
 // route shell or `/offline`" — has a PRECACHE half the plan never

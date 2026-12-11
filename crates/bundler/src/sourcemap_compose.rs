@@ -314,8 +314,8 @@ pub fn compose_v3(prev: &V3Map, next: &V3Map) -> Result<V3Map> {
         prev.sources.clone(),
         prev.names.clone(),
     );
-    out.source_root = prev.source_root.clone();
-    out.sources_content = prev.sources_content.clone();
+    out.source_root.clone_from(&prev.source_root);
+    out.sources_content.clone_from(&prev.sources_content);
     Ok(out)
 }
 

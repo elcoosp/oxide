@@ -34,6 +34,9 @@ impl ConfigFeatureReport for EverythingProject {
     fn non_static_routes_present(&self) -> bool {
         true
     }
+    fn og_static_prerender_enabled(&self) -> bool {
+        true
+    }
 }
 
 /// A project that configured nothing — the inert-defaults contract.
@@ -53,6 +56,9 @@ impl ConfigFeatureReport for DefaultProject {
         false
     }
     fn non_static_routes_present(&self) -> bool {
+        false
+    }
+    fn og_static_prerender_enabled(&self) -> bool {
         false
     }
 }

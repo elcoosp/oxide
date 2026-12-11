@@ -1,21 +1,21 @@
-//! Moved verbatim from dispatch/entry.rs by scripts/build_stage_split.py
+//! Moved verbatim from dispatch/entry.rs by `scripts/build_stage_split.py`
 //! (V2-A01 phase 3).
 //!
-//! stage_middleware — the §8.5 ancestor middleware chain (the sketch's
+//! `stage_middleware` — the §8.5 ancestor middleware chain (the sketch's
 //! `stage_middleware`): session decode, B-22 resume, the V2-A05
 //! `oxide_fw_dispatch::chain::run_chain` walk (the substrate the inline
 //! layer loop was adopted from), rewrite re-dispatch, B-05 session
 //! write-back, PERF-06 timing.
 //!
 //! V2-A05 adoption (this file deliberately diverges from the verbatim
-//! split; recorded in `scripts/split_selfcheck.py` STAGE_ADOPTED and
+//! split; recorded in `scripts/split_selfcheck.py` `STAGE_ADOPTED` and
 //! `docs/deviations.md`): the ~200-line inline dispatcher walk became the
 //! tested V8-free substrate call, keeping the request-shaped prelude
 //! (session decode) and the response-shaped postlude (location header,
 //! session write-back, re-dispatch) — exactly what the substrate leaves to
 //! the caller.
 
-use crate::*;
+use crate::{DispatchDeps, RequestCtx, build_params_json, session_ttl_secs};
 use oxide_fw_dispatch::chain::{ChainOutcome, ChainRequest, run_chain};
 use oxide_fw_dispatch::flow::Flow;
 
@@ -74,7 +74,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
             serde_json::Value::Object(serde_json::Map::new()),
             Vec::new(),
             stage_middleware_start,
-            &session_codec,
+            session_codec.as_ref(),
             session_before.as_ref(),
         );
     };
@@ -186,7 +186,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
                 new_req.url = to;
                 // S-20: bump the internal counter, not a header, so it
                 // cannot be forged.
-                new_req.rewrite_hops = (rewrite_hop + 1) as u8;
+                new_req.rewrite_hops = u8::try_from(rewrite_hop + 1).unwrap_or(u8::MAX);
                 new_req.mw_resume_after = resume_after;
                 return Flow::Respond(re_dispatch(new_req).await);
             }
@@ -207,7 +207,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
                 locals,
                 headers,
                 stage_middleware_start,
-                &session_codec,
+                session_codec.as_ref(),
                 session_before.as_ref(),
             )
         }
@@ -216,7 +216,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
             locals,
             headers,
             stage_middleware_start,
-            &session_codec,
+            session_codec.as_ref(),
             session_before.as_ref(),
         ),
     }
@@ -232,7 +232,7 @@ fn finish_middleware_stage(
     returned_locals: serde_json::Value,
     mut middleware_headers: Vec<(String, String)>,
     stage_middleware_start: std::time::Instant,
-    session_codec: &Option<std::sync::Arc<oxide_fw_server::SessionCodec>>,
+    session_codec: Option<&std::sync::Arc<oxide_fw_server::SessionCodec>>,
     session_before: Option<&serde_json::Value>,
 ) -> Flow {
     // V2-A05 step 4: the chain's merged answer folds into the ONE
@@ -262,7 +262,7 @@ fn finish_middleware_stage(
     // B-05: write-back. If a middleware layer changed
     // `locals.session`, seal it and ride a `Set-Cookie` on every
     // response path via `middleware_headers`.
-    if let Some(codec) = session_codec.as_deref() {
+    if let Some(codec) = session_codec {
         let after = cx.locals.session.clone();
         if after.as_ref() != session_before && after.is_some() {
             let mut sess = oxide_fw_server::Session::new();

@@ -64,6 +64,9 @@ impl ConfigFeatureReport for Report {
     fn non_static_routes_present(&self) -> bool {
         self.fonts.dynamic_routes
     }
+    fn og_static_prerender_enabled(&self) -> bool {
+        false
+    }
 }
 
 fn codes(findings: &[oxide_fw_diagnostics::Diagnostic]) -> Vec<&str> {

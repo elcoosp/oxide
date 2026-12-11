@@ -199,7 +199,7 @@ impl Compute for FileCompute {
         Ok(NodeOutput {
             hash: blake3::hash(&bytes),
             artifact: None,
-            deps: Default::default(),
+            deps: std::collections::BTreeSet::default(),
         })
     }
 }
@@ -260,12 +260,12 @@ impl Compute for ManifestCompute {
         Ok(NodeOutput {
             hash: h.finalize(),
             artifact: None,
-            deps: Default::default(),
+            deps: std::collections::BTreeSet::default(),
         })
     }
 }
 
-/// A FileCompute with no plugin-options edges — used for chunk / manifest /
+/// A `FileCompute` with no plugin-options edges — used for chunk / manifest /
 /// typegen nodes, which are not plugin entries.
 fn file_compute(path: &Path) -> Arc<dyn Compute> {
     Arc::new(FileCompute {
@@ -274,7 +274,7 @@ fn file_compute(path: &Path) -> Arc<dyn Compute> {
     })
 }
 
-/// A FileCompute that records §5-B plugin-options edges — used for module
+/// A `FileCompute` that records §5-B plugin-options edges — used for module
 /// source files, which a `kind:js` plugin may transform. `plugin_options`
 /// carries one entry per configured plugin.
 fn file_compute_with_plugins(
@@ -403,11 +403,7 @@ pub fn record_and_persist(inputs: RecordInputs<'_>) -> std::io::Result<GraphSnap
         let k = NodeKey::new(key_str.as_str());
         let Some(o) = graph.peek(&k) else { continue };
         let hash_str = o.hash.to_hex().to_string();
-        if prev_hash
-            .get(key_str)
-            .map(|h| h != &hash_str)
-            .unwrap_or(true)
-        {
+        if prev_hash.get(key_str) != Some(&hash_str) {
             recomputed += 1;
         }
         nodes.push(NodeRow {
@@ -420,8 +416,7 @@ pub fn record_and_persist(inputs: RecordInputs<'_>) -> std::io::Result<GraphSnap
 
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 
     let snap = GraphSnapshot {
         version: SNAPSHOT_VERSION.to_string(),

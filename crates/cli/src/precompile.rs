@@ -125,7 +125,7 @@ async fn call_pool(
 ) -> anyhow::Result<serde_json::Value> {
     let req = CallInput {
         payload,
-        headers: Default::default(),
+        headers: BTreeMap::default(),
         has_body: false,
         request_id: format!("precompile:{kind}"),
         route: None,
@@ -542,7 +542,7 @@ async fn compile_one(
 /// so the tooling pool's workers stop sitting idle while the walk awaits
 /// each compile in turn. The window is the spec's
 /// `pool.stats().workers * 2`; the output map is deterministic (input
-/// order folded into the BTreeMap) and the pass stays best-effort per
+/// order folded into the `BTreeMap`) and the pass stays best-effort per
 /// file (§6.3): a compile failure warns and drops its own row only.
 ///
 /// §V2-C01 tail: `native` is the compiled-in registry the per-file
@@ -590,6 +590,8 @@ pub struct PrecompilePlan<'a> {
     pub data_ox_src: Option<&'a Path>,
 }
 
+/// # Errors
+/// Returns an error when reading, transforming, or writing any planned entry fails.
 pub async fn precompile_entries(
     plan: PrecompilePlan<'_>,
 ) -> anyhow::Result<BTreeMap<PathBuf, String>> {
@@ -846,7 +848,10 @@ mod discovery_tests {
         let mut entries = BTreeMap::new();
         entries.insert("routes/island".to_string(), tsx.clone());
 
-        assert!(discover_jobs(&entries, Some("react")).is_empty());
+        assert_eq!(
+            discover_jobs(&entries, Some("react")),
+            [] as [oxide_fw_compiler::precompile_engine::PrecompileJob; 0]
+        );
         let solid = discover_jobs(&entries, Some("solid"));
         assert_eq!(solid.len(), 1);
         assert_eq!(solid[0].kind, "solid");

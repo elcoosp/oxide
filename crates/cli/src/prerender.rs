@@ -1,6 +1,9 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BTreeMap, OxideConfig, PPR_SHELLS_MAX, Path, PprShells, inject_island_boot_script, l0_cache,
+    merge_neutral_head, neutral_head_to_html, normalize_route_meta, str_signals_error, walk_files,
+};
 
 /// The build's prerendered route shells, in the URL spelling a navigation
 /// requests — the call-site implementation of the emitter's
@@ -19,7 +22,7 @@ pub(crate) struct PrerenderedShells {
 }
 
 impl PrerenderedShells {
-    pub(crate) fn collect(prerendered_root: &Path) -> anyhow::Result<Self> {
+    pub(crate) fn collect(prerendered_root: &Path) -> Self {
         let mut files = Vec::new();
         if prerendered_root.is_dir() {
             walk_files(prerendered_root, &mut files);
@@ -35,7 +38,7 @@ impl PrerenderedShells {
             let rel_str = rel.to_string_lossy().replace('\\', "/");
             urls.insert(url_path_from_rel(&format!("prerendered/{rel_str}")));
         }
-        Ok(Self { urls })
+        Self { urls }
     }
 }
 
@@ -214,6 +217,7 @@ pub struct PrerenderTargetsArgs<'a> {
 pub(crate) async fn prerender_targets(
     args: PrerenderTargetsArgs<'_>,
 ) -> anyhow::Result<(Vec<(PrerenderTarget, String, u16)>, usize)> {
+    use futures::StreamExt as _;
     let PrerenderTargetsArgs {
         dist,
         route_id,
@@ -236,8 +240,6 @@ pub(crate) async fn prerender_targets(
         prev_prerenders,
         route_src_hash,
     } = args;
-
-    use futures::StreamExt as _;
 
     let mut results: Vec<Option<(String, u16)>> = (0..targets.len()).map(|_| None).collect();
     let mut to_render: Vec<usize> = Vec::new();
@@ -277,8 +279,7 @@ pub(crate) async fn prerender_targets(
     }
 
     let concurrency = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
+        .map_or(4, std::num::NonZero::get)
         .clamp(2, 8);
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrency));
     let mut renders = futures::stream::iter(to_render.into_iter().map(|i| {
@@ -382,6 +383,7 @@ pub(crate) fn filter_head_links(
 }
 
 pub(crate) async fn write_prerender(args: PrerenderArgs<'_>) -> anyhow::Result<(String, u16)> {
+    use base64::Engine as _;
     let PrerenderArgs {
         dist,
         rel,
@@ -409,7 +411,7 @@ pub(crate) async fn write_prerender(args: PrerenderArgs<'_>) -> anyhow::Result<(
     // loader runner is attached) to obtain the data the render phase
     // receives. Prerendered static pages previously always wrote `{}`
     // into PageRenderInput.data; they now run the real `load()`.
-    let mut data = serde_json::Value::Object(Default::default());
+    let mut data = serde_json::Value::Object(serde_json::Map::default());
     // 16-G: the loader's `meta` contribution, if its server module exports
     // one. Merged into the render input's head below.
     let mut route_meta: Option<serde_json::Value> = None;
@@ -589,21 +591,17 @@ pub(crate) async fn write_prerender(args: PrerenderArgs<'_>) -> anyhow::Result<(
         // neutral model. The adapter's own `head()` output and the plugin's
         // both land in `PageRenderInput.head`, which the adapter's head
         // merge walks.
-        if plugin_head
-            .as_object()
-            .map(|o| {
-                o.values()
-                    .any(|v| v.as_array().is_some_and(|a| !a.is_empty()))
-            })
-            .unwrap_or(false)
-        {
+        if plugin_head.as_object().is_some_and(|o| {
+            o.values()
+                .any(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+        }) {
             input.head = plugin_head.clone();
         }
         // 16-G: the route's own `meta` (from `page.server.ts`) joins the
         // same neutral model. Route-level head is the more specific intent,
         // so its entries land after a plugin's.
         if let Some(meta) = route_meta.as_ref() {
-            input.head = merge_neutral_head(input.head, normalize_route_meta(meta.clone()));
+            input.head = merge_neutral_head(input.head, &normalize_route_meta(meta.clone()));
         }
         renderer
             .render(input)
@@ -617,7 +615,7 @@ pub(crate) async fn write_prerender(args: PrerenderArgs<'_>) -> anyhow::Result<(
         // than hardcoded empty.
         let head_model = match route_meta.as_ref() {
             Some(meta) => {
-                merge_neutral_head(plugin_head.clone(), normalize_route_meta(meta.clone()))
+                merge_neutral_head(plugin_head.clone(), &normalize_route_meta(meta.clone()))
             }
             None => plugin_head.clone(),
         };
@@ -690,7 +688,6 @@ pub(crate) async fn write_prerender(args: PrerenderArgs<'_>) -> anyhow::Result<(
         });
         let odf = oxide_fw_odf::encode_to_bytes(&oxide_fw_odf::Value::from_json(&payload))
             .unwrap_or_default();
-        use base64::Engine as _;
         injector.odf_payload_b64 = Some(base64::engine::general_purpose::STANDARD.encode(&odf));
     }
     // §7.1 / §10.2 step 5: the resolved-deferred script, identical to the
@@ -1156,6 +1153,8 @@ pub(crate) fn ppr_filter_stream(
     src: oxide_fw_server::BodyStream,
     nonce: String,
 ) -> oxide_fw_server::BodyStream {
+    const OPEN: &[u8] = b"<template data-ox-c=";
+    const CLOSE: &[u8] = b"</template>";
     use futures::StreamExt as _;
     let (tx, mut rx) =
         tokio::sync::mpsc::channel::<std::result::Result<bytes::Bytes, std::io::Error>>(16);
@@ -1165,8 +1164,6 @@ pub(crate) fn ppr_filter_stream(
         if tx.send(Ok(bytes::Bytes::from(prelude))).await.is_err() {
             return;
         }
-        const OPEN: &[u8] = b"<template data-ox-c=";
-        const CLOSE: &[u8] = b"</template>";
         let mut buf: Vec<u8> = Vec::new();
         while let Some(item) = src.next().await {
             match item {

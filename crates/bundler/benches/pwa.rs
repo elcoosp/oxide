@@ -11,7 +11,7 @@
 //! - `pwa_plan/all_32`: the `all` breadth over a 32-route manifest (the
 //!   route-map walk + the asset union).
 //! - `pwa_plan/fallback_gap_32`: the same shape with an override
-//!   `sw.offlineFallback` the shells do not carry — the r9-K3 contract's
+//!   `sw.offlineFallback` the shells do not carry — the offline-fallback contract's
 //!   plan-side insert (the fallback joins the set undeduped).
 //! - `pwa_source`: the deterministic render over a 32-route precache list.
 
@@ -99,7 +99,7 @@ fn bench_plan(c: &mut Criterion) {
     g.bench_with_input("all_32", &(&manifest, &shells), |b, (m, sh)| {
         b.iter(|| plan_precache(black_box(m), &sw, &offline_all, sh));
     });
-    // The r9-K3 contract's plan-side cost: the fallback joins the set —
+    // The offline-fallback contract's plan-side cost: the fallback joins the set —
     // the override spelling the shells do NOT carry (one insert, no
     // dedup), the shape a site with an explicit `sw.offlineFallback`
     // rides on every build.

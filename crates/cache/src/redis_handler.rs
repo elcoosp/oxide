@@ -49,6 +49,7 @@ const CHANNEL_INVALIDATE: &str = "oxide:invalidate";
 
 /// S-02: strip the password from a `redis://user:password@host` URL before it
 /// can reach a log line or an error string.
+#[must_use]
 pub fn redacted_url(url: &str) -> String {
     match (url.find("://"), url.find('@')) {
         (Some(s), Some(a)) if a > s + 3 => {
@@ -64,6 +65,10 @@ impl RedisCacheHandler {
     /// Connect to a Redis URL (`redis://host:port`, or with AUTH/TLS as the
     /// `redis` crate supports). A connection failure is `Err`, not a panic
     /// — the CLI logs it and continues with the local tier only.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `CACHE-REDIS` error when opening the client fails.
     pub async fn new(url: impl AsRef<str>) -> Result<Self> {
         let url = url.as_ref();
         let redacted = redacted_url(url);
@@ -180,14 +185,10 @@ impl CacheHandler for RedisCacheHandler {
             pipe.sadd(Self::tag_key(tag), key).ignore();
         }
         // S-05: bound the write too (an outer timeout covers a stuck op).
-        let res: redis::RedisResult<()> =
-            match tokio::time::timeout(L2_OP_TIMEOUT, pipe.query_async(&mut conn)).await {
-                Ok(r) => r,
-                Err(_) => {
-                    self.note_degraded("set", "timeout");
-                    return Err(err("CACHE-REDIS", "set: timeout"));
-                }
-            };
+        let Ok(res) = tokio::time::timeout(L2_OP_TIMEOUT, pipe.query_async(&mut conn)).await else {
+            self.note_degraded("set", "timeout");
+            return Err(err("CACHE-REDIS", "set: timeout"));
+        };
         match res {
             Ok(()) => {
                 self.note_recovered();
@@ -263,17 +264,17 @@ mod tests {
     /// Live-server integration test, gated on `OXIDE_TEST_REDIS_URL`. Skipped
     /// with a clear stderr line when unset (no Redis required for CI). Run
     /// locally with:
-    ///     OXIDE_TEST_REDIS_URL=redis://127.0.0.1:6379 \
-    ///       cargo test -p oxide-fw-cache --features redis -- --ignored
+    ///
+    /// ```sh
+    /// OXIDE_TEST_REDIS_URL=redis://127.0.0.1:6379 \
+    ///   cargo test -p oxide-fw-cache --features redis -- --ignored
+    /// ```
     #[tokio::test]
     #[ignore = "requires OXIDE_TEST_REDIS_URL"]
     async fn redis_roundtrip_and_tag_invalidation() {
-        let url = match std::env::var("OXIDE_TEST_REDIS_URL") {
-            Ok(u) => u,
-            Err(_) => {
-                eprintln!("skipped: OXIDE_TEST_REDIS_URL not set");
-                return;
-            }
+        let Ok(url) = std::env::var("OXIDE_TEST_REDIS_URL") else {
+            eprintln!("skipped: OXIDE_TEST_REDIS_URL not set");
+            return;
         };
         let h = RedisCacheHandler::new(&url).await.expect("connect");
         let nonce = format!(
@@ -281,8 +282,7 @@ mod tests {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
+                .map_or(0, |d| d.as_nanos())
         );
         let key = format!("test-key-{nonce}");
         let tag = format!("test-tag-{nonce}");
@@ -293,7 +293,7 @@ mod tests {
             status: 200,
             headers: vec![("x".into(), "y".into())],
             tags: vec![tag.clone()],
-            policy: Default::default(),
+            policy: crate::Policy::default(),
             stored_at: 0,
             etag: "e".into(),
         };

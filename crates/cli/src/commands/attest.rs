@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{Path, PathBuf, Writer, attest, perf_bisect};
 
 /// The `--attest` tail of `oxide build` (§V2-F20): collect the build facts
 /// (config hash, git state, builder id, `SOURCE_DATE_EPOCH`), resolve the
@@ -74,9 +74,7 @@ pub(crate) async fn cmd_verify(
 ) -> anyhow::Result<i32> {
     let _span = tracing::info_span!("cli_attest_verify", root = %root).entered();
     let rootp = std::fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
-    let dist = dist_path
-        .map(PathBuf::from)
-        .unwrap_or_else(|| rootp.join("dist"));
+    let dist = dist_path.map_or_else(|| rootp.join("dist"), PathBuf::from);
     let attest_dir = dist.join(attest::ATTEST_DIRNAME);
     let provenance_path = attest_dir.join(attest::PROVENANCE_FILENAME);
 
@@ -357,7 +355,7 @@ pub(crate) async fn rebuild_in(scratch: &Path, rootp: &Path) -> anyhow::Result<(
 }
 
 /// Copy the project sources into `dst`, skipping the directories the build
-/// regenerates or fetches (dist, target, node_modules, .git, .oxide).
+/// regenerates or fetches (dist, target, `node_modules`, .git, .oxide).
 pub(crate) fn copy_project(rootp: &Path, dst: &Path) -> anyhow::Result<()> {
     const SKIP: [&str; 5] = ["dist", "target", "node_modules", ".git", ".oxide"];
     fn walk(src: &Path, dst: &Path) -> anyhow::Result<()> {

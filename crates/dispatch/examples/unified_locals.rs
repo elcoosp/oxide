@@ -29,9 +29,11 @@ fn main() {
 
     // 1. The prelude: the §16.6 session decode lands in the slot; the
     //    matcher's i18n resolver lands the locale beside it.
-    let mut locals = RequestLocals::default();
-    locals.session = Some(serde_json::json!({ "user": "ada" }));
-    locals.locale = "en".to_string();
+    let mut locals = RequestLocals {
+        session: Some(serde_json::json!({ "user": "ada" })),
+        locale: "en".to_string(),
+        ..Default::default()
+    };
     println!("1. prelude seed    -> session={{user:\"ada\"}} locale=\"en\"");
 
     // 2. The middleware chain's answer folds into the slot: user keys

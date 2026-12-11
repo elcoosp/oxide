@@ -15,8 +15,7 @@ use oxide_fw_cli::{resolve_tool, typecheck_backend_plan};
 fn main() -> anyhow::Result<()> {
     let root = std::env::args()
         .nth(1)
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+        .map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
     let root = std::fs::canonicalize(&root)?;
     let cfg = match oxide_fw_config::load(&root, "development", std::collections::BTreeMap::new()) {
         Ok(loaded) => loaded.config,
@@ -52,11 +51,10 @@ fn main() -> anyhow::Result<()> {
                     args.join(" ")
                 ),
                 None => println!(
-                    "  {:?}: `{bin}` not found — `oxide check` prints the loud SKIPPED line",
-                    backend
+                    "  {backend:?}: `{bin}` not found — `oxide check` prints the loud SKIPPED line"
                 ),
             },
-            None => println!("  {:?}: the arm is off — no typechecker runs", backend),
+            None => println!("  {backend:?}: the arm is off — no typechecker runs"),
         }
     }
 

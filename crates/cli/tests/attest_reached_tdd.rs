@@ -115,7 +115,7 @@ fn dist_fixture(root: &Path, manifest: Option<&ClientManifest>) -> std::path::Pa
     dist
 }
 
-/// A manifest whose only route reaches `react` (one node_modules module).
+/// A manifest whose only route reaches `react` (one `node_modules` module).
 fn react_only_manifest() -> ClientManifest {
     ClientManifest {
         routes: [(
@@ -206,7 +206,7 @@ fn filter_reached_drops_a_reached_name_the_lockfile_does_not_carry() {
 #[test]
 fn filter_reached_empty_lockfile_is_empty() {
     let kept = filter_reached(&[], &BTreeSet::from(["react".to_string()]));
-    assert!(kept.is_empty());
+    assert_eq!(kept, [] as [oxide_fw_cli::attest::LockPackage; 0]);
 }
 
 // ---------------------------------------------------------------------------

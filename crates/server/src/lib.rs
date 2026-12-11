@@ -13,6 +13,10 @@ pub use page_renderer::EndpointDispatchArgs;
 pub use page_renderer::MiddlewareDispatchArgs;
 
 pub mod governor;
+// V2-F12: the opt-in brownout hedger (per-route recent-p95 window +
+// first-completed race seam) — declared here so the bench and any
+// dispatch wiring resolve `oxide_fw_server::hedger::*`.
+pub mod hedger;
 // V2-E10: the §V2.J endpoint map as data (the docs generator's fold
 // source — the map is the single source of truth; the page is a consumer).
 pub mod endpoints;

@@ -7,7 +7,7 @@
 //! share: `.oxide/island-boot.mjs`'s source and the
 //! `.oxide/islands.json` tooling payload.
 
-use crate::*;
+use crate::{BTreeMap, Path, PathBuf, Writer, boot_script_tag, islands_for_boot};
 
 /// §V2-F01: resolve a registry entry set through the config crate's
 /// inference order — explicit `framework` → file extension → first-line
@@ -25,8 +25,7 @@ pub(crate) fn resolve_islands(
     for (name, spec) in islands {
         let src = spec.src();
         let first_line = std::fs::read_to_string(root.join(src))
-            .map(|b| b.lines().next().unwrap_or("").to_string())
-            .unwrap_or_default();
+            .map_or_default(|b| b.lines().next().unwrap_or("").to_string());
         resolved.insert(
             name.clone(),
             oxide_fw_compiler::islands::ResolvedIsland {

@@ -38,7 +38,7 @@ impl NativePlugin {
         })
     }
 
-    pub fn name(&self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Images => "images",
             Self::Fonts => "fonts",
@@ -53,7 +53,7 @@ impl NativePlugin {
     /// that declares no gate is validation-only (a name for aliasing,
     /// nothing to toggle). `cmd_check` reports these so a user sees
     /// the actual activated set, not just the declared names.
-    pub fn enables(&self) -> &'static [&'static str] {
+    pub fn enables(self) -> &'static [&'static str] {
         match self {
             NativePlugin::Images => &["images"],
             NativePlugin::Fonts => &["fonts"],

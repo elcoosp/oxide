@@ -39,7 +39,9 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_millis() as u64
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 fn entry(body: &[u8], tags: &[&str]) -> Entry {
@@ -205,12 +207,9 @@ async fn handler_kind_defaults_to_custom_for_host_drivers() {
 #[ignore = "requires OXIDE_TEST_REDIS_URL"]
 async fn handler_kind_names_the_redis_driver() {
     use oxide_fw_cache::RedisCacheHandler;
-    let url = match std::env::var("OXIDE_TEST_REDIS_URL") {
-        Ok(u) => u,
-        Err(_) => {
-            eprintln!("skipped: OXIDE_TEST_REDIS_URL not set");
-            return;
-        }
+    let Ok(url) = std::env::var("OXIDE_TEST_REDIS_URL") else {
+        eprintln!("skipped: OXIDE_TEST_REDIS_URL not set");
+        return;
     };
     match RedisCacheHandler::new(&url).await {
         Ok(h) => assert_eq!(h.handler_kind(), "redis"),

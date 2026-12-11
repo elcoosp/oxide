@@ -1,6 +1,6 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{BTreeMap, PathBuf};
 
 /// Framework runtime packages the ESM client graph needs prebundled beyond
 /// the React-shaped default list. The pool-compiled client module for each
@@ -65,7 +65,7 @@ pub(crate) fn default_ssr_externals() -> Vec<String> {
         "@solidjs/web",
     ]
     .iter()
-    .map(|s| s.to_string())
+    .map(std::string::ToString::to_string)
     .collect()
 }
 
@@ -119,17 +119,12 @@ pub(crate) fn bundle_env_options(args: BundleEnvArgs) -> oxide_fw_bundler::Bundl
             };
             define.insert("process.env.NODE_ENV".to_string(), format!("\"{env_val}\""));
         }
-        oxide_fw_bundler::BundleEnv::Ssr => {
+        oxide_fw_bundler::BundleEnv::Ssr | oxide_fw_bundler::BundleEnv::Edge => {
             // Server rendering must NOT bake in "production": loaders may
             // read `process.env.NODE_ENV` at request time to decide dev
             // diagnostics vs. silent failures, and a worker evaluates them
             // with the real environment. Left unset so the define is a
             // no-op on the server bundle.
-        }
-        oxide_fw_bundler::BundleEnv::Edge => {
-            // Edge runtimes do not have a `process` global; a define
-            // baking in "production" would be accurate but the runtime is
-            // a browser-like sandbox, so leave it untouched for now.
         }
     }
     oxide_fw_bundler::BundleOptions {
@@ -167,6 +162,6 @@ pub(crate) fn bundle_env_options(args: BundleEnvArgs) -> oxide_fw_bundler::Bundl
         vendor_groups: Vec::new(),
         inline_dynamic_imports: false,
         resolve_conditions: None,
-        virtual_modules: Default::default(),
+        virtual_modules: BTreeMap::default(),
     }
 }

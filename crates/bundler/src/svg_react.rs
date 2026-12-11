@@ -35,6 +35,9 @@ use oxide_fw_diagnostics::{OxideError, Result};
 const REACT_IMPORT: &str = "import React from 'react';\n";
 
 /// Turn a raw SVG document into a React component module (TSX).
+///
+/// # Errors
+/// Returns a `BND-SVG` error when the source has no `<svg>` element, its opening tag is unterminated, it has no closing `</svg>`, or the closing tag appears before the opening tag ends.
 pub fn svg_to_react_component(source: &str, path_for_errors: &str) -> Result<String> {
     // Extract the outer `<svg>` opening tag and the inner body.
     // Strategy: find the FIRST `<svg` and the LAST `</svg>`. Everything

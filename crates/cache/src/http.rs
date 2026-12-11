@@ -76,16 +76,18 @@ fn etag_list_matches(header: &str, entry_etag: &str) -> bool {
 /// when configured.
 #[must_use]
 pub fn cache_control(policy: &Policy) -> String {
+    use std::fmt::Write as _;
     if policy.ttl.is_zero() {
         return "no-store".to_string();
     }
     let secs = policy.ttl.as_secs();
+
     let mut out = format!("public, max-age={secs}, s-maxage={secs}");
     if let Some(swr) = policy.swr {
-        out.push_str(&format!(", stale-while-revalidate={}", swr.as_secs()));
+        let _ = write!(out, ", stale-while-revalidate={}", swr.as_secs());
     }
     if let Some(sie) = policy.stale_if_error {
-        out.push_str(&format!(", stale-if-error={}", sie.as_secs()));
+        let _ = write!(out, ", stale-if-error={}", sie.as_secs());
     }
     out
 }
@@ -119,7 +121,10 @@ pub fn parse_http_date(s: &str) -> Option<u64> {
         return None;
     }
     let day: i64 = p[0].parse().ok()?;
-    let mon = MONTHS.iter().position(|m| p[1].eq_ignore_ascii_case(m))? as i64 + 1;
+    let mon = MONTHS
+        .iter()
+        .position(|m| p[1].eq_ignore_ascii_case(m))
+        .map(|pos| i64::try_from(pos).unwrap_or(i64::MAX) + 1)?;
     let year: i64 = p[2].parse().ok()?;
     let mut hms = p[3].split(':');
     let (h, m, sec) = (
@@ -135,20 +140,24 @@ pub fn parse_http_date(s: &str) -> Option<u64> {
     {
         return None;
     }
-    let days = days_from_civil(year, mon as u32, day as u32);
-    Some((days * 86_400 + h * 3_600 + m * 60 + sec) as u64)
+    let days = days_from_civil(
+        year,
+        u32::try_from(mon).unwrap_or(0),
+        u32::try_from(day).unwrap_or(0),
+    );
+    Some((days * 86_400 + h * 3_600 + m * 60 + sec).cast_unsigned())
 }
 
 /// Format unix seconds as an IMF-fixdate HTTP date (`Sun, 06 Nov 1994 08:49:37 GMT`).
 #[must_use]
 pub fn http_date(unix_secs: u64) -> String {
-    let days = (unix_secs / 86_400) as i64;
+    let days = (unix_secs / 86_400).cast_signed();
     let rem = unix_secs % 86_400;
     let (y, m, d) = civil_from_days(days);
-    let wd = WEEKDAYS[((days + 4).rem_euclid(7)) as usize]; // 1970-01-01 was a Thursday
+    let wd = WEEKDAYS[usize::try_from((days + 4).rem_euclid(7)).unwrap_or(0)]; // 1970-01-01 was a Thursday
     format!(
         "{wd}, {d:02} {} {y:04} {:02}:{:02}:{:02} GMT",
-        MONTHS[(m - 1) as usize],
+        MONTHS[usize::try_from(m - 1).unwrap_or(0)],
         rem / 3_600,
         (rem % 3_600) / 60,
         rem % 60
@@ -177,7 +186,11 @@ fn civil_from_days(z: i64) -> (i64, i32, i32) {
     let mp = (5 * doy + 2) / 153; // [0, 11]
     let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
     let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
-    (if m <= 2 { y + 1 } else { y }, m as i32, d as i32)
+    (
+        if m <= 2 { y + 1 } else { y },
+        i32::try_from(m).unwrap_or(0),
+        i32::try_from(d).unwrap_or(0),
+    )
 }
 
 // ------------------------------------------------------------------- fetch memo (L2)

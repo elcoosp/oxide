@@ -333,7 +333,7 @@ fn every_capability_has_a_kebab_case_id() {
     // E11's generated table reuses them) — every variant must carry one,
     // unique, kebab-case.
     let ids: Vec<&str> = Capability::ALL.iter().map(Capability::as_str).collect();
-    assert_eq!(ids.len(), 18, "every capability carries an id");
+    assert_eq!(ids.len(), 19, "every capability carries an id");
     let mut sorted = ids.clone();
     sorted.sort_unstable();
     sorted.dedup();
@@ -376,4 +376,8 @@ fn v02_capability_ids_are_stable() {
     assert_eq!(Capability::Brownout.as_str(), "brownout");
     assert_eq!(Capability::Permissions.as_str(), "permissions");
     assert_eq!(Capability::Attestation.as_str(), "attestation");
+    assert_eq!(
+        Capability::OgStaticPrerender.as_str(),
+        "og-static-prerender"
+    );
 }

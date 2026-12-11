@@ -15,7 +15,7 @@
 //! fetch op via `FETCH_HANDLER`; `compile_module` via `TRANSFORM_HANDLER`.
 //! `response_head`/`request_body_read`/`ws_*` belong to per-request state
 //! produced by the JS render path and land with the streaming render wiring;
-//! a JS caller for those still gets `Op not found` from deno_core.
+//! a JS caller for those still gets `Op not found` from `deno_core`.
 
 use crate::CallInput;
 use crate::perm::PermissionSet;
@@ -350,7 +350,7 @@ pub fn op_oxide_loader_emit(#[string] line: String) -> String {
 /// B-03: after the streaming loader's promise resolves, push its return value
 /// when the initial payload was never emitted (early `error()`/`redirect()`).
 pub(crate) fn finish_loader_stream(resolved: String) {
-    let emitted = LOADER_EMITTED.with(|e| e.get());
+    let emitted = LOADER_EMITTED.with(std::cell::Cell::get);
     if emitted || resolved.is_empty() {
         return;
     }
@@ -374,10 +374,10 @@ pub fn set_stream_sink(
 /// V2-A08: after the stream call's promise resolves, push its return value
 /// as the first chunk when nothing was emitted (an early
 /// `{__oxide_error}` exit — or a status-carrying envelope — that skipped
-/// the header frame). The LoaderHost's header-frame parse turns the pushed
+/// the header frame). The `LoaderHost`'s header-frame parse turns the pushed
 /// JSON into the coded error / envelope outcome instead of an empty 200.
 pub(crate) fn finish_stream_call(resolved: String) {
-    let emitted = STREAM_EMITTED.with(|e| e.get());
+    let emitted = STREAM_EMITTED.with(std::cell::Cell::get);
     if emitted || resolved.is_empty() {
         return;
     }
@@ -395,11 +395,12 @@ pub(crate) fn finish_stream_call(resolved: String) {
 #[op2]
 #[string]
 pub async fn op_oxide_stream_write(#[string] data_b64: String) -> String {
+    use base64::Engine as _;
+
     let tx = STREAM_SINK.with(|s| s.borrow().clone());
     let Some(tx) = tx else {
         return "false".to_string();
     };
-    use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD
         .decode(&data_b64)
         .unwrap_or_default();
@@ -426,6 +427,7 @@ pub async fn op_oxide_fetch(
     #[string] headers_json: String,
     #[string] body_b64: String,
 ) -> Result<String, deno_error::JsErrorBox> {
+    use base64::Engine as _;
     // V2-F19: the net boundary check. The seeded `PermissionSet`'s
     // `is_net_allowed(host)` runs before the fetch handler — a route
     // whose grant does not list the host (or lists `Some([])`) is denied
@@ -446,7 +448,6 @@ pub async fn op_oxide_fetch(
     // better) — the append rule rides [`propagate_trace_parent`] so the
     // pins and the example hold the one behavior the op ships.
     propagate_trace_parent(&mut headers);
-    use base64::Engine as _;
     let body = base64::engine::general_purpose::STANDARD
         .decode(&body_b64)
         .unwrap_or_default();
@@ -468,14 +469,14 @@ pub async fn op_oxide_fetch(
 
 /// `oxide.log(msg)` — structured log line into Rust.
 #[op2(fast)]
-pub fn op_oxide_log(#[string] msg: String) {
+pub fn op_oxide_log(#[string] msg: &str) {
     tracing::debug!(target: "oxide::js", "{}", msg);
 }
 
 /// `oxide.trace(name)` — deterministic short id.
 #[op2]
 #[string]
-pub fn op_oxide_trace(#[string] name: String) -> String {
+pub fn op_oxide_trace(#[string] name: &str) -> String {
     let mut h = blake3::Hasher::new();
     h.update(name.as_bytes());
     let hex = h.finalize().to_hex().to_string();
@@ -486,8 +487,8 @@ pub fn op_oxide_trace(#[string] name: String) -> String {
 /// Takes the value as a JSON string so we do not depend on `serde_v8`.
 #[op2]
 #[buffer]
-pub fn op_oxide_serialize(#[string] json: String) -> Vec<u8> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&json) else {
+pub fn op_oxide_serialize(#[string] json: &str) -> Vec<u8> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
         return Vec::new();
     };
     let odf_value = oxide_fw_odf::Value::from_json(&v);
@@ -496,11 +497,11 @@ pub fn op_oxide_serialize(#[string] json: String) -> Vec<u8> {
 
 /// `oxide.sleep(ms)` — resolve after `ms` milliseconds. The backing timer for
 /// the V8 runtime's `setTimeout`/`setInterval` (§4.6 tier 1): an async op the
-/// deno_core event loop polls, so a framework's async SSR scheduler (Solid's
+/// `deno_core` event loop polls, so a framework's async SSR scheduler (Solid's
 /// `renderToString`) can flush.
 #[op2]
 pub async fn op_oxide_sleep(ms: u32) {
-    tokio::time::sleep(std::time::Duration::from_millis(ms as u64)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(u64::from(ms))).await;
 }
 
 /// `oxide.random(len)` — `len` bytes of cryptographically secure entropy from
@@ -569,21 +570,25 @@ pub async fn op_oxide_cache_set(
     let Some(body) = base64_decode(&body_b64) else {
         return "false".to_string();
     };
+    // HTTP statuses fit u16 by construction; an out-of-range value from
+    // JS is refused outright instead of wrapping via `as`.
+    let Some(status) = u16::try_from(status).ok() else {
+        return "false".to_string();
+    };
     let tags: Vec<String> = tags_csv
         .split(',')
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .collect();
     let entry = oxide_fw_cache::Entry {
         body,
-        status: status as u16,
+        status,
         headers: Vec::new(),
         tags,
         policy: oxide_fw_cache::Policy::default(),
         stored_at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0),
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
         etag: String::new(),
     };
     if h.set(&key, entry).await.is_ok() {
@@ -616,6 +621,9 @@ pub async fn op_oxide_cache_tag(#[string] tag: String) -> String {
 /// current-thread runtime — the same bridge the CLI's plugin hooks use. The
 /// tooling pool has its own runtime (fixed in bdfe82f), so blocking here does
 /// not starve it.
+///
+/// # Errors
+/// Returns a `JSH-V8COMPILE` error when the compile bridge thread panics or the isolated compile fails.
 pub fn compile_module_sync(path: String, code: String, lang: String) -> crate::Result<String> {
     std::thread::scope(|scope| {
         scope
@@ -656,6 +664,8 @@ pub fn compile_module_sync(path: String, code: String, lang: String) -> crate::R
     })
 }
 
+/// # Panics
+/// Panics if the compile memo lock is poisoned (a thread panicked while holding it).
 pub async fn compile_module_impl(path: String, code: String, lang: String) -> String {
     // B-13: memoise by (path, lang, content hash). The Node worker gates
     // recompiles by source hash too; this keeps the Oxc pass from re-running
@@ -763,10 +773,10 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 /// throw as a property-read failure, the honest signal.
 #[op2]
 #[string]
-pub fn op_oxide_env_get(#[string] name: String) -> String {
+pub fn op_oxide_env_get(#[string] name: &str) -> String {
     // V2-F19: the env boundary check. Throws (via the op's error path)
     // when the grant denies the name.
-    if let Err(e) = check_env(&name) {
+    if let Err(e) = check_env(name) {
         // op2 sync ops cannot return `Result`; surface the deny as a
         // JSON error object the Proxy's get-trap throws. The shape
         // mirrors the compile_module op's error arm.
@@ -776,7 +786,7 @@ pub fn op_oxide_env_get(#[string] name: String) -> String {
     // the host threaded via `CallInput`. For v0.2 the env surface is
     // minimal; the permission gate is the substrate that ships — the
     // full env read-through rides a later tier (the spec's §4.6 tier 2).
-    match name.as_str() {
+    match name {
         "NODE_ENV" => serde_json::to_string("production").unwrap(),
         _ => serde_json::Value::Null.to_string(),
     }
@@ -788,9 +798,9 @@ pub fn op_oxide_env_get(#[string] name: String) -> String {
 /// Returns the file bytes as base64 (or a JSON error object on a deny).
 #[op2]
 #[string]
-pub fn op_oxide_fs_read(#[string] path: String) -> String {
+pub fn op_oxide_fs_read(#[string] path: &str) -> String {
     // V2-F19: the fs boundary check.
-    if let Err(e) = check_fs(&path) {
+    if let Err(e) = check_fs(path) {
         return serde_json::json!({ "error": e.to_string() }).to_string();
     }
     // The V8 runtime does not expose a real fs (§4.6: a `node:fs` call
@@ -806,10 +816,11 @@ pub fn op_oxide_fs_read(#[string] path: String) -> String {
 
 /// The op declarations attached to the V8 extension.
 ///
-/// **Append-only.** deno_core keys a snapshot's op external-reference table by
+/// **Append-only.** `deno_core` keys a snapshot's op external-reference table by
 /// this order, so a new op goes at the end (a snapshot built before the op
 /// still restores; the new op simply has no baked reference until the next
 /// `oxide build` regenerates the blob).
+#[must_use]
 pub fn op_decls() -> Vec<deno_core::OpDecl> {
     vec![
         op_oxide_log(),

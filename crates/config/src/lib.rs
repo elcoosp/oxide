@@ -58,7 +58,7 @@ pub struct SwConfig {
     /// miss. Default `/offline` when the build produced that route;
     /// otherwise `/` (the precached shell). `sw.offlineFallback`
     /// overrides it. The resolved route ALWAYS joins the precache set
-    /// (the plan's r9-K3 guarantee): the install fetch is the only thing
+    /// (the offline-fallback guarantee): the install fetch is the only thing
     /// that can answer `FALLBACK_ROUTE` offline, so the fallback rides it
     /// even when no prerendered shell carries the URL. A URL no build
     /// artifact answers warns loudly at emission — it may still be
@@ -1999,9 +1999,9 @@ mod tests {
         // so the pipeline policy stays `None` and real `/en/*` filesystem
         // routes match as-is instead of being stripped to `_unmatched`
         // (OX-500). An explicit config still deserializes unchanged.
-        assert!(I18nConfig::default().locales.is_empty());
+        assert_eq!(I18nConfig::default().locales, Vec::<String>::new());
         let cfg: OxideConfig = serde_json::from_str("{}").unwrap();
-        assert!(cfg.i18n.locales.is_empty());
+        assert_eq!(cfg.i18n.locales, Vec::<String>::new());
         let cfg: OxideConfig = serde_json::from_str(
             r#"{"i18n":{"locales":["fr","en"],"default":"fr","strategy":"prefix-except-default"}}"#,
         )

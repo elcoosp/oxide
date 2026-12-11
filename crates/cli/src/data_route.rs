@@ -1,7 +1,7 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 //!
 //! V2-A06 follow-up adoption (deliberately diverges from the verbatim
-//! move; recorded in `scripts/split_selfcheck.py` STAGE_RULES +
+//! move; recorded in `scripts/split_selfcheck.py` `STAGE_RULES` +
 //! `docs/deviations.md`): the §9.2 layout-load chain runs through the SAME
 //! parallel load graph `stage_loaders` runs for SSR
 //! (`run_load_graph_outcomes` — a `LoadNode` per layout with its own
@@ -21,7 +21,7 @@
 //! (concurrent loads cannot thread layout session mutations through
 //! locals, and SSR does not either).
 
-use crate::*;
+use crate::{LOAD_OVERLAP_STAGE, LayoutLoadSpec, encode_session_cookie};
 use oxide_fw_dispatch::loads::{LoadNode, LoadResult, run_load_graph_outcomes};
 
 pub struct RouteDataArgs<'a> {
@@ -215,7 +215,7 @@ pub(crate) async fn route_data_response_inner(
             spec.id.clone(),
             &route_q,
         );
-        linput.method = req.method.clone();
+        linput.method.clone_from(&req.method);
         // §20 / G2: thread the inbound W3C trace into the loader so its
         // server-side fetch calls join the same trace. The worker's
         // `traceparentFromPayload` reads `payload.trace.traceparent` —
@@ -233,7 +233,7 @@ pub(crate) async fn route_data_response_inner(
                 })
             })
         });
-        linput.headers = req.headers.as_ref().clone();
+        linput.headers.clone_from(req.headers.as_ref());
         linput.params = params.clone();
         linput.locals = middleware_locals.clone();
         linput.locale = locale.to_string();
@@ -255,14 +255,14 @@ pub(crate) async fn route_data_response_inner(
             route_for_loader,
             &route_q,
         );
-        input.method = req.method.clone();
+        input.method.clone_from(&req.method);
         // §20 / G2: thread the inbound W3C trace so the loader's
         // server-side fetch calls join the request trace.
         input.trace = req.trace.as_ref().and_then(|t| {
             t.to_traceparent(&t.parent_id)
                 .map(|tp| serde_json::json!({"traceparent": tp, "tracestate": t.tracestate}))
         });
-        input.headers = req.headers.as_ref().clone();
+        input.headers.clone_from(req.headers.as_ref());
         input.params = params.clone();
         input.locals = middleware_locals.clone();
         input.locale = locale.to_string();
@@ -280,7 +280,7 @@ pub(crate) async fn route_data_response_inner(
     // layout); `data_path_session_cookie` starts as that and the page —
     // the later mutation — overwrites it when it issues one.
     let mut layout_session_cookie: Option<String> = None;
-    let mut data = serde_json::Value::Object(Default::default());
+    let mut data = serde_json::Value::Object(serde_json::Map::default());
     // §7.1 / §9.2: resolved defer() values — the /__data envelope carries
     // them so the client router can resolve defer slots after a client-side
     // navigation (previously dropped: nav data diverged from SSR data).
@@ -413,9 +413,10 @@ pub(crate) async fn route_data_response_inner(
     }
     let data_path_session_cookie = layout_session_cookie;
 
-    let route_label = route_id
-        .map(|r| r.strip_suffix("/page").unwrap_or(r).to_string())
-        .unwrap_or_else(|| route_q.clone());
+    let route_label = route_id.map_or_else(
+        || route_q.clone(),
+        |r| r.strip_suffix("/page").unwrap_or(r).to_string(),
+    );
     // §8.2: emit the layout-id chain so the client re-render can nest the
     // new page inside the same layout components the SSR rendered it in.
     // Without this, a client nav hydrates a fresh bare `<Page>` against the

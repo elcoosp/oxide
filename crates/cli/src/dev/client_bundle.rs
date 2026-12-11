@@ -1,6 +1,12 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    BTreeMap, BundleEnvArgs, Path, PathBuf, Writer, build_css_transform_hook,
+    build_js_plugin_generate_bundle_hook, build_js_plugin_hook, build_js_plugin_load_hook,
+    build_js_plugin_render_chunk_hook, build_js_plugin_resolve_hook, build_secret,
+    build_transform_hook, build_wasm_load_resolve_hooks, bundle_env_options,
+    compose_transform_outputs, generate_island_boot_entry, jsx_import_source_for,
+};
 
 pub(crate) fn canonical_route_id(id: &str) -> String {
     id.strip_suffix("/page").unwrap_or(id).to_string()
@@ -110,8 +116,9 @@ pub(crate) async fn build_client_bundle(
     changed: Option<&[std::path::PathBuf]>,
     w: Writer<'_>,
 ) -> anyhow::Result<()> {
+    use oxide_fw_bundler::Bundler as _;
     tracing::info!(
-        changed = changed.map(|c| c.len()).unwrap_or(0),
+        changed = changed.map_or(0, <[std::path::PathBuf]>::len),
         "build_client_bundle ENTRY"
     );
     let dist = rootp.join("dist");
@@ -133,10 +140,7 @@ pub(crate) async fn build_client_bundle(
             // via `componentFor`, which needs the layout chunk in
             // `client.manifest.json`. Without this the client can only
             // hydrate the bare page and React reports #418.
-            oxide_fw_router::RouteKind::Layout => {
-                entries.insert(e.id.0.clone(), rootp.join(&cfg.routes.dir).join(&e.file));
-            }
-            oxide_fw_router::RouteKind::Page
+            oxide_fw_router::RouteKind::Layout | oxide_fw_router::RouteKind::Page
             | oxide_fw_router::RouteKind::Endpoint
             // §6.4 / WP-A1: error / not-found / template components are part
             // of the generated component surface too — the resolver must be
@@ -243,7 +247,6 @@ pub(crate) async fn build_client_bundle(
     client_opts.render_chunk_hook = build_js_plugin_render_chunk_hook(rootp, cfg, pool);
     client_opts.generate_bundle_hook = build_js_plugin_generate_bundle_hook(rootp, cfg, pool);
     outln!(w, "dev: rebuilding client bundle...");
-    use oxide_fw_bundler::Bundler as _;
     match bundler.bundle_incremental(&client_opts, changed) {
         Ok(outcome) => {
             // [wr115] Write compiled Tailwind CSS directly + patch manifest.
@@ -355,14 +358,7 @@ pub(crate) fn is_client_source(path: &Path, rootp: &Path) -> bool {
     }
     if !matches!(
         path.extension().and_then(|e| e.to_str()),
-        Some("ts")
-            | Some("tsx")
-            | Some("js")
-            | Some("jsx")
-            | Some("vue")
-            | Some("svelte")
-            | Some("mjs")
-            | Some("cjs")
+        Some("ts" | "tsx" | "js" | "jsx" | "vue" | "svelte" | "mjs" | "cjs")
     ) {
         result = false;
         tracing::info!(path = %path.display(), ext = ?path.extension(), reason = "bad-ext", "DIAG is_client_source");
@@ -417,8 +413,7 @@ pub(crate) fn consolidate_tailwind_css_and_manifest(rootp: &std::path::Path) {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("tailwind-") && n.ends_with(".css"))
-                .unwrap_or(false)
+                .is_some_and(|n| n.starts_with("tailwind-") && n.ends_with(".css"))
         })
         .collect();
 
@@ -435,15 +430,13 @@ pub(crate) fn consolidate_tailwind_css_and_manifest(rootp: &std::path::Path) {
             .map(|d| d.as_secs())
     });
 
-    let newest = match css_files.pop() {
-        Some(p) => p,
-        None => return,
+    let Some(newest) = css_files.pop() else {
+        return;
     };
     let newest_name = newest
         .file_name()
         .and_then(|n| n.to_str())
-        .map(|n| n.to_string())
-        .unwrap_or_default();
+        .map_or_default(std::string::ToString::to_string);
 
     // Delete all older tailwind CSS files
     for old in &css_files {

@@ -175,7 +175,7 @@ impl RequestRecording {
         capture: &Arc<RecordCapture>,
         recordings: &Recordings,
         req: &OxideRequest,
-    ) -> Option<Self> {
+    ) -> Self {
         let roll = oxide_fw_dispatch::record::sample_roll_for(&req.request_id);
         let redactor = Redactor::new(capture.policy.include_secrets);
         let handle = Arc::new(Mutex::new(Recording::new(redactor, &req.method, &req.url)));
@@ -196,13 +196,13 @@ impl RequestRecording {
                 meta_tx: Some(meta_tx),
             },
         );
-        Some(Self {
+        Self {
             handle,
             capture: Arc::clone(capture),
             request_id: req.request_id.clone(),
             roll,
             meta_rx: std::sync::Mutex::new(Some(meta_rx)),
-        })
+        }
     }
 
     /// The matched route id and params (the router's verdict).
@@ -294,18 +294,17 @@ fn finish_capture(
             Some(pool) => drain_pool(pool).await,
             None => Drained::default(),
         };
-        let mut rec = match recording.lock() {
-            Ok(r) => r,
-            Err(_) => return,
+        let Ok(mut rec) = recording.lock() else {
+            return;
         };
         for f in &drained.fetches {
             rec.record_fetch(
                 &f.method,
                 &f.url,
-                &drained.decode_request_body(f),
+                &Drained::decode_request_body(f),
                 f.response.status,
                 &f.response.headers,
-                &drained.decode_response_body(f),
+                &Drained::decode_response_body(f),
             );
         }
         for c in &drained.cache_ops {
@@ -357,14 +356,14 @@ struct Drained {
 }
 
 impl Drained {
-    fn decode_request_body(&self, f: &FetchOp) -> Vec<u8> {
+    fn decode_request_body(f: &FetchOp) -> Vec<u8> {
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD
             .decode(&f.request_body_base64)
             .unwrap_or_default()
     }
 
-    fn decode_response_body(&self, f: &FetchOp) -> Vec<u8> {
+    fn decode_response_body(f: &FetchOp) -> Vec<u8> {
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD
             .decode(&f.response.body_base64)

@@ -8,8 +8,7 @@
 //! (the C ABI host, the loader, the id-mapped registry), `oxide-fw-dev`
 //! (the watch → build → load → swap loop over the injectable seams), the
 //! server crate's consult seam ([`crate::oxide_fw_server::NativeFnSource`]
-//! + `RustFirstDispatcher`). This module is the ONE definition site for
-//! how the CLI wires them:
+//! + `RustFirstDispatcher`). This module is the ONE definition site for how the CLI wires them:
 //!
 //! - **Discovery** ([`discover_native_crate`]): the §V2-F08 crate layout —
 //!   a `Cargo.toml` whose `[lib] crate-type` carries `"cdylib"` — at the
@@ -404,6 +403,7 @@ fn mount_one_library(
 /// dev loop's live host) or, when `None`, the boot mount walk — the
 /// pre-finish shape. `None` overall when neither half mounts (the
 /// pipeline answers `/_oxide/fn/*` with the clean `FN-NO-DISPATCHER` 404).
+#[must_use]
 pub fn build_server_fn_dispatcher_with(
     rootp: &Path,
     pool: Option<&std::sync::Arc<dyn oxide_fw_jshost::Pool>>,
@@ -529,9 +529,8 @@ pub fn emit_native_lib(
     let payload = emitted.types_json.as_bytes();
     write_payload(&native_dir.join("types.json"), payload)?;
     write_payload(&rootp.join(".oxide/rust/types.json"), payload)?;
-    let fn_count = serde_json::from_str::<TypesPayload>(&emitted.types_json)
-        .map(|p| p.fns.len())
-        .unwrap_or(0);
+    let fn_count =
+        serde_json::from_str::<TypesPayload>(&emitted.types_json).map_or(0, |p| p.fns.len());
     Ok(EmitReport {
         lib,
         fn_count,
@@ -638,8 +637,7 @@ pub fn server_rs_load_hook(
         }
         let module_path = path
             .strip_prefix(&crate_dir)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
+            .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
         let exports = read_exports(&payload_path, &payload, &module_path);
         let export_refs: Vec<&str> = exports.iter().map(String::as_str).collect();
         let (source, _stubs) = rust_fn_stub_source(&module_path, &export_refs, env, &secret);
@@ -756,6 +754,7 @@ impl DevNativeHandle {
 ///
 /// `None` when the project carries no native crate — the consult then
 /// rides the boot mount walk (the pre-finish shape).
+#[must_use]
 pub fn dev_native_consult_with(
     rootp: &Path,
     secret: &str,
@@ -827,7 +826,7 @@ fn mount_existing_generation(host: &SwappableHost, nc: &NativeCrate, rootp: &Pat
         })
         .map(|p| (generation_of(&p), p))
         .collect();
-    libs.sort_by(|a, b| b.0.cmp(&a.0));
+    libs.sort_by_key(|p| std::cmp::Reverse(p.0));
     let Some((_, newest)) = libs.into_iter().next() else {
         return;
     };

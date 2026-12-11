@@ -90,7 +90,7 @@ fn main() {
     // The serving pools: the same two deploys, each carrying its own
     // (fake) worker pool + runner — the two structures the production
     // boot wires the seam over, in lockstep.
-    let pools = ServingPools::from_boot(&id(2), generation(), Duration::from_secs(900), 3);
+    let pools = ServingPools::from_boot(&id(2), generation(), Duration::from_mins(15), 3);
     pools.promote_booted(&id(3), generation());
 
     // The brownout wiring (the `brownout.enabled` gate is `from_config`'s

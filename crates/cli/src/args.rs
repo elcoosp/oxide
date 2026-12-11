@@ -1,6 +1,11 @@
-//! Moved verbatim from lib.rs by scripts/split_cli.py (V2-A01).
+//! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
-use crate::*;
+use crate::{
+    Parser, Subcommand, cmd_add, cmd_analyze, cmd_audit, cmd_build, cmd_cache, cmd_check,
+    cmd_config, cmd_deploy, cmd_dev, cmd_docs, cmd_doctor, cmd_fmt, cmd_generate, cmd_mcp,
+    cmd_migrate, cmd_perf_bisect, cmd_render, cmd_replay, cmd_rollback, cmd_routes, cmd_schema,
+    cmd_secrets, cmd_serve, cmd_test, cmd_verify, cmd_why, init_tracing, perf_bisect,
+};
 
 /// `oxide secrets <op>` (§9.4 / BUG-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -150,7 +155,7 @@ pub enum Command {
         #[arg(long)]
         offline_plugins: bool,
         /// §V2-F20: write `dist/build-id` and `dist/attest/` (the
-        /// CycloneDX SBOM, the in-toto provenance and its ed25519
+        /// `CycloneDX` SBOM, the in-toto provenance and its ed25519
         /// signature) for the dist this build emitted.
         #[arg(long)]
         attest: bool,
@@ -317,7 +322,7 @@ pub enum Command {
         #[arg(long, default_value = ".")]
         root: String,
         /// Emit the advisory report as JSON (a stable, machine-parseable
-        /// schema: root, package_count, advisories, fatal, exit_code).
+        /// schema: root, `package_count`, advisories, fatal, `exit_code`).
         /// Exit code is unchanged — a caller checking CI still gets 1 on
         /// HIGH/CRITICAL.
         #[arg(long, default_value_t = false)]
@@ -381,12 +386,12 @@ pub enum Command {
         allow_write: bool,
     },
     /// Print the JSON Schema for `oxide.config.{ts,json}` to stdout (§19.3).
-    /// Editors (VS Code, JetBrains) consume this via a `$schema` field.
+    /// Editors (VS Code, `JetBrains`) consume this via a `$schema` field.
     Schema,
     /// Load oxide.config.{ts,mjs,js}, evaluate it in a Node worker, and print
     /// the framework adapter descriptor (spec §7). This is the load path the
     /// build/dev pipeline uses; today it proves end-to-end wiring of the
-    /// §6.3 / §7 FrameworkHost.
+    /// §6.3 / §7 `FrameworkHost`.
     Config {
         /// Project root that contains oxide.config.ts (default: cwd).
         #[arg(default_value = ".")]
@@ -397,7 +402,7 @@ pub enum Command {
     },
     /// Render a route through the framework adapter and print the HTML
     /// (spec §7). Loads oxide.config.{ts,mjs,js}, dispatches a render call
-    /// to the FrameworkAdapter the config exports, and writes the resulting
+    /// to the `FrameworkAdapter` the config exports, and writes the resulting
     /// HTML to stdout. This is the read-path proof for §6.3 / §7.
     Render {
         /// Route id, e.g. `routes/index` or `routes/blog/[slug]`.
@@ -479,6 +484,8 @@ pub enum Command {
         #[arg(long, value_name = "GEN")]
         generation: Option<String>,
     },
+    /// Verify an attested build (§V2-F20): check the dist digests and
+    /// the ed25519 signature against the recorded provenance.
     Verify {
         /// Project directory (default: cwd).
         #[arg(long, default_value = ".")]
@@ -560,6 +567,7 @@ pub enum DocsOp {
 impl Command {
     /// P1 (readiness): the `--root` argument, when this command takes one.
     /// Read by [`apply_startup_env`] so env writes happen pre-runtime.
+    #[must_use]
     pub fn root_arg(&self) -> Option<&str> {
         Some(match self {
             Command::Dev { root, .. }
@@ -594,6 +602,7 @@ impl Command {
 
     /// P1 (readiness): true for `oxide dev` — the command whose runtime
     /// behaviour dev-mode gates.
+    #[must_use]
     pub fn is_dev_command(&self) -> bool {
         matches!(self, Command::Dev { .. })
     }
@@ -603,6 +612,7 @@ impl Command {
     /// written pre-runtime. The §20 scrape is a production surface, so
     /// the flag rides the serve boot beside the dev boot (the
     /// `root_arg` multi-command shape).
+    #[must_use]
     pub fn cache_hot_key_top_arg(&self) -> Option<usize> {
         match self {
             Command::Dev {
@@ -620,6 +630,7 @@ impl Command {
     /// written pre-runtime. The §20 scrape is a production surface, so
     /// the flag rides the serve boot beside the dev boot (the
     /// `cache_hot_key_top_arg` multi-command shape).
+    #[must_use]
     pub fn cache_plane_coverage_arg(&self) -> bool {
         match self {
             Command::Dev {
@@ -639,6 +650,7 @@ impl Command {
     /// written pre-runtime. The §20 scrape is a production surface, so
     /// the flag rides the serve boot beside the dev boot (the
     /// `cache_plane_coverage_arg` multi-command shape).
+    #[must_use]
     pub fn cache_plane_health_arg(&self) -> bool {
         match self {
             Command::Dev {
@@ -655,6 +667,7 @@ impl Command {
     /// takes one. Read by [`apply_startup_env`] so the override slot is
     /// written pre-runtime (the `cache_plane_health_arg` shape — the
     /// probe is a production surface, so BOTH boots carry the flag).
+    #[must_use]
     pub fn cache_posture_path_arg(&self) -> Option<String> {
         match self {
             Command::Dev {
@@ -671,6 +684,7 @@ impl Command {
     /// takes one. Read by [`apply_startup_env`] so the override slot is
     /// written pre-runtime (the `cache_plane_health_arg` shape — the
     /// mount is a production surface, so BOTH boots carry the flag).
+    #[must_use]
     pub fn cache_plane_mount_arg(&self) -> bool {
         match self {
             Command::Dev {
@@ -822,11 +836,14 @@ pub fn apply_startup_env(cli: &Cli) {
 ///
 /// Runs [`run_with_writer`] into a buffer, then flushes it to stdout (so tests can
 /// capture tables via [`run_with_writer`] while the binary keeps its real stdout).
+///
+/// # Errors
+/// Propagates the underlying command's error (`anyhow`) unchanged; flushing the buffered output to stdout can also fail.
 pub async fn run(cli: Cli) -> anyhow::Result<i32> {
+    use std::io::Write as _;
     init_tracing();
     let mut buf: Vec<u8> = Vec::new();
     let code = run_with_writer(cli, &mut buf).await?;
-    use std::io::Write as _;
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(&buf);
     let _ = stdout.flush();
@@ -837,6 +854,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<i32> {
 /// writes here (§19.1 output), so tests assert on the buffer instead of stdout.
 /// Exit codes follow §19.1 conventions: 0 ok, 1 failed checks/build, 2 usage-class
 /// failures (unknown source/kind).
+///
+/// # Errors
+/// Propagates the dispatched command's error (`anyhow`) unchanged.
 pub async fn run_with_writer(cli: Cli, w: &mut (dyn std::io::Write + Send)) -> anyhow::Result<i32> {
     match cli.command {
         Command::Dev {

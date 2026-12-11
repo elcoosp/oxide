@@ -5,7 +5,7 @@
 //! Shows the pieces `oxide build --attest` / `oxide verify` compose:
 //!
 //! 1. [`write_attestation`](oxide_fw_cli::attest::write_attestation) —
-//!    the composer: A04 build id, CycloneDX SBOM, the in-toto statement
+//!    the composer: A04 build id, `CycloneDX` SBOM, the in-toto statement
 //!    (SLSA v1 predicate, subjects = `dist/build-id` + every top-level
 //!    dist artifact) and the ed25519 signature envelope, all canonical
 //!    bytes.
@@ -69,8 +69,7 @@ fn main() {
         report
             .provenance_path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|n| n.to_string_lossy().into_owned())
     );
     println!("keyid     : {}", report.keyid);
 
