@@ -65,10 +65,10 @@ test('two experiment buckets serve distinct content (separate L0 entries)', asyn
   // cache key, so the buckets never collide in the L0 layer.
   const a = await request.get(`${base}/exp`, { headers: { 'x-oxide-experiment': 'A' } })
   const b = await request.get(`${base}/exp`, { headers: { 'x-oxide-experiment': 'B' } })
-  expect(a.status()).toBe(200)
-  expect(b.status()).toBe(200)
-  const bodyA = await a.text()
-  const bodyB = await b.text()
+  const aBody = await a.text()
+  const bBody = await b.text()
+  expect(a.status(), `bucket a answers 200; body: ${aBody.slice(0, 600)}`).toBe(200)
+  expect(b.status(), `bucket b answers 200; body: ${bBody.slice(0, 600)}`).toBe(200)
   // The two buckets carry their variant in the rendered output.
-  expect(bodyA).not.toEqual(bodyB)
+  expect(aBody).not.toEqual(bBody)
 })

@@ -214,7 +214,7 @@ impl IslandBootPlan {
                     out,
                     "  {name:?}: {{ fw: '{}', load: () => import({:?}) }},",
                     island.framework,
-                    abs.to_string_lossy().replace('\\', "/")
+                    import_specifier(&abs)
                 );
             }
             out.push_str("};\n");
@@ -233,11 +233,7 @@ impl IslandBootPlan {
                         })
                         .collect::<String>()
                 );
-                let _ = writeln!(
-                    out,
-                    "import {ident} from {:?};",
-                    abs.to_string_lossy().replace('\\', "/")
-                );
+                let _ = writeln!(out, "import {ident} from {:?};", import_specifier(&abs));
                 idents.push((name.clone(), ident));
             }
             out.push_str("\nconst modules = {\n");
@@ -331,6 +327,22 @@ impl IslandBootPlan {
     }
 }
 
+/// The browser-facing import specifier for a project file: the absolute
+/// path with Windows' verbatim prefix stripped (`\\?\C:\...` would
+/// otherwise spell `//?/C:/...` after separator normalization, which a
+/// browser rejects as a non-hierarchical URL) and forward slashes.
+fn import_specifier(p: &Path) -> String {
+    let raw = p.to_string_lossy();
+    let plain = if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+    plain.replace('\\', "/")
+}
+
 /// The §8.4 loading-map emission: a `route directory → loading
 /// component` map keyed by ABSOLUTE PATH whose segments may be `[name]`
 /// tokens (the matcher compares segment-by-segment; the longest key
@@ -360,11 +372,7 @@ fn push_loading_map(out: &mut String, root: &Path, loading: &BTreeMap<String, st
                 })
                 .collect::<String>()
         );
-        let _ = writeln!(
-            out,
-            "import {ident} from {:?};",
-            abs.to_string_lossy().replace('\\', "/")
-        );
+        let _ = writeln!(out, "import {ident} from {:?};", import_specifier(&abs));
         loading_idents.push((url_key, ident));
     }
     let _ = writeln!(out, "\nconst __loading_map = {{");

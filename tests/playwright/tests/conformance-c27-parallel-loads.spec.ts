@@ -76,8 +76,10 @@ test.afterAll(() => { server?.kill('SIGTERM'); rmSync(proj, { recursive: true, f
 test('parent + children loads overlap (settle < the serial sum)', async ({ request }) => {
   const started = Date.now()
   const r = await request.get(`${base}/parent`)
-  expect(r.status()).toBe(200)
   const body = await r.text()
+  // The 500 body carries the render/loader diagnostic — surface it in the
+  // assertion message rather than re-running CI blind.
+  expect(r.status(), `the parent route answers 200; body: ${body.slice(0, 600)}`).toBe(200)
   // Both children's data reached the page.
   expect(body).toContain('A-data')
   expect(body).toContain('B-data')

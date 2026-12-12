@@ -62,7 +62,10 @@ test('brownout sheds low-priority and keeps the critical route', async ({ reques
   await Promise.all(Array.from({ length: 16 }, () => request.get(`${base}/low`).catch(() => null)))
   // The critical route keeps serving (200); the low-priority route sheds.
   const critical = await request.get(`${base}/critical`)
-  expect(critical.status()).toBe(200)
+  expect(
+    critical.status(),
+    `the critical route answers 200 under brownout; body: ${(await critical.text()).slice(0, 600)}`,
+  ).toBe(200)
   const low = await request.get(`${base}/low`)
   // The low-priority route is shed (503) or still draining — never a clean
   // 200 while the critical route is unaffected.
