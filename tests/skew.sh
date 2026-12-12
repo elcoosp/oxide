@@ -98,9 +98,13 @@ ID_B=$(cat "$PROJ/dist/build-id" 2>/dev/null) || fail "dist/build-id missing aft
 [ "$ID_A" != "$ID_B" ] || fail "a changed loader must move the build id (both are '$ID_A')"
 echo "skew: generation B = $ID_B — SIGHUP"
 kill -HUP "$SRV_PID" || fail "SIGHUP to the server failed"
-grep -q "skew: build-id $ID_B is current" "$PROJ/serve.log" ||
-    { sleep 1; grep -q "skew: build-id $ID_B is current" "$PROJ/serve.log" ||
-        fail "the server never promoted: $(tail -5 "$PROJ/serve.log")"; }
+# The promote boots a second worker pool before logging — poll for the
+# verdict instead of a fixed sleep (debug pool boot takes seconds).
+for i in $(seq 1 40); do
+    grep -q "skew: build-id $ID_B is current" "$PROJ/serve.log" && break
+    [ "$i" = 40 ] && fail "the server never promoted: $(tail -5 "$PROJ/serve.log")"
+    sleep 0.5
+done
 
 # --- 4. the acceptance contract ----------------------------------------------
 STATUS_A=$(curl -sS -o /dev/null -w '%{http_code}' -H "x-oxide-build: $ID_A" "$BASE/__data?route=/")

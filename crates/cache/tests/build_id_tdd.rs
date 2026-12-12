@@ -115,9 +115,31 @@ fn paths_outside_the_covered_trees_are_ignored() {
 
     write(t1.path(), "dist/noise.txt", b"noise");
     write(t1.path(), "dist/assets/logo.svg", b"<svg/>");
-    write(t1.path(), "src/main.rs", b"fn main() {}");
+    write(t1.path(), "README.md", b"# notes");
     let after = build_id_of_dist(&t1.path().join("dist")).expect("after");
     assert_eq!(before, after, "uncovered paths must not participate");
+}
+
+#[test]
+fn loader_sources_under_src_participate() {
+    // Loaders are served from the generation snapshot of `src/`, outside
+    // dist — a loader-only edit must move the identity or skew promotion
+    // never fires (the skew e2e step-3 pin).
+    let t1 = TempDir::new().expect("t1");
+    write(t1.path(), "dist/client/a.js", b"a");
+    write(
+        t1.path(),
+        "src/routes/index/page.server.ts",
+        b"export const load = async () => ({ v: 'v1' })",
+    );
+    let before = build_id_of_dist(&t1.path().join("dist")).expect("before");
+    write(
+        t1.path(),
+        "src/routes/index/page.server.ts",
+        b"export const load = async () => ({ v: 'v2' })",
+    );
+    let after = build_id_of_dist(&t1.path().join("dist")).expect("after");
+    assert_ne!(before, after, "loader source bytes participate");
 }
 
 #[test]

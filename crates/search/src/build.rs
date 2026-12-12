@@ -143,9 +143,13 @@ const WIPE_RETRY_PARK: std::time::Duration = std::time::Duration::from_millis(5)
 /// stale directory retries on `DirectoryNotEmpty` for the lock release
 /// that may still be in flight inside it.
 ///
-/// The live path never survives a call: after `Ok(())` the directory is
-/// gone (the caller's rebuild then creates it fresh — the emitter's
-/// contract, a stale index is never committed onto).
+/// The live path never survives a call as a COMMITTED index: after
+/// `Ok(())` the caller's rebuild creates fresh (`create_in_dir` refuses
+/// an existing meta, so a surviving directory is always index-less).
+/// On unix the directory itself is gone (renamed aside); on Windows —
+/// where a live reader's mapped segments block the rename — the
+/// directory survives with orphaned segment files the new meta never
+/// references, reaped by a later wipe once the reader swaps.
 ///
 /// # Errors
 ///
@@ -192,9 +196,23 @@ pub fn wipe_dir_for_rebuild(dir: &Path) -> std::io::Result<()> {
         }
     }
     if !renamed {
-        return Err(
-            last_err.unwrap_or_else(|| std::io::Error::other("stale directory never moved"))
-        );
+        // Windows fallback: a live reader's memory-mapped segment files
+        // cannot be renamed either (MoveFileEx refuses while mapped), so
+        // the rename-aside is structurally impossible there while a
+        // reader serves. Fall back to clearing the index in place:
+        // delete `meta.json` (never mapped — tantivy reads it whole) so
+        // `Index::create_in_dir` accepts the directory, delete every
+        // other file best-effort (mapped segments stay as orphans the
+        // new meta never references; the next wipe reaps them once the
+        // reader has swapped and unmapped). Only a surviving meta.json
+        // is a wipe failure.
+        return match clear_index_in_place(dir) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                Err(last_err
+                    .unwrap_or_else(|| std::io::Error::other("stale directory never moved")))
+            }
+        };
     }
     // The live path is gone — the caller's contract is met. Deleting
     // the stale tree retries on the transient kinds (the in-flight
@@ -223,6 +241,49 @@ pub fn wipe_dir_for_rebuild(dir: &Path) -> std::io::Result<()> {
     }
     let _ = last_err;
     Ok(())
+}
+
+/// The Windows fallback for [`wipe_dir_for_rebuild`]: clear the index in
+/// place when the rename-aside is denied by a live reader's mmaps.
+/// Deletes `meta.json` first (the file `Index::exists` keys on — never
+/// memory-mapped), then every other entry best-effort. `Ok` iff the
+/// meta is gone; orphaned mapped segments may remain for a later wipe.
+fn clear_index_in_place(dir: &Path) -> std::io::Result<()> {
+    let meta = dir.join("meta.json");
+    // Best-effort sweep first (frees lock/segment files that are not
+    // mapped), then the meta itself, with retries for a reloader tick
+    // holding the meta lock open.
+    let mut last_err = None;
+    for _ in 0..WIPE_RETRY_ROUNDS {
+        clear_dir_best_effort(dir);
+        match std::fs::remove_file(&meta) {
+            Ok(()) => return Ok(()),
+            Err(_) if !meta.exists() => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                std::thread::sleep(WIPE_RETRY_PARK);
+            }
+        }
+    }
+    Err(last_err
+        .unwrap_or_else(|| std::io::Error::other("index meta.json survived the in-place clear")))
+}
+
+/// Remove every entry under `dir` (recursively), ignoring failures —
+/// files a live reader still maps stay behind as orphans.
+fn clear_dir_best_effort(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            clear_dir_best_effort(&path);
+            let _ = std::fs::remove_dir(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// The `.wipe-stale*` sibling paths a previous wipe may have deferred

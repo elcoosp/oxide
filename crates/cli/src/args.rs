@@ -842,6 +842,17 @@ pub fn apply_startup_env(cli: &Cli) {
 pub async fn run(cli: Cli) -> anyhow::Result<i32> {
     use std::io::Write as _;
     init_tracing();
+    // Long-running serve commands stream their output straight to stdout:
+    // buffering into a Vec would hold every line (the boot banner, the
+    // skew promote verdicts a deploy script polls for) until exit — a
+    // serve that never exits would never print anything.
+    if matches!(
+        cli.command,
+        Command::Dev { .. } | Command::Start { .. } | Command::Preview { .. } | Command::Mcp { .. }
+    ) {
+        let mut stdout = std::io::stdout();
+        return run_with_writer(cli, &mut stdout).await;
+    }
     let mut buf: Vec<u8> = Vec::new();
     let code = run_with_writer(cli, &mut buf).await?;
     let mut stdout = std::io::stdout();

@@ -363,6 +363,16 @@ pub fn build_id_of_dist(dist: &std::path::Path) -> Result<String> {
     // inputs (A04)"), and a build without `dist/native` computes the same
     // id as before (the cover skips an absent dir).
     cover(&dist.join("native"))?;
+    // The loader sources are SERVED bytes too: `oxide start` runs
+    // `*.server.ts` loaders from the generation snapshot
+    // (`.oxide/generations/<id>/src`), not from anything inside dist —
+    // a loader-only edit changes no covered dist file, so without this
+    // cover the stamp (and with it the skew generation identity) would
+    // not move and a rebuilt loader would never promote (the skew e2e's
+    // step-3 pin). The snapshot is taken from this same tree at boot,
+    // so covering `src/` here covers exactly what will be served.
+    // (Before the routes.manifest insert below: the closure borrow.)
+    cover(&root.join("src"))?;
     // The route table is contract: it lives at the project root, outside
     // dist, and participates under its root-relative name when present.
     let routes = root.join(".oxide").join("routes.manifest");

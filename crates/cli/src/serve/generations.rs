@@ -772,26 +772,20 @@ pub(crate) async fn promote_generation_over_dist(
     routes_dir: &std::path::Path,
 ) -> anyhow::Result<Option<DistPromote>> {
     let dist = rootp.join("dist");
-    let Some(new_id) = promote_handle_from_dist(gens, &dist) else {
+    // Read the rebuilt id WITHOUT demoting yet: the demotion (which
+    // starts the acceptance window) lands at the END of this fn, once
+    // the new pool has booted — otherwise a slow second-pool boot burns
+    // the old generation's whole skew window before it can be served
+    // by the new handles (the skew e2e's in-window acceptance pin).
+    let Some(new_id) = oxide_fw_cache::read_build_id(&dist) else {
         return Ok(None);
     };
-    // §10.4 / P0-4 (the scorecard's "no rebuild invalidation" half): the
-    // accepted promote names a different build — every stored shell
-    // describes the old build's chrome. Clear, don't churn: the next page
-    // render re-taps under the running identity, and the poison-recovery
-    // shape is the render stage's own read.
-    if let Some(shells) = ppr_shells {
-        let mut store = shells
-            .lock()
+    {
+        let pool = gens
+            .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dropped = store.len();
-        store.clear();
-        if dropped > 0 {
-            tracing::info!(
-                build_id = %new_id,
-                dropped,
-                "skew: the promoted build invalidated the previous build's PPR shells; the next render re-taps"
-            );
+        if pool.current() == new_id {
+            return Ok(None);
         }
     }
     let mut booted = false;
@@ -836,6 +830,33 @@ pub(crate) async fn promote_generation_over_dist(
                 msg = %e,
                 "skew: the promoted generation's loader sources could not be frozen; the boot handles keep serving",
             ),
+        }
+    }
+    // Demote last (see the fn head): the acceptance window starts when
+    // the new generation is able to serve, not when the promote began.
+    {
+        let mut pool = gens
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pool.promote(new_id.clone(), std::time::Instant::now());
+    }
+    // §10.4 / P0-4 (the scorecard's "no rebuild invalidation" half): the
+    // accepted promote names a different build — every stored shell
+    // describes the old build's chrome. Clear, don't churn: the next page
+    // render re-taps under the running identity, and the poison-recovery
+    // shape is the render stage's own read.
+    if let Some(shells) = ppr_shells {
+        let mut store = shells
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dropped = store.len();
+        store.clear();
+        if dropped > 0 {
+            tracing::info!(
+                build_id = %new_id,
+                dropped,
+                "skew: the promoted build invalidated the previous build's PPR shells; the next render re-taps"
+            );
         }
     }
     Ok(Some(DistPromote { new_id, booted }))

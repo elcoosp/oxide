@@ -525,17 +525,29 @@ pub(crate) async fn start_server_inner_full(
     };
     // §11 L0: a response cache for static/isr routes. The build id scopes
     // entries to this deployment, so a rebuild invalidates them. The read
-    // order: the client manifest's field first (the bundler's identity —
-    // the L0 seed keys were computed with it at build time), then the
-    // canonical `dist/build-id` stamp (A04 — a dist whose manifest predates
-    // the field still serves with its stamped id), then `"dev"` (a dev
-    // server with no dist serves uncached).
-    let build_id = client_manifest_json
-        .as_ref()
-        .and_then(|v| v.get("build_id"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .or_else(|| oxide_fw_cache::read_build_id(&rootp.join("dist")))
+    // order: the canonical `dist/build-id` stamp FIRST (A04 — the stamp
+    // covers client + server bytes and is the identity the generations
+    // store, the prerendered-shell bake, and `dist/build-id` readers all
+    // key on), then the client manifest's field (a dist whose stamp
+    // predates A04 still serves with the bundler's id), then `"dev"` (a
+    // dev server with no dist serves uncached).
+    //
+    // Manifest-first was the old order and split the deployment identity
+    // in two: live-rendered pages advertised the manifest id while
+    // prerendered shells baked (and generations promoted on) the stamp
+    // id, so a correct client echoing its bootstrap id 409'd against
+    // this server's own gate (the skew e2e's generation-A request). The
+    // L0/PPR seed manifests still carry the bundler id, so their
+    // same-build checks miss under the stamp — a cold-seed perf loss,
+    // never a correctness one (seeds are a warmed-cache optimization).
+    let build_id = oxide_fw_cache::read_build_id(&rootp.join("dist"))
+        .or_else(|| {
+            client_manifest_json
+                .as_ref()
+                .and_then(|v| v.get("build_id"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "dev".to_string());
 
     // §20: the per-request waterfall recorder the inspector renders. Created
@@ -1823,19 +1835,31 @@ pub(crate) async fn cmd_serve(
     {
         use tokio::signal::unix::{SignalKind, signal};
         if let Ok(mut hup) = signal(SignalKind::hangup()) {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = hup.recv() => {
-                    promote_sighup_generation(
-                        &started,
-                        &rootp,
-                        promote_config_path.as_deref(),
-                        promote_backend,
-                        &promote_cache_handler,
-                        w,
-                        std::path::Path::new(&cfg.routes.dir),
-                    )
-                    .await?;
+            // Loop: a SIGHUP promotes and serving CONTINUES (the previous
+            // generation stays accepted through its skew window) — only
+            // Ctrl-C ends the process. The pre-loop shape fell through to
+            // the shutdown send after the first promotion, exiting the
+            // server cleanly (code 0) on the first redeploy.
+            loop {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => break,
+                    _ = hup.recv() => {
+                        if let Err(e) = promote_sighup_generation(
+                            &started,
+                            &rootp,
+                            promote_config_path.as_deref(),
+                            promote_backend,
+                            &promote_cache_handler,
+                            w,
+                            std::path::Path::new(&cfg.routes.dir),
+                        )
+                        .await
+                        {
+                            // A failed promote keeps the old generation
+                            // serving; the next SIGHUP retries.
+                            outln!(w, "skew: generation promote failed: {e}");
+                        }
+                    }
                 }
             }
         } else {
@@ -1908,6 +1932,10 @@ async fn promote_sighup_generation(
         }
         None => outln!(w, "skew: dist unchanged — no generation promoted"),
     }
+    // Stdout is block-buffered when redirected to a file: flush so the
+    // promote verdict is observable (serve.log tail readers, the skew
+    // e2e) while the server keeps running, not only at exit.
+    let _ = w.flush();
     Ok(())
 }
 
