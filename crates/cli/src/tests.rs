@@ -15247,7 +15247,7 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
                     lines_seen += 1;
                     if lines_seen == drop_after_lines {
                         let offset = (i + 1) as u64;
-                        return (body[..i + 1].to_vec(), offset);
+                        return (body[..=i].to_vec(), offset);
                     }
                 }
             }
