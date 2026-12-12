@@ -644,6 +644,12 @@ jobs:
         run: pnpm exec playwright install --with-deps ${{ matrix.browser }}
       - name: Run Playwright (${{ matrix.browser }})
         working-directory: tests/playwright
+        # The 10 s default worker-call timeout is tuned for a developer box;
+        # the FIRST framework:load on a cold shared runner (node worker spawn
+        # + config import + pnpm store warmup) can exceed it, failing the
+        # global-setup build before any test runs. 30 s keeps a genuine hang
+        # a failure while not racing a slow runner.
+        env: { OXIDE_CALL_TIMEOUT_MS: '30000' }
         run: pnpm exec playwright test --project=${{ matrix.browser }} --timeout=25000
 
   miri:

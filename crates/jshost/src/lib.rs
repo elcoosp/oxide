@@ -3296,7 +3296,8 @@ impl Pool for V8Pool {
                 Err(err(
                     "JSH-TIMEOUT",
                     format!(
-                        "no response from worker within 10s for call id {id} (kind `{}`)",
+                        "no response from worker within {}ms for call id {id} (kind `{}`)",
+                        self.call_timeout().as_millis(),
                         entry.kind
                     ),
                 ))
