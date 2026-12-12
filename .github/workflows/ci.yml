@@ -380,10 +380,12 @@ jobs:
         # than the deterministic run.sh columns, and the gate's proven
         # catch (a deliberate 2× slowdown) is two orders past it. Ids added
         # after Wave B (idem, migrate, pwa, …) are reported as missing and
-        # never gate until their own baseline lands. `disk_set/5_tags` was
-        # dropped from the baseline: it measures the runner's disk (real
-        # file writes per iteration), so its cross-machine variance
-        # (0.2ms author machine → 1.5ms CI runner) swamps any code signal.
+        # never gate until their own baseline lands. The baseline keeps
+        # only ids at or above 100 µs: sub-microsecond medians
+        # (`match/*`, `key_*`, `disk_set`'s disk I/O) swing 20-600%
+        # between shared runners with no code change, so they can only
+        # produce false failures; the ≥100 µs benches carry a 2×
+        # regression clearly (the gate's proven catch).
         run: |
           cargo bench -p oxide-fw-router -p oxide-fw-cache --features bench-util
           python3 benchmarks/criterion_summary.py /tmp/criterion-fresh.json
