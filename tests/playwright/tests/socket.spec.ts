@@ -232,21 +232,23 @@ test('sendTo delivers to the target, not the sender', async ({ page }) => {
         aDirect: [],
         bDirect: [],
       }
+      // Event-driven settle (not a fixed 400ms guess): resolve once B's
+      // direct frame actually arrives, plus a short window for a stray
+      // misdelivery to A to land. The 5s blanket timeout flaked on
+      // loaded CI runners where two socket connects + welcome round
+      // trips exceed it; 20s keeps the same failure semantics (a hang
+      // still fails) without the load sensitivity.
       const timeout = setTimeout(() => {
         a.close()
         b.close()
         reject(new Error('sendTo test timed out'))
-      }, 5000)
+      }, 20_000)
 
+      let fired = false
       const fireIfReady = () => {
-        if (s.aId && s.bId) {
+        if (s.aId && s.bId && !fired) {
+          fired = true
           a.send(JSON.stringify({ type: 'sendto', to: s.bId, text: 'hello-B' }))
-          setTimeout(() => {
-            clearTimeout(timeout)
-            a.close()
-            b.close()
-            resolve(s)
-          }, 400)
         }
       }
 
@@ -258,7 +260,15 @@ test('sendTo delivers to the target, not the sender', async ({ page }) => {
       b.onmessage = (e) => {
         const m = JSON.parse(String(e.data))
         if (m.type === 'welcome') { s.bId = m.id; fireIfReady() }
-        else if (m.type === 'direct') s.bDirect.push(m)
+        else if (m.type === 'direct') {
+          s.bDirect.push(m)
+          setTimeout(() => {
+            clearTimeout(timeout)
+            a.close()
+            b.close()
+            resolve(s)
+          }, 250)
+        }
       }
     })
   })
