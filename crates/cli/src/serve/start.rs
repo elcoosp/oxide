@@ -139,6 +139,18 @@ pub(crate) fn wrap_dispatch_with_stale_guard(
     std::sync::Arc::new(move |req: oxide_fw_server::OxideRequest| {
         let hub = std::sync::Arc::clone(&hub);
         let inner = std::sync::Arc::clone(&dispatch);
+        // Asset/module fetches are exempt: they read current bytes from
+        // disk per request (there is no computed result to abort), and a
+        // 503 here is unrecoverable — browsers do not retry a failed
+        // module script, so one stale-guard hit during boot left the
+        // page permanently unbooted (`__oxideBoot` never defined).
+        let asset_path = req.url.split(['?', '#']).next().unwrap_or(req.url.as_str());
+        if asset_path.starts_with("/@")
+            || asset_path.starts_with("/src/")
+            || asset_path.starts_with("/client/")
+        {
+            return inner(req);
+        }
         Box::pin(async move {
             let start = hub.stale_generation();
             let fut = inner(req);

@@ -134,9 +134,16 @@ test('CSS module: client class, SSR class, and HMR update all agree (Tier 1.4)',
   const clientMap = JSON.parse(exportMatch![1]!) as Record<string, string>
   expect(clientMap.hero, 'client map should have a mangled class').toMatch(/_\w+_hero$/)
 
-  // [2] SSR HTML: <h1 class="<same-mangled>">.
-  const html = await request.get('/')
-  expect(html.status()).toBe(200)
+  // [2] SSR HTML: <h1 class="<same-mangled>">. Poll through the stale
+  // guard's retryable 503 (a fixture write bumps the generation; the
+  // first render racing it answers 503 + retry-after by design).
+  let html = await request.get('/')
+  await expect
+    .poll(async () => {
+      html = await request.get('/')
+      return html.status()
+    }, { timeout: 15_000 })
+    .toBe(200)
   const htmlBody = await html.text()
   // Find the h1 with our Home text and check its class attr.
   const h1Match = htmlBody.match(/<h1[^>]*>Home<\/h1>/)
