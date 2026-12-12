@@ -687,23 +687,42 @@ pub fn tee_stream(
 ) -> crate::BodyStream {
     let store = Arc::clone(store);
     let buf = Arc::clone(buf);
-    Box::pin(futures::stream::unfold(
-        (inner, store, buf),
-        |(mut inner, store, buf)| async move {
-            match StreamExt::next(&mut inner).await {
-                Some(Ok(chunk)) => {
-                    store.append(&buf, chunk.clone());
-                    Some((Ok(chunk), (inner, store, buf)))
-                }
-                Some(Err(e)) => {
-                    store.finish(&buf);
-                    Some((Err(e), (inner, store, buf)))
-                }
-                None => {
-                    store.finish(&buf);
-                    None
+    let (tx, rx) = futures::channel::mpsc::channel::<Result<Bytes, std::io::Error>>(16);
+    // Detached pump: pulling the producer into the store must not stop
+    // when the live consumer disconnects — a resumable stream's whole
+    // contract is that the backlog completes for a later reattach. The
+    // pull-driven unfold this replaces froze the buffer at whatever a
+    // dropped client had pulled (the reattach then waited forever on
+    // the live tail, or replayed a truncated body). The pump runs on a
+    // dedicated thread so it works under any executor (the substrate
+    // pins drive it with a blocking executor, no tokio runtime).
+    std::thread::spawn(move || {
+        use futures::SinkExt as _;
+        futures::executor::block_on(async move {
+            let mut inner = inner;
+            let mut tx = tx;
+            let mut forward = true;
+            while let Some(item) = StreamExt::next(&mut inner).await {
+                match item {
+                    Ok(chunk) => {
+                        store.append(&buf, chunk.clone());
+                        if forward && tx.send(Ok(chunk)).await.is_err() {
+                            // Consumer gone: keep draining into the store
+                            // so a later reattach replays the full body.
+                            forward = false;
+                        }
+                    }
+                    Err(e) => {
+                        store.finish(&buf);
+                        if forward {
+                            let _ = tx.send(Err(e)).await;
+                        }
+                        return;
+                    }
                 }
             }
-        },
-    ))
+            store.finish(&buf);
+        });
+    });
+    Box::pin(rx)
 }

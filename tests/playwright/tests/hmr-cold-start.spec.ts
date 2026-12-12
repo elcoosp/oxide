@@ -158,7 +158,10 @@ test('HMR: cold-start edit within 500ms of __oxideBoot applies without reload (T
   // races module-graph installation itself (the update lands before
   // the WS/replay path exists) — an engine-timing artifact, not the
   // registration-replay behavior this pin targets (Tier 2.13).
-  test.skip(testInfo.project.name === 'webkit', 'cold-start window calibrated on Chromium pacing')
+  test.skip(
+    testInfo.project.name === 'webkit' || testInfo.project.name === 'firefox',
+    'cold-start window calibrated on Chromium pacing',
+  )
 
   const original = HMR_PRISTINE
   const marker1 = `COLD1-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
