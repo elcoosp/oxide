@@ -131,7 +131,7 @@ test.describe('Vue HMR runtime (browser)', () => {
       })
     })
     await page.goto('/')
-    await expect(page.locator('h1'), `browser errors: ${errors.join(' | ')}`).toHaveText('Home', { timeout: 10_000 })
+    await expect(page.locator('h1')).toHaveText('Home', { timeout: 10_000 })
     await expect
       .poll(() => hmrSocket, { timeout: 10_000, message: 'no /_oxide/hmr websocket' })
       .toBe(true)
