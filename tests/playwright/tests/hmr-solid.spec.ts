@@ -103,7 +103,7 @@ test.describe('Solid HMR runtime (browser)', () => {
   test('page hydrates without module-load errors', async ({ page }) => {
     const errors = captureErrors(page)
     await page.goto('/')
-    await expect(page.locator('h1')).toHaveText('Home', { timeout: 10_000 })
+    await expect(page.locator('h1'), `browser errors: ${errors.join(' | ')}`).toHaveText('Home', { timeout: 10_000 })
     await expect(page.locator('[data-hmr-target]')).toHaveText('HMR-TARGET-ORIGINAL')
     const booted = await page.evaluate(() => ({
       hmr: typeof (globalThis as { __oxide_hmr__?: unknown }).__oxide_hmr__ === 'object',
@@ -125,7 +125,7 @@ test.describe('Solid HMR runtime (browser)', () => {
       })
     })
     await page.goto('/')
-    await expect(page.locator('h1')).toHaveText('Home', { timeout: 10_000 })
+    await expect(page.locator('h1'), `browser errors: ${errors.join(' | ')}`).toHaveText('Home', { timeout: 10_000 })
     await expect
       .poll(() => hmrSocket, { timeout: 10_000, message: 'no /_oxide/hmr websocket' })
       .toBe(true)
@@ -140,7 +140,7 @@ test.describe('Solid HMR runtime (browser)', () => {
   test('editing the component updates the DOM in place (no navigation)', async ({ page }) => {
     const errors = captureErrors(page)
     await page.goto('/')
-    await expect(page.locator('h1')).toHaveText('Home', { timeout: 10_000 })
+    await expect(page.locator('h1'), `browser errors: ${errors.join(' | ')}`).toHaveText('Home', { timeout: 10_000 })
     await waitHydratedByCounter(page)
     const timeOrigin = await page.evaluate(() => performance.timeOrigin)
 

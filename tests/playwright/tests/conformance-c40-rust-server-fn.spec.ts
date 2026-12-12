@@ -40,7 +40,7 @@ export default defineConfig({
 })
 `)
   writeFixture('Cargo.toml',
-    `[package]\nname = "c40-fixture"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\npath = "src/routes/index/rust.server.rs"\n\n[dependencies]\noxide-rustfn = { path = "${join(repoRoot, 'crates', 'rustfn').replace(/\\\\/g, '/')}" }\n`,
+    `[package]\nname = "c40-fixture"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\npath = "src/routes/index/rust.server.rs"\n\n[dependencies]\noxide-rustfn = { path = "${join(repoRoot, 'crates', 'rustfn').replace(/\\/g, '/')}" }\n`,
   )
   // The page imports the Rust fn through its generated client stub
   // (`__oxide_call_fn(<id>, args)` POSTing to `/_oxide/fn/<id>` with the
