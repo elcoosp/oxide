@@ -33,7 +33,16 @@ export default defineConfig({
   // flip the governor's level and pin the enforcement stage + the
   // readiness flip on the wire. At `Normal` the mode is inert (one
   // relaxed atomic per request), so the other smoke suites are unchanged.
-  brownout: { enabled: true },
+  // Thresholds raised well above the spec defaults (20/100/300ms loop
+  // lag): on a loaded shared CI runner the sampler sees >20ms loop lag
+  // from ordinary scheduling jitter, the governor escalates, and sheds
+  // module fetches as 503s — cascading into boot timeouts across every
+  // dev-server spec. The c38 pin drives its own temp fixture with 1ms
+  // rungs; this fixture only needs the governor present-but-calm.
+  brownout: {
+    enabled: true,
+    thresholds: { loopLagMs: [250, 750, 2000], queueWaitMs: [500, 2000, 5000] },
+  },
   // §V2-F15: the ox-replay fixture's loader fetches the app's own health
   // endpoint through the SSRF-guarded op path; loopback is a blocked
   // range by default, so the fixture allow-lists it (dev fixture only).

@@ -15170,7 +15170,26 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
     // kill the socket (the spec's `curl --max-time` shape — the drop is a
     // client-side close mid-body, not a server error).
     let drop_after_lines = 8usize;
-    let mut first = tokio::net::TcpStream::connect(started.addr).await.unwrap();
+    // Connect with retry: on a loaded CI runner the accept loop may not
+    // be scheduled yet when the bind returns (the listener exists, but
+    // the kernel backlog can still refuse under instant connection
+    // pressure) — a bare unwrap flakes ConnectionRefused there.
+    let mut first = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match tokio::net::TcpStream::connect(started.addr).await {
+                Ok(s) => break s,
+                Err(e) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "connect to {} never succeeded: {e}",
+                        started.addr
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+    };
     first
         .write_all(b"GET /ox-stream HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .await
