@@ -15230,13 +15230,16 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
     // raw socket bytes instead conflates chunk-framing CRLFs with body
     // lines — the count then depends on how the server happened to chunk
     // its flushes, which is a timing artifact, not the stream contract.)
+    // Byte-by-byte reads are load-bearing pacing, not carelessness: the
+    // tee is pull-driven, and slow reads let it pull the whole producer
+    // queue into the store before the drop (a buffered reader races it).
     let (seen, offset) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut raw = Vec::new();
-        let mut buf = [0u8; 4096];
+        let mut byte = [0u8; 1];
         loop {
-            let n = first.read(&mut buf).await.unwrap();
+            let n = first.read(&mut byte).await.unwrap();
             assert!(n > 0, "the stream body closed early");
-            raw.extend_from_slice(&buf[..n]);
+            raw.push(byte[0]);
             let body = dechunk(&raw);
             let mut lines_seen = 0usize;
             for (i, b) in body.iter().enumerate() {

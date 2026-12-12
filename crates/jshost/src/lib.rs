@@ -4295,7 +4295,7 @@ fn spawn_reader(
                 let Some(w) = worker.upgrade() else {
                     return;
                 };
-                handle_worker_msg(m, &w);
+                handle_worker_msg(m, &w).await;
             }
             match stdout.read(&mut chunk).await {
                 Ok(0) | Err(_) => {
@@ -4674,12 +4674,21 @@ async fn op_dispatch(
                     base64::engine::general_purpose::STANDARD.decode(s).ok()
                 })
                 .unwrap_or_default();
-            let mut guard = streams
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match guard.get(&call_id) {
+            let tx = {
+                let guard = streams
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.get(&call_id).cloned()
+            };
+            match tx {
                 Some(tx) => {
-                    if tx.try_send(Ok(Bytes::from(data))).is_err() {
+                    // Awaited send (backpressure), not try_send: a full
+                    // channel means a slow consumer, not a gone one —
+                    // dropping `written` chunks corrupted user streams.
+                    if tx.send(Ok(Bytes::from(data))).await.is_err() {
+                        let mut guard = streams
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         guard.remove(&call_id); // consumer gone
                         return Ok(serde_json::json!({ "written": false }));
                     }
@@ -4704,7 +4713,7 @@ async fn op_dispatch(
     }
 }
 
-fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
+async fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
     match msg {
         WorkerMsg::Ready { pid } => {
             *worker.pid.lock().unwrap() = Some(pid);
@@ -4730,21 +4739,25 @@ fn handle_worker_msg(msg: WorkerMsg, worker: &Arc<Worker>) {
                 resolve(worker, id, Ok(CallStream::Complete(Bytes::from(body))));
             } else {
                 let tx = stream_sender(worker, id);
-                if tx.try_send(Ok(Bytes::from(body))).is_err() {
+                if tx.send(Ok(Bytes::from(body))).await.is_err() {
                     drop_stream(worker, id); // collector gone
                 }
             }
         }
         WorkerMsg::CallChunkBin { id, data } => {
             let tx = stream_sender(worker, id);
-            if tx.try_send(Ok(Bytes::from(data))).is_err() {
+            // Awaited send, not try_send: a full channel is BACKPRESSURE
+            // (the consumer is slow), not a dropped collector — try_send
+            // here silently truncated streams whose producer outran a
+            // slow reader by more than the channel capacity.
+            if tx.send(Ok(Bytes::from(data))).await.is_err() {
                 drop_stream(worker, id);
             }
         }
         WorkerMsg::CallChunk { id, data_b64 } => match b64_decode(&data_b64) {
             Ok(bytes) => {
                 let tx = stream_sender(worker, id);
-                if tx.try_send(Ok(Bytes::from(bytes))).is_err() {
+                if tx.send(Ok(Bytes::from(bytes))).await.is_err() {
                     drop_stream(worker, id); // collector gone: stop buffering
                 }
             }
