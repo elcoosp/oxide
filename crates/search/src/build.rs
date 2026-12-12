@@ -116,6 +116,14 @@ impl TantivyIndex {
         // ever committed onto. Other errors surface immediately.
         let mut last_err: Option<OxideError> = None;
         for attempt in 0..50 {
+            // Re-create after a wipe moved the directory aside (the
+            // rename path) — `create_in_dir` opens an EXISTING directory.
+            std::fs::create_dir_all(dir).map_err(|e| {
+                err(
+                    "SRC-102",
+                    format!("search index dir {}: {e}", dir.display()),
+                )
+            })?;
             let index = match Index::create_in_dir(dir, schema.clone()) {
                 Ok(index) => index,
                 Err(e) => {

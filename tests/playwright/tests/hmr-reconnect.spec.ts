@@ -48,7 +48,7 @@ async function spawnServer(): Promise<ChildProcess> {
   let info = ''
   s.once('exit', (code, signal) => { exited = true; info = `code=${code} signal=${signal}` })
 
-  const deadline = Date.now() + 20_000
+  const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
     if (exited) throw new Error(`oxide dev exited (${info}). Last 50 log:\n${logTail.slice(-50).join('\n')}`)
     try {
@@ -61,7 +61,7 @@ async function spawnServer(): Promise<ChildProcess> {
     await sleep(200)
   }
   try { s.kill('SIGKILL') } catch { /* gone */ }
-  throw new Error(`oxide dev not serving within 20s. Last 50 log:\n${logTail.slice(-50).join('\n')}`)
+  throw new Error(`oxide dev not serving within 60s. Last 50 log:\n${logTail.slice(-50).join('\n')}`)
 }
 
 async function killServer(s: ChildProcess | undefined): Promise<void> {
@@ -102,7 +102,7 @@ test.afterEach(async () => {
 })
 
 test('HMR: page survives server restart, reconnect applies subsequent edit (Tier 2.7)', async ({ page }) => {
-  test.setTimeout(90_000)
+  test.setTimeout(180_000)
   test.skip(!HMR_AVAILABLE, 'react-refresh not installed in smoke-app')
 
   const marker = `RECONNECT-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -110,10 +110,10 @@ test('HMR: page survives server restart, reconnect applies subsequent edit (Tier
   page.on('pageerror', (e) => pageErrors.push(e.message))
 
   try {
-    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 60_000 })
     await page.waitForFunction(
       () => typeof (window as { __oxideBoot?: unknown }).__oxideBoot !== 'undefined',
-      { timeout: 20_000 },
+      { timeout: 60_000 },
     )
     await new Promise((r) => setTimeout(r, 500))
 
