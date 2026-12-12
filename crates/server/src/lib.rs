@@ -4226,7 +4226,17 @@ async fn run_server_fn(
             // full envelope (a future optimization), the double-wrap is
             // harmless because the client unwraps `data` anyway.
             let data: serde_json::Value = serde_json::from_slice(&body).unwrap_or_else(|_| {
-                serde_json::Value::String(String::from_utf8_lossy(&body).into_owned())
+                // Native (Rust) dispatchers return ODF-encoded values at
+                // this seam (the consult contract); the client stub
+                // parses `data` as JSON, so decode ODF here at the wire
+                // boundary instead of wrapping raw envelope bytes as a
+                // lossy string.
+                match oxide_fw_odf::decode(&body) {
+                    Ok(value) => value.to_json(),
+                    Err(_) => {
+                        serde_json::Value::String(String::from_utf8_lossy(&body).into_owned())
+                    }
+                }
             });
             OxideResponse::json(200, serde_json::json!({ "ok": true, "data": data }))
         }

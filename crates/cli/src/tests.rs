@@ -14411,7 +14411,14 @@ async fn open_sse(
     addr: std::net::SocketAddr,
     path: &str,
     headers: &[(&str, &str)],
-) -> (SseDechunker, tokio::net::tcp::OwnedReadHalf) {
+) -> (
+    SseDechunker,
+    tokio::net::tcp::OwnedReadHalf,
+    // Held for the connection's lifetime: dropping the write half sends
+    // FIN, which the server's HTTP layer may treat as a disconnect and
+    // abort the response body before the first snapshot frame arrives.
+    tokio::net::tcp::OwnedWriteHalf,
+) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -14433,7 +14440,10 @@ async fn open_sse(
         let _ = write!(acc, "{k}: {v}\r\n");
         acc
     });
-    let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{extra}Connection: close\r\n\r\n");
+    // No `Connection: close`: the response is an unbounded SSE stream —
+    // a close header lets the server's HTTP layer tear the connection
+    // down right after the head, before the first snapshot frame.
+    let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{extra}\r\n");
     w.write_all(req.as_bytes()).await.expect("write request");
     w.flush().await.expect("flush");
     let mut head = Vec::new();
@@ -14466,7 +14476,7 @@ async fn open_sse(
     if let Some(idx) = head.windows(4).position(|w| w == b"\r\n\r\n") {
         de.feed(&head[idx + 4..]);
     }
-    (de, r)
+    (de, r, w)
 }
 
 /// Read SSE frames (de-chunked) until `needle` appears at or after `from`
@@ -14566,8 +14576,11 @@ async fn http_post_form(
         let _ = write!(acc, "{k}: {v}\r\n");
         acc
     });
+    // Host carries the socket authority (`127.0.0.1:<port>`), matching the
+    // Origin header callers pass — the CSRF check compares authorities,
+    // and a bare `localhost` Host rejects a same-origin 127.0.0.1 Origin.
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost\r\n{extra}content-length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{extra}content-length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream
@@ -14656,11 +14669,21 @@ async fn live_pushes_snapshots_over_the_wire() {
 
     let origin = format!("http://127.0.0.1:{}", started.addr.port());
 
+    // The build gate compares the `build` query param against the server's
+    // CURRENT id — the canonical stamp when a dist exists (an earlier
+    // workflow step builds the smoke dist in place), else the dev
+    // fallback. Sending the literal "dev" only works in the latter case.
+    let live_build_id = std::fs::read_to_string(smoke.join("dist/build-id"))
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".to_string());
+
     // (2) The Origin gate BEFORE any subscription: cross-origin and
     // evidence-less requests are refused.
     let cross = http_get_with_header(
         started.addr,
-        "/__oxide/live?route=%2Fox-live&build=dev",
+        &format!("/__oxide/live?route=%2Fox-live&build={live_build_id}"),
         "origin",
         "http://evil.test",
     )
@@ -14670,8 +14693,11 @@ async fn live_pushes_snapshots_over_the_wire() {
         "a cross-origin live request is refused: {}",
         cross.lines().next().unwrap_or("")
     );
-    let evidenceless =
-        crate::tests::http_get(started.addr, "/__oxide/live?route=%2Fox-live&build=dev").await;
+    let evidenceless = crate::tests::http_get(
+        started.addr,
+        &format!("/__oxide/live?route=%2Fox-live&build={live_build_id}"),
+    )
+    .await;
     assert!(
         evidenceless.starts_with("HTTP/1.1 403"),
         "a request with no origin evidence is refused: {}",
@@ -14680,9 +14706,9 @@ async fn live_pushes_snapshots_over_the_wire() {
 
     // (1) The same-origin connection: 200 + event-stream, first frame is a
     // full decodable snapshot.
-    let (mut de, mut sock) = open_sse(
+    let (mut de, mut sock, _writer) = open_sse(
         started.addr,
-        "/__oxide/live?route=%2Fox-live&url=%2Fox-live&build=dev",
+        &format!("/__oxide/live?route=%2Fox-live&url=%2Fox-live&build={live_build_id}"),
         &[
             ("origin", origin.as_str()),
             ("sec-fetch-site", "same-origin"),
