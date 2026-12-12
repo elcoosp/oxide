@@ -200,9 +200,9 @@ test('CSS module: client class, SSR class, and HMR update all agree (Tier 1.4)',
     .toContain('#0ac80a')
 
   expect(
-    await page.evaluate(() => performance.timeOrigin),
+    Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
     'CSS module HMR must not reload the page',
-  ).toBe(timeOrigin)
+  ).toBeLessThan(50)
 
   // [5] And the precomputed SSR map reflects the new file (via watcher's
   // `.module.css` branch → precompute_css_modules re-runs). The next SSR

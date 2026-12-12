@@ -578,7 +578,7 @@ test.describe('HMR runtime (browser)', () => {
       })
 
       const timeOriginAfter = await page.evaluate(() => performance.timeOrigin)
-      expect(timeOriginAfter, 'HMR must not trigger a page reload').toBe(timeOriginBefore)
+      expect(Math.abs(timeOriginAfter - timeOriginBefore), 'HMR must not trigger a page reload').toBeLessThan(50)
     } finally {
       writeFileSync(targetFile, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -616,7 +616,7 @@ test.describe('HMR runtime (browser)', () => {
           timeout: 12_000,
         })
 
-        expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin)
+        expect(Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin)).toBeLessThan(50)
         expect(
           await page.evaluate(() => (window as unknown as { __hmrSession?: string }).__hmrSession),
         ).toBe(sessionMarker)
@@ -668,9 +668,9 @@ test.describe('HMR runtime (browser)', () => {
       await expect(counter).toHaveText('3')
       // 3. No page reload.
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'HMR must not reload when state is preserved',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(targetFile, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -698,9 +698,9 @@ test.describe('HMR runtime (browser)', () => {
       writeFileSync(targetFile, 'export default function HmrTarget() {\n  return <h1>BROKEN\n', 'utf8')
       await expect(page.locator('#ox-hmr-overlay')).toBeVisible({ timeout: 12_000 })
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'broken edit must show the overlay WITHOUT reloading',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
 
       // Fix → the update frame clears the overlay → in-place React Refresh.
       const fixed = original.replace(/HMR-TARGET-ORIGINAL/, fixedMarker)
@@ -710,9 +710,9 @@ test.describe('HMR runtime (browser)', () => {
       await expect(page.locator('#ox-hmr-overlay')).toHaveCount(0, { timeout: 15_000 })
       await expect(page.locator('h1[data-hmr-target]')).toHaveText(fixedMarker, { timeout: 12_000 })
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'fixing a broken edit must not reload either',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(targetFile, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -775,9 +775,9 @@ test.describe('HMR runtime (browser)', () => {
       await expect(page.locator('span[data-island-marker]')).toHaveText(marker, { timeout: 15_000 })
       await expect(btn).toContainText('5')
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'island HMR must not reload the page',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(ISLAND_PATH, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -825,9 +825,9 @@ test.describe('HMR runtime (browser)', () => {
 
       await expect(textEl).toHaveText(marker, { timeout: 15_000 })
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'loader HMR must not reload the page',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(LOADER_PATH, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -963,12 +963,12 @@ test.describe('HMR runtime (browser)', () => {
 
       // §2.2 assertion: no reload. A FullReload would reset timeOrigin.
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOriginBefore),
         'layout content edit must apply in place — §3.9 classify_event should route ' +
         'Modified(routes/layout.tsx) to AdapterHmr, not RestartSubsystems. ' +
         'If this fails because timeOrigin CHANGED, §3.9 regressed (event kind lost) ' +
         'or classify_event stopped treating Modified layout as Component.',
-      ).toBe(timeOriginBefore)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(targetFile, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))
@@ -1231,9 +1231,9 @@ test.describe('HMR runtime (browser)', () => {
 
       // No reload: the CSS update is an in-place textContent swap.
       expect(
-        await page.evaluate(() => performance.timeOrigin),
+        Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
         'CSS HMR must not reload the page',
-      ).toBe(timeOrigin)
+      ).toBeLessThan(50)
     } finally {
       writeFileSync(PAGE_CSS_PATH, original, 'utf8')
       await new Promise((r) => setTimeout(r, 1500))

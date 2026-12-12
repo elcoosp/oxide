@@ -156,9 +156,9 @@ test('HMR: plain .server.ts body edit does NOT reload (Tier 1.5)', async ({ page
 
   // The critical assertion.
   expect(
-    await page.evaluate(() => performance.timeOrigin),
+    Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
     '§1.5: a plain `.server.ts` body edit must NOT reload. ' +
     'The server already bumped the worker generation; the next call gets ' +
     'fresh code. But the page itself must stay put.',
-  ).toBe(timeOrigin)
+  ).toBeLessThan(50)
 })

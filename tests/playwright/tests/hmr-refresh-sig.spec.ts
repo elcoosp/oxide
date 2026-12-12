@@ -202,9 +202,9 @@ test('adding a hook forces remount, not stale in-place update (Tier 1.2)', async
 
     // No page reload — remount happens via React Refresh, not a refresh.
     expect(
-      await page.evaluate(() => performance.timeOrigin),
+      Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
       'remount must not reload the page',
-    ).toBe(timeOrigin)
+    ).toBeLessThan(50)
   } finally {
     writeFileSync(FIXTURE, PRISTINE, 'utf8')
   }

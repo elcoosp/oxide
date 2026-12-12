@@ -196,9 +196,9 @@ test('HMR: cold-start edit within 500ms of __oxideBoot applies without reload (T
     // Observable effect of the registration replay: in-place update.
     await expect(page.locator('h1[data-hmr-target]')).toHaveText(marker1, { timeout: 15_000 })
     expect(
-      await page.evaluate(() => performance.timeOrigin),
+      Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
       'cold-start edit must apply in place, not reload',
-    ).toBe(timeOrigin)
+    ).toBeLessThan(50)
 
     // Post-cold-start runtime health: after a replayed-then-edited
     // component, further edits must still work in place. A buffering bug
@@ -209,9 +209,9 @@ test('HMR: cold-start edit within 500ms of __oxideBoot applies without reload (T
     writeFileSync(HMR_FIXTURE, patched2, 'utf8')
     await expect(page.locator('h1[data-hmr-target]')).toHaveText(marker2, { timeout: 15_000 })
     expect(
-      await page.evaluate(() => performance.timeOrigin),
+      Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
       'follow-up edit after a cold-start update must also apply in place',
-    ).toBe(timeOrigin)
+    ).toBeLessThan(50)
   } finally {
     writeFileSync(HMR_FIXTURE, original, 'utf8')
     await new Promise((r) => setTimeout(r, 1500))

@@ -163,9 +163,9 @@ test('HMR: page survives server restart, reconnect applies subsequent edit (Tier
 
     // The page never reloaded — same timeOrigin throughout.
     expect(
-      await page.evaluate(() => performance.timeOrigin),
+      Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
       'the edit after reconnect must apply in place, not via a page reload',
-    ).toBe(timeOrigin)
+    ).toBeLessThan(50)
 
     // No uncaught error escaped to the page — that's the §3.10 guarantee.
     // Exclude ERR_CONNECTION_REFUSED: those are expected logs during the

@@ -150,9 +150,9 @@ test('worker sees import.meta.hot and receives a hot update on edit (Tier 3.5)',
 
     // [4] The page never reloaded — worker HMR is in-worker, main thread untouched.
     expect(
-      await page.evaluate(() => performance.timeOrigin),
+      Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
       'worker HMR must not reload the main page',
-    ).toBe(timeOrigin)
+    ).toBeLessThan(50)
 
     // No unexpected page errors (the worker may log benign errors during
     // the re-import; those surface as pageerror only if they escape).

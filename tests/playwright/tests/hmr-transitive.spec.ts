@@ -99,7 +99,7 @@ test('HMR: leaf util edit updates importer without reload (Tier 1.3)', async ({ 
   await expect(utilSpan).toHaveText(marker, { timeout: 20_000 })
   await expect(counter).toHaveText('1', { timeout: 5000 })
   expect(
-    await page.evaluate(() => performance.timeOrigin),
+    Math.abs((await page.evaluate(() => performance.timeOrigin)) - timeOrigin),
     '§1.3: leaf util edit must not reload the page',
-  ).toBe(timeOrigin)
+  ).toBeLessThan(50)
 })

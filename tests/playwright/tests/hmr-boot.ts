@@ -218,5 +218,8 @@ export async function expectInPlaceUpdate(
     .poll(async () => page.locator(selector).textContent(), { timeout: 15_000 })
     .toBe(expected)
   const timeOriginAfter = await page.evaluate(() => performance.timeOrigin)
-  expect(timeOriginAfter, 'HMR must not navigate (timeOrigin constant)').toBe(timeOriginBefore)
+  // Tolerance, not equality: WebKit reports a timeOrigin that jitters by
+  // ~1ms between reads on the same document. A real reload shifts it by
+  // orders of magnitude more, so <50ms still pins "no navigation".
+  expect(Math.abs(timeOriginAfter - timeOriginBefore), 'HMR must not navigate (timeOrigin constant)').toBeLessThan(50)
 }
