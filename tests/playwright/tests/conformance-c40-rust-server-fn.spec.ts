@@ -42,7 +42,24 @@ export default defineConfig({
   writeFixture('Cargo.toml',
     `[package]\nname = "c40-fixture"\nversion = "0.1.0"\nedition = "2021"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\npath = "src/routes/index/rust.server.rs"\n\n[dependencies]\noxide-rustfn = { path = "${join(repoRoot, 'crates', 'rustfn')}" }\n`,
   )
-  writeFixture('src/routes/index/page.tsx', 'export default () => null')
+  // The page imports the Rust fn through its generated client stub
+  // (`__oxide_call_fn(<id>, args)` POSTing to `/_oxide/fn/<id>` with the
+  // bare-args JSON body) — the §9.4 id is a per-build hash of file +
+  // export + build secret, never the plain fn name.
+  writeFixture('src/routes/index/page.tsx', `import { useState } from 'react'
+import { rust_hello } from './rust.server.rs'
+
+export default function Page() {
+  const [msg, setMsg] = useState('')
+  return (
+    <main>
+      <button data-rust-call="" onClick={async () => setMsg(await rust_hello('Ada'))}>
+        {msg || 'call'}
+      </button>
+    </main>
+  )
+}
+`)
   // A Rust server function: the host loads it as a cdylib and exports it over
   // `/_oxide/fn/<id>`. The ABI is bytes-in / bytes-out (§V2-F08).
   // The real macro contract (crates/macros): no attributes, one typed
@@ -51,7 +68,10 @@ export default defineConfig({
   writeFixture('src/routes/index/rust.server.rs',
     `use oxide_rustfn::ServerError;\n\n` +
       `#[oxide_rustfn::server_fn]\n` +
-      `pub fn rust_hello(who: String) -> Result<String, ServerError> { Ok(format!("hello from rust, {}", who)) }\n`,
+      `pub fn rust_hello(who: String) -> Result<String, ServerError> { Ok(format!("hello from rust, {}", who)) }\n\n` +
+      // The host loads the cdylib through its `oxide_fn_table` export —
+      // without the table macro the library refuses to register (RFN-003).
+      `oxide_rustfn::export_table!(rust_hello);\n`,
   )
     // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
   // smoke app's installed node_modules (the temp root has no ancestors
@@ -69,15 +89,8 @@ export default defineConfig({
 
 test.afterAll(() => { server?.kill('SIGTERM'); rmSync(proj, { recursive: true, force: true }) })
 
-test('a Rust server function is callable from the client', async ({ request }) => {
-  // The §9.4 route requires the oxide-fn content type (a form POST is
-  // never mistaken for a server-function call); the JSON args body is
-  // what the host converts across the ODF boundary.
-  const r = await request.post(`${base}/_oxide/fn/rust_hello`, {
-    headers: { 'content-type': 'application/oxide-fn' },
-    data: { args: ['Ada'] },
-  })
-  expect(r.status()).toBe(200)
-  const body = await r.json()
-  expect(JSON.stringify(body)).toContain('hello from rust')
+test('a Rust server function is callable from the client', async ({ page }) => {
+  await page.goto(base)
+  await page.locator('[data-rust-call]').click()
+  await expect(page.locator('[data-rust-call]')).toHaveText('hello from rust, Ada', { timeout: 10_000 })
 })

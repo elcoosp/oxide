@@ -613,9 +613,18 @@ pub fn generate_esm_boot_entry(
     // entry is the loader a real ESM dev page actually uses.)
     src.push_str("    window.__oxideRegisterAdapter(__adapter, async (chunk) => {\n");
     src.push_str("      const hmr = globalThis.__oxide_hmr__;\n");
+    // One-shot cache-bust (boot.ts `bustNextChunk`, set by the component-
+    // HMR replay): a transitive child edit leaves the page module itself
+    // out of the fresh map, so its plain import would re-bind the stale
+    // child instance — the busted URL re-executes the page, whose
+    // server-rewritten imports carry the child's current `?t=` version.
+    src.push_str("      const __fresh = hmr?.getFreshModule?.(chunk);\n");
+    src.push_str("      if (__fresh !== undefined) return __fresh;\n");
+    src.push_str("      const __st = window.__oxideBoot;\n");
     src.push_str(
-        "      return __modules[chunk] ?? hmr?.getFreshModule?.(chunk) ?? (await import(chunk));\n",
+        "      const __url = __st?.bustNextChunk === true ? ((__st.bustNextChunk = false), chunk + (chunk.includes('?') ? '&' : '?') + 't=' + Date.now()) : chunk;\n",
     );
+    src.push_str("      return __modules[chunk] ?? (await import(__url));\n");
     src.push_str("    });\n");
     src.push_str("    fetch('/@esm-manifest.json')\n");
     src.push_str("      .then(r => r.ok ? r.json() : undefined)\n");

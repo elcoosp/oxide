@@ -135,6 +135,22 @@ fn json_string(s: &str) -> Vec<u8> {
     format!("\"{s}\"").into_bytes()
 }
 
+/// The client stub posts the bare args ARRAY (`["Ada"]`); the host
+/// unwraps the single native input from it (a native fn takes one
+/// typed input or none — the array shape is the §9.4 wire's, shared
+/// with JS server fns whose worker op unpacks the same array).
+#[test]
+fn call_now_unwraps_the_stub_args_array() {
+    let host = SwappableHost::new();
+    host.swap(v1_lib(), &[echo_binding("id-echo")])
+        .expect("the first swap mounts");
+    let out = host
+        .call_now("id-echo", br#"["hello"]"#)
+        .expect("the array-wrapped input answers");
+    let reply: String = decode_odf(&out).expect("odf reply");
+    assert_eq!(reply, "v1:hello");
+}
+
 #[test]
 fn swap_repoints_existing_ids_and_serves_the_new_behavior() {
     let host = SwappableHost::new();

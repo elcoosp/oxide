@@ -36,6 +36,13 @@ import './hot.ts'
 interface BootState {
   adapter?: FrameworkAdapter
   loadChunk: (chunk: string) => Promise<unknown>
+  /** One-shot: the next chunk load cache-busts its URL (`?t=…`). Set by
+   *  the component-HMR replay (`__oxide_on_module_updated`) so a TRANSITIVE
+   *  edit (a child component changed, the page module did not) re-imports
+   *  the page module instead of the browser-cached instance whose import
+   *  binding still points at the stale child. Cleared by the loader that
+   *  consumes it. */
+  bustNextChunk?: boolean
   /** §V2-F01: the mixed registry when the entry hands one over — the
    *  boot scan dispatches each island through its own framework. */
   mixed?: MixedIslandRegistry
@@ -78,7 +85,13 @@ function ensureInstalled(w: BootWindow): void {
       if (fresh !== undefined) return fresh
       // §3.10: catch so an outage leaves a log, not a page-level rejection.
       try {
-        return await import(/* @vite-ignore */ chunk)
+        const sep = chunk.includes('?') ? '&' : '?'
+        const state = w.__oxideBoot
+        const url =
+          state?.bustNextChunk === true
+            ? ((state.bustNextChunk = false), `${chunk}${sep}t=${Date.now()}`)
+            : chunk
+        return await import(/* @vite-ignore */ url)
       } catch (e) {
         console.error?.('[oxide] chunk load failed; deferred', chunk, e)
         return undefined
@@ -346,6 +359,14 @@ export function bootWithRouter(
     ).__oxide_hmr__
     if (url && inPlace?.wasRefreshedInPlace?.(url) === true) return
     if (lastInput === undefined) return
+    // The replay re-renders through `componentFor` → `loadChunk(pageUrl)`.
+    // When the EDITED module is a transitive child (not the page itself),
+    // the fresh-module map has no entry for the page URL and a plain
+    // import returns the cached page instance bound to the stale child —
+    // bust the next chunk load so the page re-executes and its (server-
+    // rewritten, versioned) imports resolve the fresh child.
+    const bw = maybeWindow()
+    if (bw?.__oxideBoot) bw.__oxideBoot.bustNextChunk = true
     try {
       adapter.update(lastInput)
     } catch (e) {
@@ -367,7 +388,13 @@ export function bootWithRouter(
       const fresh = hmr?.getFreshModule?.(c)
       if (fresh !== undefined) return fresh
       try {
-        return await import(/* @vite-ignore */ c)
+        const sep = c.includes('?') ? '&' : '?'
+        const state = w.__oxideBoot
+        const url =
+          state?.bustNextChunk === true
+            ? ((state.bustNextChunk = false), `${c}${sep}t=${Date.now()}`)
+            : c
+        return await import(/* @vite-ignore */ url)
       } catch (e) {
         console.error?.('[oxide] chunk load failed (fallback); deferred', c, e)
         return undefined

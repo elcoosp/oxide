@@ -832,6 +832,14 @@ pub(crate) async fn run_resolved_call(
 /// Convert the §9.4 route's args JSON into the ODF bytes the boundary
 /// carries (the JSON → ODF hop the host owns, so the client stub and
 /// the C ABI both stay untouched).
+///
+/// The §9.4 wire body is the bare args ARRAY the client stub posts
+/// (`__oxide_call_fn(id, args)`), while a native fn's shim decodes ONE
+/// typed input — so a single-element array unwraps to its element and
+/// an empty array to Null. A non-array body (the host's own tests and
+/// direct callers pass the bare input value) and a multi-element array
+/// pass through untouched; the shim's decode then surfaces any
+/// mismatch as RFN-004.
 pub(crate) fn args_to_odf(args_json: &[u8]) -> Result<Vec<u8>, OxideError> {
     let json: serde_json::Value = serde_json::from_slice(args_json).map_err(|e| {
         err(
@@ -839,7 +847,19 @@ pub(crate) fn args_to_odf(args_json: &[u8]) -> Result<Vec<u8>, OxideError> {
             format!("the native fn args did not parse as JSON: {e}"),
         )
     })?;
-    let v = oxide_fw_odf::Value::from_json(&json);
+    let unwrapped;
+    let json = match &json {
+        serde_json::Value::Array(items) if items.len() == 1 => {
+            unwrapped = items[0].clone();
+            &unwrapped
+        }
+        serde_json::Value::Array(items) if items.is_empty() => {
+            unwrapped = serde_json::Value::Null;
+            &unwrapped
+        }
+        other => other,
+    };
+    let v = oxide_fw_odf::Value::from_json(json);
     oxide_fw_odf::encode(&v)
 }
 

@@ -118,6 +118,16 @@ test('HMR: plain .server.ts body edit does NOT reload (Tier 1.5)', async ({ page
     () => typeof (window as { __oxideBoot?: unknown }).__oxideBoot !== 'undefined',
     { timeout: 20_000 },
   )
+  // Wait for the HMR socket's connected frame BEFORE the edit: the
+  // server publishes no frame for a server-module swap (the v1
+  // server-module-swap frame retired — invalidate is server-side), so
+  // "a frame arrives" can only ever be the late connected frame racing
+  // the edit, which made this pin flake between poll-timeout and
+  // spurious-reload outcomes.
+  await expect.poll(() => frames.some((f) => f.includes('"connected"')), {
+    timeout: 10_000,
+    message: 'no connected frame before the edit',
+  }).toBe(true)
   await sleep(500)
 
   const timeOrigin = await page.evaluate(() => performance.timeOrigin)
@@ -135,14 +145,16 @@ test('HMR: plain .server.ts body edit does NOT reload (Tier 1.5)', async ({ page
     writeFileSync(FIXTURE, patched, 'utf8')
   }
 
-  // Wait for at least one WS message (the swap’s invalidation frame or similar).
-  await expect.poll(
-    () => frames.length,
-    { timeout: 10_000, intervals: [100, 200, 500] },
-  ).toBeGreaterThan(framesBefore)
+  // The swap is silent by design (no client frame): settle past the
+  // watcher debounce + invalidation, then assert the page stayed put
+  // and no reload frame ever arrived.
+  await sleep(3000)
+  expect(
+    frames.slice(framesBefore).some((f) => f.includes('full-reload') || f.includes('fullReload')),
+    `no reload frame may follow a server-only edit; got: ${frames.slice(framesBefore).join(' | ')}`,
+  ).toBe(false)
 
   // The critical assertion.
-  await sleep(1500)
   expect(
     await page.evaluate(() => performance.timeOrigin),
     '§1.5: a plain `.server.ts` body edit must NOT reload. ' +

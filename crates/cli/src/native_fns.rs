@@ -255,14 +255,29 @@ impl NativeFnSource for RegistryFnSource {
         id: &str,
         args_json: &[u8],
     ) -> Result<Vec<u8>, oxide_fw_server::DispatchError> {
-        self.registry
-            .call(id, args_json)
-            .await
-            .map_err(|e| oxide_fw_server::DispatchError {
+        let odf_bytes = self.registry.call(id, args_json).await.map_err(|e| {
+            oxide_fw_server::DispatchError {
                 status: e.status(),
                 code: e.envelope_code().into(),
                 message: e.message,
-            })
+            }
+        })?;
+        // The §9.4 dispatcher seam carries JSON (the JS pool returns the
+        // JSON-encoded value; the client stub parses `data` as JSON) —
+        // the native registry returns ODF bytes, so decode here. Without
+        // this hop the endpoint wrapped raw ODF as a lossy JSON string
+        // and stub callers received envelope bytes instead of the value.
+        let value =
+            oxide_fw_odf::decode(&odf_bytes).map_err(|e| oxide_fw_server::DispatchError {
+                status: 500,
+                code: "RFN-004".into(),
+                message: format!("native fn output did not decode as ODF: {e}"),
+            })?;
+        serde_json::to_vec(&value.to_json()).map_err(|e| oxide_fw_server::DispatchError {
+            status: 500,
+            code: "RFN-004".into(),
+            message: format!("native fn output did not serialize as JSON: {e}"),
+        })
     }
 }
 

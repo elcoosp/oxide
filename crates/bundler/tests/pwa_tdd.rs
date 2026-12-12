@@ -412,6 +412,10 @@ fn sw_source_pins_the_spec_fetch_contract() {
         src.contains("addAll(PRECACHE)"),
         "install precaches the plan"
     );
+    assert!(
+        src.contains("clients.claim()"),
+        "activate claims existing clients so the registering page is controlled without a reload"
+    );
 }
 
 #[test]

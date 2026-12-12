@@ -587,6 +587,46 @@ impl Recording {
         });
     }
 
+    /// Fold one streamed `defer()` settle (`{deferredSettle: {id,
+    /// value | error}}`, the worker's NDJSON line shape) into the most
+    /// recent loader call's output `deferred` map — the same map a
+    /// buffered `run` record carries, so replay sees one loader entry
+    /// per load with every settle resolved. A settle with no recorded
+    /// call (producer racing the initial record) is dropped; the
+    /// decorator records the initial output before forwarding settles.
+    pub fn record_loader_settle(&mut self, settle: &serde_json::Value) {
+        let Some(settled) = settle.get("deferredSettle") else {
+            return;
+        };
+        let Some(id) = settled
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let value = if let Some(error) = settled.get("error") {
+            serde_json::json!({ "__oxide_deferred_error": error })
+        } else {
+            settled
+                .get("value")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null)
+        };
+        let Some(call) = self.loaders.last_mut() else {
+            return;
+        };
+        let Some(out) = call.output.as_object_mut() else {
+            return;
+        };
+        let deferred = out
+            .entry("deferred")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(map) = deferred.as_object_mut() {
+            map.insert(id, value);
+        }
+    }
+
     /// Capture one outbound fetch op. Bodies are base64 under the 1 MB
     /// cap (the `truncated` markers say when); the response's secret
     /// headers are redacted like the request's.
@@ -772,6 +812,41 @@ impl LoaderRunner for RecordingLoaderRunner {
             rec.record_loader(&input, &output);
         }
         Ok(output)
+    }
+
+    /// Streaming delegation: without this override the decorator would
+    /// fall back to the trait's default `run_streaming` (buffered `run`
+    /// + an empty settle channel), silently downgrading every
+    /// `defer()` load to the await-all path whenever recording is armed
+    /// — which is always in `oxide start`. Delegate to the inner
+    /// runner's streaming entry, record the initial output, then
+    /// forward each settle while merging it into the recorded call's
+    /// `deferred` map (the shape a buffered `run` record carries), so
+    /// the record stays replay-faithful.
+    async fn run_streaming(
+        &self,
+        input: LoaderRunInput,
+    ) -> oxide_fw_server::Result<(
+        oxide_fw_server::LoaderOutput,
+        tokio::sync::mpsc::Receiver<serde_json::Value>,
+    )> {
+        let (output, mut settles) = self.inner.run_streaming(input.clone()).await?;
+        if let Ok(mut rec) = self.recording.lock() {
+            rec.record_loader(&input, &output);
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel::<serde_json::Value>(16);
+        let recording = std::sync::Arc::clone(&self.recording);
+        tokio::spawn(async move {
+            while let Some(settle) = settles.recv().await {
+                if let Ok(mut rec) = recording.lock() {
+                    rec.record_loader_settle(&settle);
+                }
+                if tx.send(settle).await.is_err() {
+                    return; // consumer gone — stop forwarding
+                }
+            }
+        });
+        Ok((output, rx))
     }
 }
 

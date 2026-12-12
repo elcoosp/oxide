@@ -304,6 +304,14 @@ function install(): void {
   // and refresh in place; only a FAILED load (react-refresh not installed —
   // the §2.12 path) or a throwing `performReactRefresh` reloads.
   let pendingRuntimeLoad: Promise<unknown> | undefined
+  // Assigned by the probe block below (ESM-dev only); used by
+  // `__oxide_refresh` to retry once when the first probe settled on the
+  // dev server's EMPTY STUB (the prebundle file did not exist yet at
+  // probe time — cold boot — so the import yielded `{}` with no
+  // performReactRefresh). Without the retry, that stub poisoned the
+  // whole session: every refresh fell into the reload fallback.
+  let startRuntimeProbe: ((bust: boolean) => Promise<unknown>) | undefined
+  let stubRetried = false
   if (hasWindow && typeof g.__oxide_refresh === 'undefined') {
     g.__oxide_refresh = (_mod: unknown): void => {
       const perform = (): void => {
@@ -317,8 +325,21 @@ function install(): void {
             return
           }
         }
-        // No runtime and nothing pending: react-refresh is not installed
-        // (the §2.12 documented fallback). A full reload applies the edit.
+        // Settled without a usable runtime. If the probe only saw the
+        // empty stub (cold-boot race), retry it once with a cache-busted
+        // URL — the prebundle file exists by now. A genuinely absent
+        // runtime (non-React project / §2.12) still reloads, just one
+        // probe later than before.
+        if (!stubRetried && startRuntimeProbe) {
+          stubRetried = true
+          pendingRuntimeLoad = startRuntimeProbe(true)
+          void pendingRuntimeLoad.then(perform).catch(() => {
+            if (typeof location !== 'undefined') location.reload()
+          })
+          return
+        }
+        // No runtime: react-refresh is not installed (the §2.12
+        // documented fallback). A full reload applies the edit.
         if (typeof location !== 'undefined') location.reload()
       }
       if (g.$RefreshRuntime$) {
@@ -327,8 +348,6 @@ function install(): void {
       }
       if (pendingRuntimeLoad) {
         void pendingRuntimeLoad.then(perform).catch(() => {
-          // The runtime import failed (not installed / prebundle gone):
-          // the reload fallback is the documented behaviour.
           if (typeof location !== 'undefined') location.reload()
         })
         return
@@ -511,13 +530,15 @@ function install(): void {
       // console, so the optional runtime must be fetched before it is
       // imported. The probe's response populates the HTTP cache, so the
       // import on the happy path costs no second round-trip.
-      pendingRuntimeLoad = fetch(runtimeUrl)
+      startRuntimeProbe = (bust: boolean): Promise<unknown> => {
+        const url = bust ? `${runtimeUrl}?t=${Date.now()}` : runtimeUrl
+        const probePromise = fetch(url)
         .then((probe) => {
           // Not prebundled (a non-React project): throw into the existing
           // `.catch` so `$RefreshRuntime$` stays unset and `__oxide_refresh`
           // keeps its full-reload fallback semantics.
           if (!probe.ok) throw new Error('react-refresh runtime not prebundled')
-          return import(/* @vite-ignore */ runtimeUrl) as Promise<{
+          return import(/* @vite-ignore */ url) as Promise<{
             default?: unknown
             performReactRefresh?: () => void
             injectIntoGlobalHook?: (w: unknown) => void
@@ -533,6 +554,12 @@ function install(): void {
             createSignatureFunctionForTransform?: () => unknown
           }
           const rt = (mod.default ?? mod) as RuntimeShape
+          // Empty-stub guard: the dev server answers `export default {}`
+          // while the prebundle file does not exist yet (cold-boot race).
+          // Leave `$RefreshRuntime$` unset so `__oxide_refresh` retries
+          // the probe (busted) instead of treating `{}` as the runtime
+          // and reloading on every edit for the rest of the session.
+          if (typeof rt.performReactRefresh !== 'function') return
           // `injectIntoGlobalHook` MUST run before any `register()` call,
           // so React's dispatcher hook is installed before Refresh begins
           // tracking components.
@@ -587,8 +614,14 @@ function install(): void {
           }
         })
         .catch(() => {
-          // Not installed — a full reload is the fallback, no user-visible error.
+          // Not installed (or the stub retry has not run yet) — a full
+          // reload is the fallback, no user-visible error. The retry
+          // decision lives in `__oxide_refresh`'s perform().
         })
+        pendingRuntimeLoad = probePromise
+        return probePromise
+      }
+      pendingRuntimeLoad = startRuntimeProbe(false)
     }
   }
 

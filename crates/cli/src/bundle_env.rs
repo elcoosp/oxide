@@ -20,7 +20,15 @@ pub(crate) fn framework_prebundle_extras(framework: &str) -> Vec<String> {
             "svelte".to_string(),
             "svelte/internal/client".to_string(),
             "svelte/internal/disclose-version".to_string(),
+            // Emitted by every svelte ≥5.59 compiled module (the
+            // `init-operations` side-effect import landed there); the
+            // flag subpaths are emitted under their compiler options.
+            // A bare specifier the map misses halts the browser graph.
+            "svelte/internal/init-operations".to_string(),
+            "svelte/internal/flags/async".to_string(),
             "svelte/internal/flags/legacy".to_string(),
+            "svelte/internal/flags/tracing".to_string(),
+            "svelte/internal/flags/custom-renderer".to_string(),
         ],
         "solid" => vec!["solid-js".to_string(), "@solidjs/web".to_string()],
         _ => Vec::new(),

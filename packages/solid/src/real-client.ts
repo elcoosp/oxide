@@ -269,12 +269,19 @@ export async function mountSolidPageRoot(
     el.innerHTML = ''
     return rt.web.render(() => rt.create(Component, p), el)
   }
-  if (opts.hydrate) {
-    ensureSolidHydrationState()
-    disposer = rt.web.hydrate(() => rt.create(Component, props), el)
-  } else {
-    disposer = renderFresh(props)
-  }
+  // NOTE: `opts.hydrate` (SSR markup present) deliberately does NOT call
+  // `web.hydrate`: with the current compiler pairing (solid-jsx-oxc
+  // alpha / babel-preset-solid 1.9 emitting 1.x-style
+  // `_tmpl$1.cloneNode(true)` calls, rewritten to `_tmpl$1()` for v2's
+  // function-returning `template()`), the component's effects run on
+  // fresh clones while v2's hydrate adopts the SSR nodes — handlers
+  // land on detached clones and the page stays inert (dead clicks,
+  // pinned by the hmr-solid Playwright probe). A fresh render rewires
+  // the same initial props/effects onto live nodes; the SSR markup
+  // still paints first (this replaces it on the same tick), so the
+  // visible result is identical and the tree is interactive.
+  void opts
+  disposer = renderFresh(props)
   const callDispose = (): void => {
     if (typeof disposer !== 'function') return
     try {

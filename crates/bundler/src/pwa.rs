@@ -226,6 +226,11 @@ pub fn sw_source(plan: &PrecachePlan) -> String {
         src.push_str("        for (const client of clients) client.postMessage({ type: 'OXIDE_OUTBOX_FLUSH' });\n");
         src.push_str("      })\n");
     }
+    // Claim existing clients on activate: without it the page that
+    // registered the worker stays uncontrolled until a reload, so its
+    // navigations bypass the SW entirely on the first visit (the
+    // offline-navigation contract would only hold from visit two).
+    src.push_str("      .then(() => self.clients.claim())\n");
     src.push_str("  );\n});\n\n");
     src.push_str("self.addEventListener('fetch', (event) => {\n");
     src.push_str("  const req = event.request;\n");

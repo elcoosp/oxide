@@ -379,6 +379,61 @@ async fn the_recording_runner_captures_the_load_graph() {
     );
 }
 
+/// The decorator must delegate `run_streaming`, not fall back to the
+/// buffered default: recording is armed on every `oxide start`
+/// request, and the default would silently downgrade each `defer()`
+/// load to await-all (the deferred Playwright pin caught exactly
+/// that). The initial output records immediately; settles forward to
+/// the consumer AND land in the recorded call's `deferred` map.
+#[tokio::test]
+async fn the_recording_runner_delegates_streaming() {
+    struct StreamingFake;
+    #[async_trait::async_trait]
+    impl LoaderRunner for StreamingFake {
+        fn name(&self) -> &'static str {
+            "fake-streaming"
+        }
+        async fn run(&self, _input: LoaderRunInput) -> oxide_fw_server::Result<LoaderOutput> {
+            panic!("the streaming path must not fall back to buffered run");
+        }
+        async fn run_streaming(
+            &self,
+            _input: LoaderRunInput,
+        ) -> oxide_fw_server::Result<(LoaderOutput, tokio::sync::mpsc::Receiver<serde_json::Value>)>
+        {
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            tokio::spawn(async move {
+                let _ = tx
+                    .send(serde_json::json!({"deferredSettle": {"id": "1", "value": {"label": "fast"}}}))
+                    .await;
+                let _ = tx
+                    .send(serde_json::json!({"deferredSettle": {"id": "2", "value": {"label": "slow"}}}))
+                    .await;
+            });
+            Ok((LoaderOutput::ok(serde_json::json!({"ran": true})), rx))
+        }
+    }
+
+    let rec = Arc::new(Mutex::new(Recording::new(Redactor::new(false), "GET", "/")));
+    let runner = RecordingLoaderRunner::new(Arc::new(StreamingFake), Arc::clone(&rec));
+    let input = LoaderRunInput::new("/page.ts", "routes/page", "/");
+    let (_out, mut settles) = runner.run_streaming(input).await.expect("streaming runs");
+    let first = settles.recv().await.expect("first settle forwards");
+    assert_eq!(first["deferredSettle"]["id"], "1");
+    let second = settles.recv().await.expect("second settle forwards");
+    assert_eq!(second["deferredSettle"]["id"], "2");
+    // The forwarder records before sending, so both settles have landed
+    // in the record by the time the consumer observed them.
+    let guard = rec.lock().expect("the recorder lock");
+    assert_eq!(guard.loaders().len(), 1, "one recorded loader call");
+    assert_eq!(
+        guard.loaders()[0].output["deferred"]["1"]["label"],
+        "fast",
+        "settle 1 folded into the recorded deferred map"
+    );
+    assert_eq!(guard.loaders()[0].output["deferred"]["2"]["label"], "slow");
+}
+
 /// The sampling roll is a pure function of the request id: the same request
 /// id rolls the same value (a re-decided record stays consistent), the value
 /// is in `[0, 1)`, and the ids spread across the range (a uniform roll, not

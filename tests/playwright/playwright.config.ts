@@ -27,7 +27,16 @@ export default defineConfig({
   // at 3 keeps the suite under ~15 processes and each spec gets a real
   // slice of CPU. Wall-clock cost is ~2× vs unbounded on a 10-core
   // machine; correctness is worth it.
-  workers: 3,
+  //
+  // CORRECTION (serial): workers=3 still corrupts cross-spec state — the
+  // HMR specs share ONE fixture tree (examples/smoke-app-react) and its
+  // `.oxide/` dir (prebundle writes, esm-boot generation, watcher
+  // cross-talk when two specs edit the same fixture file, e.g.
+  // hmr-target.tsx in cold-start + reconnect + hmr.spec). Under parallel
+  // workers those races deterministically fail the cold-start /
+  // reconnect / WS-connect pins (each passes serially). The suite is
+  // serial until specs copy the fixture per file.
+  workers: 1,
   reporter: [['list']],
   timeout: 15_000,
   use: {

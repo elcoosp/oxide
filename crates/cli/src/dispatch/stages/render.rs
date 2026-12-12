@@ -40,6 +40,7 @@ pub(crate) async fn stage_render(
         .take()
         .expect("the stage order sets loader_headers");
     let deferred_values = &cx.deferred_values;
+    let route_is_live = cx.is_live;
     let error_route_id = &cx.error_route_id;
     // V2-A05 step 4: the locale rides the pipeline-owned slot.
     let resolved_locale = &cx.locals.locale;
@@ -272,11 +273,19 @@ pub(crate) async fn stage_render(
                     // keeps the legacy three-field shape.
                     match boot_build_id.clone() {
                         Some(id) if !id.is_empty() => {
-                            oxide_fw_render::hydration_bootstrap_with_build(
+                            // F05: a live-opted-in route (`live: true` in
+                            // page.server.ts config) additionally advertises
+                            // `live:true` so the client router opens the
+                            // `/__oxide/live` EventSource after hydration —
+                            // without it the live hub has no subscriber and
+                            // revalidate pushes never reach the tab. The
+                            // non-live spelling stays byte-identical.
+                            oxide_fw_render::hydration_bootstrap_with_live(
                                 &odf_b64,
                                 &route_for_odf,
                                 &nonce,
                                 &id,
+                                route_is_live,
                             )
                         }
                         _ => oxide_fw_render::hydration_bootstrap(&odf_b64, &route_for_odf, &nonce),

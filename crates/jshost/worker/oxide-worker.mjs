@@ -610,6 +610,63 @@ function loadModule(name) {
 // boundary), the client mode (SSR modules have no client runtime), and the
 // module not already carrying an `import.meta.hot` boundary (the
 // inject_hmr_boundary no-op convention — one definition site).
+// Solid 2.x compat: `@solidjs/web` 2.0's `template(html)` returns a
+// cloner FUNCTION (`(bypassGuard) => node.cloneNode(true)`), while both
+// shipped compilers (solid-jsx-oxc 0.1.0-alpha.1 and babel-preset-solid
+// 1.9.x) still emit the 1.x call shape `_tmpl$1.cloneNode(true)` —
+// calling `.cloneNode` on a function throws at first render. When the
+// project's @solidjs/web is v2, rewrite the clone calls on
+// template-assigned vars to invocations. SSR output carries no
+// template() calls, so the rewrite is a no-op there.
+function solidWebMajor(projectRoot) {
+  // `@solidjs/web/package.json` is not an exported subpath, so read the
+  // manifest off disk: the project's node_modules entry (a symlink into
+  // the pnpm store) or the worker-resolved copy.
+  const candidates = [];
+  if (projectRoot) {
+    candidates.push(pathMod.join(projectRoot, "node_modules", "@solidjs", "web", "package.json"));
+  }
+  for (const c of candidates) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(c, "utf8"));
+      const v = parseInt(pkg?.version, 10);
+      if (Number.isFinite(v)) return v;
+    } catch { /* try next */ }
+  }
+  // Last resort: resolve the entry path and walk up to the manifest.
+  try {
+    const req = createRequire(pathMod.join(projectRoot ?? process.cwd(), "package.json"));
+    let dir = pathMod.dirname(req.resolve("@solidjs/web"));
+    for (let i = 0; i < 8; i++) {
+      const manifest = pathMod.join(dir, "package.json");
+      if (fs.existsSync(manifest)) {
+        const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
+        if (pkg?.name === "@solidjs/web") {
+          const v = parseInt(pkg.version, 10);
+          return Number.isFinite(v) ? v : null;
+        }
+      }
+      const parent = pathMod.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch { /* unknown */ }
+  return null;
+}
+
+function solidV2TemplateCompat(js, projectRoot) {
+  const major = solidWebMajor(projectRoot);
+  if (major === null || major < 2) return js;
+  const vars = new Set();
+  for (const m of js.matchAll(/(_tmpl\$\d+)\s*=\s*template\(/g)) vars.add(m[1]);
+  if (vars.size === 0) return js;
+  let out = js;
+  for (const v of vars) {
+    out = out.split(`${v}.cloneNode(true)`).join(`${v}()`);
+  }
+  return out;
+}
+
 function solidHmrBoundary(js, ssr, hmr) {
   if (hmr !== true || ssr === true) return js;
   if (js.includes("import.meta.hot")) return js;
@@ -631,11 +688,13 @@ async function dispatchSolidCompile(id, input) {
     callErr(id, "JSH-SOLID", "solid-compile requires {source, filename}");
     return;
   }
-  // Platform fallback first: `solid-jsx-oxc` ships per-platform NAPI
-  // binaries (no linux-x64 upstream), so when the native binding is absent
-  // — or PRESENT but unusable (its JS shim loads, then throws at transform
-  // time: "Native module not loaded") — the compile must still succeed via
-  // babel-preset-solid, a pure-JS dependency of every Solid project. The
+  // Babel first, native second: `solid-jsx-oxc@0.1.0-alpha.1` (the only
+  // published version) emits broken DOM output for ordinary components —
+  // `<HmrTarget />` becomes a literal unknown element and `{props.data.x}`
+  // expressions vanish (verified against the fixture page) — while
+  // babel-preset-solid's output is correct. The native binding also ships
+  // per-platform NAPI binaries (no linux-x64 upstream), so when babel is
+  // unavailable the compile must still succeed via the native path. The
   // PROJECT root is preferred so an app-level install resolves (the
   // worker's own resolution only covers a workspace-root install). `root`
   // is passed by the ESM dev server's pool-compile call; the `filename`
@@ -653,13 +712,7 @@ async function dispatchSolidCompile(id, input) {
         : null);
     const fallback = loadSolidBabel(fallbackRoot);
     if (!fallback || !ts) {
-      callErr(
-        id,
-        "JSH-SOLID",
-        "solid-compile requires the native `solid-jsx-oxc` binding for " +
-          `${process.platform}-${process.arch}, or babel-preset-solid + @babel/core in the project`,
-      );
-      return;
+      return false; // unavailable — the native path (or its error) owns it
     }
     let js;
     try {
@@ -682,15 +735,23 @@ async function dispatchSolidCompile(id, input) {
       });
     } catch (e) {
       callErr(id, "JSH-SOLID", `solid babel fallback: ${e?.message ?? e}`);
-      return;
+      return true;
     }
-    callOk(id, { js: solidHmrBoundary(js, ssr, input.payload?.hmr) });
+    callOk(id, { js: solidV2TemplateCompat(solidHmrBoundary(js, ssr, input.payload?.hmr), projectRoot) });
+    return true;
   };
+
+  if (babelFallback()) return;
 
   const nativeUsable =
     solidJsxOxc && typeof solidJsxOxc.transform === "function";
   if (!nativeUsable) {
-    babelFallback();
+    callErr(
+      id,
+      "JSH-SOLID",
+      "solid-compile requires babel-preset-solid + @babel/core in the project, or the native `solid-jsx-oxc` binding for " +
+        `${process.platform}-${process.arch}`,
+    );
     return;
   }
   // `solid-jsx-oxc` compiles `<main>…</main>` JSX into `ssr`-template
@@ -716,9 +777,14 @@ async function dispatchSolidCompile(id, input) {
   } catch (e) {
     const msg = String(e?.message ?? e);
     if (/native module|\.node|platform/i.test(msg)) {
-      // A requireable binding without a loadable platform binary — the
-      // babel fallback owns the compile (see comment above).
-      babelFallback();
+      // A requireable binding without a loadable platform binary, and
+      // babel was already unavailable above.
+      callErr(
+        id,
+        "JSH-SOLID",
+        "solid-compile requires babel-preset-solid + @babel/core in the project, or the native `solid-jsx-oxc` binding for " +
+          `${process.platform}-${process.arch}`,
+      );
       return;
     }
     callErr(id, "JSH-SOLID", `solid transform: ${msg}`);
@@ -749,7 +815,7 @@ async function dispatchSolidCompile(id, input) {
       return;
     }
   }
-  callOk(id, { js: solidHmrBoundary(js, ssr, input.payload?.hmr) });
+  callOk(id, { js: solidV2TemplateCompat(solidHmrBoundary(js, ssr, input.payload?.hmr), projectRoot) });
 }
 
 async function dispatchVueCompile(id, input) {
@@ -810,8 +876,28 @@ async function dispatchVueCompile(id, input) {
   // exactly like the Solid boundary above: the dev `hmr` flag, the client
   // mode, and the no-double-boundary convention.
   if (input.payload?.hmr === true && generate !== "ssr" && !js.includes("import.meta.hot")) {
+    // compiler-sfc 3.6 emits no `__hmrId` (the vite plugin stamps it),
+    // and runtime-core only registers instances whose type carries one
+    // — without the stamp `reload()` finds no record and no-ops. Bind
+    // the default export, stamp it, and create the record, mirroring
+    // plugin-vue. Guarded to the single line-start `export default`
+    // compileScript emits; any other shape keeps the accept-only tail.
+    const exportMatches = [...js.matchAll(/^export\s+default\b/gm)];
+    const bound = exportMatches.length === 1;
+    if (bound) {
+      js = js.replace(/^export\s+default\b/m, "const __oxide_sfc__ =");
+    }
     js +=
-      "\nimport { __VUE_HMR_RUNTIME__ as __oxide_vhr } from 'vue'\n" +
+      // No module import for the runtime: vue 3.6 sets
+      // `globalThis.__VUE_HMR_RUNTIME__` from its runtime-core dev init
+      // and exports no such binding — an import fails at link time and
+      // the component never hydrates.
+      "\nconst __oxide_vhr = globalThis.__VUE_HMR_RUNTIME__;\n" +
+      (bound
+        ? `export default __oxide_sfc__;\n` +
+          `__oxide_sfc__.__hmrId = ${JSON.stringify(shortId)};\n` +
+          `__oxide_vhr?.createRecord?.(${JSON.stringify(shortId)}, __oxide_sfc__);\n`
+        : "") +
       "if (import.meta.hot) {\n" +
       "  import.meta.hot.accept((mod) => {\n" +
       "    const __oxide_comp = mod && (mod.default ?? mod)\n" +

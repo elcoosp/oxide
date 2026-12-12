@@ -43,11 +43,17 @@ export default defineConfig({
   // suites don't read the records dir; the e2e pin cleans it before and
   // after its own run.
   record: 'all',
+  // §V2-F14: the SW emission gate is `offline.enabled` + `sw.enabled`
+  // (default true) — the webmanifest block alone no longer arms it.
+  // The Playwright `sw.spec.ts` suite asserts registration, the
+  // precache contents, and an offline navigation served from cache, so
+  // this fixture opts in (mirroring the `og`/`brownout` opt-ins above);
+  // without it `dist/sw.js` is never emitted and the SW never registers.
+  // `precache: 'all'` so the install precache carries the hashed client
+  // assets alongside the shells (the `sw.spec.ts` precache pin).
+  offline: { enabled: true, precache: 'all' },
   // §16.3 / §16 / K3: a web app manifest makes `oxide build` emit
-  // `manifest.webmanifest` and a service worker, and the boot entry then
-  // registers it. The Playwright `sw.spec.ts` suite is what asserts the
-  // precache contains the offline fallback and that an offline navigation
-  // serves it — the browser-level test the SW work was missing.
+  // `manifest.webmanifest`.
   manifest: {
     name: 'Oxide Smoke',
     shortName: 'Smoke',
