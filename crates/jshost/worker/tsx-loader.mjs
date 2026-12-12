@@ -92,9 +92,18 @@ function isDevComponentUrl(url) {
   if (url.includes('?v=')) return false
   if (!/\.(tsx|jsx|vue|svelte)(\?|$)/.test(url)) return false
   if (!OXIDE_ROOT) return false
-  // Must be under <root>/src/
-  const srcPrefix = 'file://' + OXIDE_ROOT.replace(/\/+$/, '') + '/src/'
-  return url.startsWith(srcPrefix)
+  // Must be under <root>/src/. Compare path-to-path (both normalized to
+  // forward slashes): string-concatenating a `file://` prefix breaks on
+  // Windows, where OXIDE_ROOT is `D:\...` while the URL is
+  // `file:///D:/...` (three slashes) with `%20`-style escaping.
+  const root = OXIDE_ROOT.replace(/\\/g, '/').replace(/\/+$/, '')
+  let path = ''
+  try {
+    path = fileURLToPath(url).replace(/\\/g, '/')
+  } catch {
+    return false
+  }
+  return path.startsWith(root + '/src/')
 }
 
 // Extensionless relative imports (bundler-style) — the dev render bug.
@@ -453,7 +462,12 @@ export async function load(url, context, nextLoad) {
       // relative path — ENOENT. fileURLToPath gives `/Users/...` and
       // everything downstream is a normal filesystem operation.
       try {
-        const fullPath = fileURLToPath(bareUrl)
+        // Normalize separators: on Windows fileURLToPath returns
+        // backslashes, and the `/src/` split below (and the `__`
+        // encoding the precompute writes) are POSIX-spelled. Without
+        // this the lookup never matched and SSR always saw the empty
+        // class map. `path.join` accepts forward slashes on Windows.
+        const fullPath = fileURLToPath(bareUrl).replace(/\\/g, '/')
         const srcIdx = fullPath.lastIndexOf('/src/')
         if (srcIdx >= 0) {
           const rootDir = fullPath.slice(0, srcIdx)
@@ -486,8 +500,9 @@ export async function load(url, context, nextLoad) {
   // Restricted to `<root>/src/` so a plugin never transforms framework
   // internals or node_modules.
   if (OXIDE_DEV && OXIDE_ROOT) {
-    const srcPrefix = OXIDE_ROOT.replace(/\/+$/, '') + '/src/'
-    if (path.startsWith(srcPrefix)) {
+    // Separator-normalized compare (Windows paths are `\`-spelled).
+    const srcPrefix = OXIDE_ROOT.replace(/\\/g, '/').replace(/\/+$/, '') + '/src/'
+    if (path.replace(/\\/g, '/').startsWith(srcPrefix)) {
       source = await runPluginTransforms(source, path)
     }
   }
@@ -507,8 +522,8 @@ export async function load(url, context, nextLoad) {
   // source, or a module with no stampable element returns null and the
   // source is served as-is (the no-vouch direction).
   if (OXIDE_DEV && OXIDE_ROOT) {
-    const srcPrefix = OXIDE_ROOT.replace(/\/+$/, '') + '/src/'
-    if (path.startsWith(srcPrefix) && !path.includes('.server.')) {
+    const srcPrefix = OXIDE_ROOT.replace(/\\/g, '/').replace(/\/+$/, '') + '/src/'
+    if (path.replace(/\\/g, '/').startsWith(srcPrefix) && !path.includes('.server.')) {
       const rel = 'src/' + path.slice(srcPrefix.length)
       const lang = isTsx
         ? (bareUrl.endsWith('.tsx') ? 'tsx' : 'jsx')
