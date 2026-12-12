@@ -662,12 +662,16 @@ mod f06 {
         let s = sub("routes/a", &["t"], None);
         let runner = LiveRunner::new(rx, Duration::from_millis(5), 20, rerun);
         let handle = tokio::spawn(runner.run());
+        // Spacing is 250 ms (not the 60 ms rate floor): on a loaded
+        // Windows CI runner the 50 ms rate interval alone coalesces
+        // sends that arrive late into one debounce batch, collapsing
+        // three reruns the test needs to observe separately.
         tx.send(Arc::clone(&s)).await.expect("send");
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         tx.send(Arc::clone(&s)).await.expect("send");
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         tx.send(Arc::clone(&s)).await.expect("send");
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         drop(tx);
         handle.await.expect("runner ends");
         // The channel holds what the CLIENT receives: the first rerun ships

@@ -35,7 +35,7 @@ fail() { echo "deploy acceptance FAILED: $1" >&2; exit 1; }
 mkdir -p "$PROJ/src/routes/index" "$PROJ/public"
 cat > "$PROJ/oxide.config.json" <<'JSON'
 {
-  "adapter": "react"
+  "framework": { "adapter": "react" }
 }
 JSON
 cat > "$PROJ/src/routes/index/page.tsx" <<'TS'

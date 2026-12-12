@@ -46,7 +46,7 @@ fail() { echo "image acceptance FAILED: $1" >&2; exit 1; }
 mkdir -p "$PROJ/src/routes/index" "$PROJ/public"
 cat > "$PROJ/oxide.config.json" <<'JSON'
 {
-  "adapter": "react",
+  "framework": { "adapter": "react" },
   "images": { "maxConcurrency": 64 }
 }
 JSON

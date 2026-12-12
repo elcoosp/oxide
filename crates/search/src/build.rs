@@ -108,10 +108,56 @@ impl TantivyIndex {
                 format!("search index dir {}: {e}", dir.display()),
             )
         })?;
-        let index = Index::create_in_dir(dir, schema)
-            .map_err(|e| err("SRC-102", format!("search index open for build: {e}")))?;
-        Self::finish_build(index, fields, opts, docs, Some(dir))
+        // Windows retry: a live reader's reloader tick can hold the meta
+        // lock (or recreate `meta.json`) between the caller's wipe and
+        // this create/commit, failing with AccessDenied or
+        // IndexAlreadyExists. Re-wipe and retry a bounded number of
+        // times — each attempt is a fresh create, so no partial index is
+        // ever committed onto. Other errors surface immediately.
+        let mut last_err: Option<OxideError> = None;
+        for attempt in 0..50 {
+            let index = match Index::create_in_dir(dir, schema.clone()) {
+                Ok(index) => index,
+                Err(e) => {
+                    let mapped = err("SRC-102", format!("search index open for build: {e}"));
+                    if !is_transient_build_error(&mapped) || attempt == 49 {
+                        return Err(mapped);
+                    }
+                    last_err = Some(mapped);
+                    wipe_dir_for_rebuild(dir)
+                        .map_err(|e| err("SRC-102", format!("search index wipe retry: {e}")))?;
+                    std::thread::sleep(WIPE_RETRY_PARK * 2);
+                    continue;
+                }
+            };
+            match Self::finish_build(index, fields, opts, docs, Some(dir)) {
+                Ok(built) => return Ok(built),
+                Err(e) => {
+                    if !is_transient_build_error(&e) || attempt == 49 {
+                        return Err(e);
+                    }
+                    last_err = Some(e);
+                    wipe_dir_for_rebuild(dir)
+                        .map_err(|e| err("SRC-102", format!("search index wipe retry: {e}")))?;
+                    std::thread::sleep(WIPE_RETRY_PARK * 2);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| err("SRC-102", "search index build never ran")))
     }
+}
+
+/// Whether a build error is the transient Windows kind — a live
+/// reader's reloader tick holding the meta lock / recreating `meta.json`
+/// between wipe and create (`AccessDenied`) or a meta that reappeared
+/// (`IndexAlreadyExists`). Both clear on a re-wipe + retry; anything else
+/// (validation, corrupt docs) is terminal.
+fn is_transient_build_error(e: &OxideError) -> bool {
+    let msg = e.0.message.to_ascii_lowercase();
+    msg.contains("access is denied")
+        || msg.contains("os error 5")
+        || msg.contains("already exists")
+        || msg.contains("permission denied")
 }
 
 /// How many times the stale-directory removal retries when the removal

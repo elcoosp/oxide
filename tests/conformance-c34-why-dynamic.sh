@@ -26,7 +26,7 @@ trap cleanup EXIT
 # --- the fixture: a dynamic route -------------------------------------------
 mkdir -p "$PROJ/src/routes/dyn"
 cat > "$PROJ/oxide.config.json" <<'JSON'
-{ "adapter": "react" }
+{ "framework": { "adapter": "react" } }
 JSON
 cat > "$PROJ/src/routes/dyn/page.tsx" <<'TS'
 export default () => null;
