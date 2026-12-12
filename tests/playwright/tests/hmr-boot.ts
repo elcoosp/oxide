@@ -177,6 +177,18 @@ export function captureErrors(page: Page): string[] {
     if (m.type() === 'error') errors.push(m.text())
   })
   page.on('pageerror', (e) => errors.push(e.message))
+  // The console line for a failed module load is only "Failed to load
+  // resource: 500" — the dev server's actual diagnostic (JSH-VUE / loader
+  // error) is in the response BODY. Capture it so a CI failure names the
+  // cause instead of costing another 45-minute round-trip to guess.
+  page.on('response', (r) => {
+    if (r.status() < 500) return
+    const url = r.url()
+    void r
+      .text()
+      .then((b) => errors.push(`${r.status()} ${url}: ${b.slice(0, 300)}`))
+      .catch(() => errors.push(`${r.status()} ${url}`))
+  })
   return errors
 }
 

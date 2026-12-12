@@ -10,7 +10,6 @@ import { test, expect } from '@playwright/test'
 import { spawn, execSync, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, symlinkSync} from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
@@ -19,7 +18,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
 const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 const base = 'http://127.0.0.1:3213'
-const proj = mkdtempSync(join(tmpdir(), 'oxide-c27-'))
+const proj = mkdtempSync(join(repoRoot, 'examples', 'smoke-app-react', '.e2e-oxide-c27--'))
 function writeFixture(rel: string, content: string) {
   mkdirSync(join(proj, dirname(rel)), { recursive: true })
   writeFileSync(join(proj, rel), content)
@@ -59,7 +58,6 @@ export default defineConfig({
     // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
   // smoke app's installed node_modules (the temp root has no ancestors
   // with the packages, so SSR imports would fall back to the shell).
-  symlinkSync(join(repoRoot, 'examples/smoke-app-react', 'node_modules'), join(proj, 'node_modules'), 'junction')
   execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3213'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
   const deadline = Date.now() + 30_000
