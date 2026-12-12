@@ -28,7 +28,7 @@ import { test, expect, type Page } from '@playwright/test'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 export const repoRoot = join(__dirname, '..', '..', '..')
-export const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+export const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 
 export interface HmrFixtureSpec {
   /** Project-relative path of the editable file. */

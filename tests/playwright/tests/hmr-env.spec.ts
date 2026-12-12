@@ -23,7 +23,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
 const smokeRoot = join(repoRoot, 'examples', 'smoke-app-react')
-const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 const PORT = 3114
 const ENV_FILE = join(smokeRoot, '.env')
 

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
-const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 const base = 'http://127.0.0.1:3220'
 const proj = mkdtempSync(join(tmpdir(), 'oxide-c40-'))
 function writeFixture(rel: string, content: string) {

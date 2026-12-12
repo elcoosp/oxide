@@ -11984,11 +11984,41 @@ async fn dev_dispatch_aborts_on_mid_flight_file_change() {
         hub_bump.bump_stale_generation();
     });
 
+    // GET form: the abort re-dispatches fresh against the new generation
+    // (a browser navigation cannot retry a 503 — see the guard's retry
+    // contract), so the caller sees the fresh 200, never the stale body
+    // from the aborted attempt and never a 503.
     let resp = wrapped(test_request("GET", "/stale-probe")).await;
     assert_eq!(
         resp.status,
+        200,
+        "a stale-aborted GET re-dispatches fresh, got {}: {}",
+        resp.status,
+        String::from_utf8_lossy(&resp.body)
+    );
+
+    // POST form: not retryable (re-dispatch could replay a side effect),
+    // so the §5.6 503 contract stands — retry-after + stale-generation
+    // headers, and the body must NOT carry the stale render.
+    let hub2 = Arc::new(oxide_fw_dev::HmrHub::new());
+    let slow2: Arc<dyn Fn(oxide_fw_server::OxideRequest) -> BoxedResponse + Send + Sync> =
+        Arc::new(|_req: oxide_fw_server::OxideRequest| {
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                oxide_fw_server::OxideResponse::html(200, "rendered with pre-change source")
+            })
+        });
+    let wrapped_post = crate::wrap_dispatch_with_stale_guard(slow2, Arc::clone(&hub2));
+    let hub_bump2 = Arc::clone(&hub2);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        hub_bump2.bump_stale_generation();
+    });
+    let resp = wrapped_post(test_request("POST", "/stale-probe")).await;
+    assert_eq!(
+        resp.status,
         503,
-        "a mid-flight file change must produce 503, got {}: {}",
+        "a mid-flight file change must produce 503 for POST, got {}: {}",
         resp.status,
         String::from_utf8_lossy(&resp.body)
     );

@@ -28,7 +28,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
 const reactRoot = join(repoRoot, 'examples', 'smoke-app-react')
 const solidRoot = join(repoRoot, 'examples', 'smoke-app-solid')
-const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 const REACT_PORT = 3116
 const SOLID_PORT = 3117
 

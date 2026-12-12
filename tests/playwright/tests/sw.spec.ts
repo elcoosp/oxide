@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
 const smokeRoot = join(repoRoot, 'examples', 'smoke-app-react')
-const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 
 let server: ChildProcess | undefined
 
@@ -46,7 +46,11 @@ test.afterAll(() => {
   server?.kill('SIGTERM')
 })
 
-test('the service worker registers and its precache carries the shell', async ({ page }) => {
+test('the service worker registers and its precache carries the shell', async ({ page }, testInfo) => {
+  // Playwright's WebKit build has no service-worker support:
+  // `navigator.serviceWorker.ready` never resolves there (the
+  // registration the boot entry makes is a no-op in that engine).
+  test.skip(testInfo.project.name === 'webkit', 'service workers unsupported in Playwright WebKit')
   await page.goto('http://127.0.0.1:3107/')
 
   // The boot entry appends `/pwa-register.js`; wait for the registration to
@@ -73,7 +77,8 @@ test('the service worker registers and its precache carries the shell', async ({
   expect(cached.some((p) => p.startsWith('/client/'))).toBe(true)
 })
 
-test('an offline navigation is served from the precached fallback', async ({ page, context }) => {
+test('an offline navigation is served from the precached fallback', async ({ page, context }, testInfo) => {
+  test.skip(testInfo.project.name === 'webkit', 'service workers unsupported in Playwright WebKit')
   await page.goto('http://127.0.0.1:3107/')
   // Wait for the SW to control this page — a registration that is not yet
   // controlling cannot intercept the offline navigation.

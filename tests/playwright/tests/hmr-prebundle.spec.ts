@@ -26,7 +26,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(__dirname, '..', '..', '..')
 const smokeRoot = join(repoRoot, 'examples', 'smoke-app-react')
-const oxideBin = join(repoRoot, 'target', 'debug', 'oxide')
+const oxideBin = join(repoRoot, 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
 const PORT = 3113
 const PREBUNDLE_JS = join(smokeRoot, '.oxide', 'esm-prebundle', 'react.js')
 const FAKE_PKG_DIR = join(smokeRoot, 'node_modules', '.oxide-test-prebundle-diag')
