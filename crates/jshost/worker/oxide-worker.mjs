@@ -22,6 +22,18 @@ import { loadSolidBabel, solidBabelTransform } from "./solid-babel.mjs";
 import * as fs from "node:fs";
 import * as pathMod from "node:path";
 
+// Windows canonicalize() yields verbatim paths (`\\?\D:\...`); pathToFileURL
+// does not understand the prefix and produces an invalid URL (import then
+// fails with "Invalid URL"). Strip it before every file-URL conversion.
+function plainWindowsPath(p) {
+  return String(p)
+    .replace(/^\\\\\?\\UNC\\/, "\\\\")
+    .replace(/^\\\\\?\\/, "");
+}
+function fileUrlHref(p) {
+  return pathToFileURL(plainWindowsPath(p)).href;
+}
+
 
 // Compiled modules are written to <projectRoot>/.oxide/transform/. Reasons
 // for that specific location rather than os.tmpdir() or next-to-source:
@@ -1010,7 +1022,7 @@ async function dispatchPluginLoad(id, input) {
     return;
   }
   try {
-    const url = pathToFileURL(path).href;
+    const url = fileUrlHref(path);
     const mod = await import(versioned(url));
     const plugin = mod.default ?? mod;
     const hooks = Object.keys(plugin).filter((k) => typeof plugin[k] === "function");
@@ -1096,7 +1108,7 @@ function loadFrameworkConfig(path) {
     for (const k of frameworkConfigCache.keys()) {
       if (k.startsWith(`${path}:`)) frameworkConfigCache.delete(k);
     }
-    frameworkConfigCache.set(key, import(versioned(pathToFileURL(path).href)));
+    frameworkConfigCache.set(key, import(versioned(fileUrlHref(path))));
   }
   return frameworkConfigCache.get(key);
 }
@@ -1154,7 +1166,7 @@ async function loadComponentManifest(entryPath) {
   const key = `manifest:${entryPath}:gen${moduleGeneration}`;
   if (!componentEntryCache.has(key)) {
     componentEntryCache.set(key, (async () => {
-      const mod = await import(versioned(pathToFileURL(entryPath).href));
+      const mod = await import(versioned(fileUrlHref(entryPath)));
       const routes = mod?.routes ?? {};
       const normalized = {};
       for (const [id, v] of Object.entries(routes)) {
@@ -1298,7 +1310,7 @@ async function dispatchFrameworkRender(id, input) {
         const src = components.sources[rid];
         if (typeof src !== "string" || src.length === 0) continue;
         try {
-          routes[rid] = await import(versioned(pathToFileURL(src).href));
+          routes[rid] = await import(versioned(fileUrlHref(src)));
         } catch (e) {
           callErr(
             id,
@@ -1420,7 +1432,7 @@ async function compileServerModule(entryPath) {
   const crypto = await import("node:crypto");
 
   if (typeof globalThis.__oxide_op_request !== "function") {
-    return { url: pathToFileURL(entryPath).href, isTemp: false };
+    return { url: fileUrlHref(entryPath), isTemp: false };
   }
 
   // B-13 fast path: reuse the previous graph's temp files when every
@@ -1486,7 +1498,7 @@ async function compileServerModule(entryPath) {
         .slice(0, 16);
       const tDir = await transformDir(path);
       const cssTmp = pathMod.join(tDir, `css-${cssHash}.mjs`);
-      tempOf.set(path, { tmpPath: cssTmp, tmpUrl: pathToFileURL(cssTmp).href, content: 'export default "";', hash: "css" });
+      tempOf.set(path, { tmpPath: cssTmp, tmpUrl: fileUrlHref(cssTmp), content: 'export default "";', hash: "css" });
       continue;
     }
     const hash = crypto
@@ -1527,7 +1539,7 @@ async function compileServerModule(entryPath) {
     // call above), so a flat hash-named file cannot collide across modules.
     const tDir = await transformDir(path);
     const tmpPath = pathMod.join(tDir, `${hash}.ts`);
-    const info = { tmpPath, tmpUrl: pathToFileURL(tmpPath).href, content: compiled, hash };
+    const info = { tmpPath, tmpUrl: fileUrlHref(tmpPath), content: compiled, hash };
     // Cache the *raw* compiled output; the import-specifier rewrite below
     // mutates only the per-request copy in `tempOf`, so a later hit never
     // inherits stale dependency temp paths.
@@ -2462,7 +2474,7 @@ async function loadServerFnGraph(entryPath) {
   const key = `fn-graph:${entryPath}:gen${moduleGeneration}`;
   if (!serverFnGraphCache.has(key)) {
     const p = (async () => {
-      await import(versioned(pathToFileURL(entryPath).href));
+      await import(versioned(fileUrlHref(entryPath)));
       return true;
     })();
     serverFnGraphCache.set(key, p);
@@ -2537,7 +2549,7 @@ async function dispatchGenerateParamsRun(id, input) {
     return;
   }
   try {
-    const mod = await import(versioned(pathToFileURL(module_path).href));
+    const mod = await import(versioned(fileUrlHref(module_path)));
     const gp = mod.generateParams;
     if (gp === undefined) {
       // Absent export is not an error — the caller falls back to the

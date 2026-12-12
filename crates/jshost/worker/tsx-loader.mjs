@@ -18,6 +18,18 @@
 import { readFile } from 'node:fs/promises'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+// Windows canonicalize() yields verbatim paths (`\\?\D:\...`); pathToFileURL
+// does not understand the prefix and produces an invalid URL (import then
+// fails with "Invalid URL"). Strip it before every file-URL conversion.
+function plainWindowsPath(p) {
+  return String(p)
+    .replace(/^\\\\\?\\UNC\\/, "\\\\")
+    .replace(/^\\\\\?\\/, "");
+}
+function fileUrlHref(p) {
+  return pathToFileURL(plainWindowsPath(p)).href;
+}
 import { join, dirname, resolve as resolvePath } from 'node:path'
 import { createRequire } from 'node:module'
 import { loadSolidBabel, solidBabelTransform } from './solid-babel.mjs'
@@ -194,7 +206,7 @@ function versionDevComponentUrl(url) {
 export async function resolve(specifier, context, nextResolve) {
   const reactAlias = tryResolveReactAlias(specifier)
   if (reactAlias) {
-    return { url: pathToFileURL(reactAlias).href, shortCircuit: true }
+    return { url: fileUrlHref(reactAlias), shortCircuit: true }
   }
   if (
     (specifier.startsWith('./') || specifier.startsWith('../')) &&
@@ -203,7 +215,7 @@ export async function resolve(specifier, context, nextResolve) {
   ) {
     const resolvedPath = tryResolveRelative(specifier, context.parentURL)
     if (resolvedPath) {
-      const url = versionDevComponentUrl(pathToFileURL(resolvedPath).href)
+      const url = versionDevComponentUrl(fileUrlHref(resolvedPath))
       return { url, shortCircuit: true }
     }
     // No filesystem hit — fall through to nextResolve so Node reports
@@ -255,7 +267,7 @@ async function loadDevPlugins() {
       const path = entry && entry.path;
       if (typeof path !== 'string') continue;
       try {
-        const mod = await import(pathToFileURL(path).href);
+        const mod = await import(fileUrlHref(path));
         const plugin = mod.default ?? mod;
         if (plugin && typeof plugin.transform === 'function') {
           plugins.push({ path, mod: plugin });
