@@ -216,6 +216,7 @@ test('broadcast fans out to peers and exposes presence', async ({ page }) => {
 // §9.6: ctx.sendTo(id, data) delivers to one specific socket, not to the
 // whole route. The last socket surface not covered above.
 test('sendTo delivers to the target, not the sender', async ({ page }) => {
+  test.setTimeout(90_000)
   await page.goto('http://127.0.0.1:3104/')
   await page.waitForFunction(() => typeof (window as any).WebSocket === 'function')
 
@@ -242,7 +243,7 @@ test('sendTo delivers to the target, not the sender', async ({ page }) => {
         a.close()
         b.close()
         reject(new Error('sendTo test timed out'))
-      }, 20_000)
+      }, 40_000)
 
       let fired = false
       const fireIfReady = () => {

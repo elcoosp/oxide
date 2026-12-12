@@ -1315,7 +1315,7 @@ async function dispatchFrameworkRender(id, input) {
           callErr(
             id,
             "JSH-COMPONENTS",
-            `dev component import failed for ${rid} (${src}): ${e?.message ?? e}`,
+            `dev component import failed for ${rid} (${src}): ${String(e?.stack ?? e).slice(0, 600)}`,
           );
           return;
         }

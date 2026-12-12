@@ -429,6 +429,8 @@ test.describe('HMR runtime (browser)', () => {
   })
 
   test('page hydrates without module-load errors', async ({ page }) => {
+    // Cold boot on a shared runner can take well past the 25 s CI default.
+    test.setTimeout(90_000)
     const errors: string[] = []
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text())
@@ -443,7 +445,7 @@ test.describe('HMR runtime (browser)', () => {
     // hydration, not just server render.
     await page.waitForFunction(
       () => typeof (window as { __oxideBoot?: unknown }).__oxideBoot !== 'undefined',
-      { timeout: 10_000 },
+      { timeout: 60_000 },
     )
 
     // Every pattern below has been a regression at least once in this

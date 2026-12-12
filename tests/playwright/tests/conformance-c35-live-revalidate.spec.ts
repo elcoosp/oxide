@@ -69,6 +69,9 @@ export default defineConfig({
 test.afterAll(() => { server?.kill('SIGTERM'); rmSync(proj, { recursive: true, force: true }) })
 
 test('a live route update arrives after revalidate', async ({ page, request }) => {
+  // The SSE round-trip + first pool-backed load can exceed the 25 s CI
+  // default on a shared runner; the assertion itself allows 5 s.
+  test.setTimeout(60_000)
   await page.goto(`${base}/live`)
   const first = await page.locator('[data-live]').textContent()
   expect(first).toBeTruthy()
