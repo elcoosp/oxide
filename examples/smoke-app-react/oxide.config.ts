@@ -41,7 +41,7 @@ export default defineConfig({
   // rungs; this fixture only needs the governor present-but-calm.
   brownout: {
     enabled: true,
-    thresholds: { loopLagMs: [250, 750, 2000], queueWaitMs: [500, 2000, 5000] },
+    thresholds: { loopLagMs: [1000, 3000, 8000], queueWaitMs: [2000, 5000, 15000] },
   },
   // §V2-F15: the ox-replay fixture's loader fetches the app's own health
   // endpoint through the SSRF-guarded op path; loopback is a blocked

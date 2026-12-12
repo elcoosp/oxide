@@ -15225,21 +15225,27 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
         .expect("the resumable response carries x-oxide-stream");
     assert_eq!(stream_id.len(), 16, "the id is 16-hex: {stream_id}");
 
-    // Read the body until `drop_after_lines` newlines have arrived; that
-    // byte count is the reattach offset.
+    // Read the body until `drop_after_lines` newlines have arrived in the
+    // DECHUNKED stream; that byte count is the reattach offset. (Counting
+    // raw socket bytes instead conflates chunk-framing CRLFs with body
+    // lines — the count then depends on how the server happened to chunk
+    // its flushes, which is a timing artifact, not the stream contract.)
     let (seen, offset) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        let mut body = Vec::new();
-        let mut byte = [0u8; 1];
-        let mut lines_seen = 0usize;
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
         loop {
-            let n = first.read(&mut byte).await.unwrap();
+            let n = first.read(&mut buf).await.unwrap();
             assert!(n > 0, "the stream body closed early");
-            body.push(byte[0]);
-            if byte[0] == b'\n' {
-                lines_seen += 1;
-                if lines_seen == drop_after_lines {
-                    let offset = body.len() as u64;
-                    return (body, offset);
+            raw.extend_from_slice(&buf[..n]);
+            let body = dechunk(&raw);
+            let mut lines_seen = 0usize;
+            for (i, b) in body.iter().enumerate() {
+                if *b == b'\n' {
+                    lines_seen += 1;
+                    if lines_seen == drop_after_lines {
+                        let offset = (i + 1) as u64;
+                        return (body[..i + 1].to_vec(), offset);
+                    }
                 }
             }
         }
@@ -15257,7 +15263,22 @@ async fn stream_resume_reattach_delivers_the_missed_bytes() {
     // route. The backlog covers every byte the tee pulled past the offset,
     // so the missed remainder arrives and the concatenation is
     // byte-for-byte the full stream.
-    let mut second = tokio::net::TcpStream::connect(started.addr).await.unwrap();
+    let mut second = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match tokio::net::TcpStream::connect(started.addr).await {
+                Ok(s) => break s,
+                Err(e) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "reattach connect to {} never succeeded: {e}",
+                        started.addr
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+    };
     second
         .write_all(
             format!(
