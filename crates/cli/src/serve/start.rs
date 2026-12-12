@@ -152,23 +152,36 @@ pub(crate) fn wrap_dispatch_with_stale_guard(
             return inner(req);
         }
         Box::pin(async move {
-            let start = hub.stale_generation();
-            let fut = inner(req);
-            let result = tokio::select! {
-                r = fut => r,
-                () = hub.wait_stale_generation() => {
-                    return stale_503(start, hub.stale_generation());
+            // GET/HEAD requests re-dispatch fresh on a stale abort
+            // (bounded): a browser navigation cannot retry a 503, so a
+            // watcher bump landing during the first HTML render killed
+            // the page before its boot script ever arrived. Non-GET
+            // requests keep the 503 contract (re-dispatch could replay
+            // a side effect).
+            let retryable =
+                req.method.eq_ignore_ascii_case("GET") || req.method.eq_ignore_ascii_case("HEAD");
+            let mut attempt = 0u32;
+            loop {
+                let start = hub.stale_generation();
+                let fut = inner(req.clone());
+                let result = tokio::select! {
+                    r = fut => Some(r),
+                    () = hub.wait_stale_generation() => None,
+                };
+                // Exit check: the select! poll order can let the dispatch
+                // future complete on the first tick without polling the
+                // notification future — a bump between entry and completion
+                // would then be missed. This catches that narrow race.
+                let now = hub.stale_generation();
+                let stale = result.is_none() || now != start;
+                if !stale {
+                    return result.expect("fresh completion carries the response");
                 }
-            };
-            // Exit check: the select! poll order can let the dispatch
-            // future complete on the first tick without polling the
-            // notification future — a bump between entry and completion
-            // would then be missed. This catches that narrow race.
-            let now = hub.stale_generation();
-            if now != start {
-                return stale_503(start, now);
+                if !retryable || attempt >= 3 {
+                    return stale_503(start, now);
+                }
+                attempt += 1;
             }
-            result
         })
     })
 }
