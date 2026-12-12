@@ -45,9 +45,13 @@ export default defineConfig({
   writeFixture('src/routes/index/page.tsx', 'export default () => null')
   // A Rust server function: the host loads it as a cdylib and exports it over
   // `/_oxide/fn/<id>`. The ABI is bytes-in / bytes-out (§V2-F08).
+  // The real macro contract (crates/macros): no attributes, one typed
+  // input, a `Result<T, ServerError>` return; the fn ident is the
+  // registration name the `/_oxide/fn/<id>` route serves.
   writeFixture('src/routes/index/rust.server.rs',
-    `#[oxide_fw::server_fn(name = "rust-hello")]\n` +
-      `pub fn rust_hello(who: &str) -> String { format!("hello from rust, {}", who) }\n`,
+    `use oxide_rustfn::ServerError;\n\n` +
+      `#[oxide_rustfn::server_fn]\n` +
+      `pub fn rust_hello(who: String) -> Result<String, ServerError> { Ok(format!("hello from rust, {}", who)) }\n`,
   )
     // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
   // smoke app's installed node_modules (the temp root has no ancestors
@@ -66,8 +70,11 @@ export default defineConfig({
 test.afterAll(() => { server?.kill('SIGTERM'); rmSync(proj, { recursive: true, force: true }) })
 
 test('a Rust server function is callable from the client', async ({ request }) => {
-  const r = await request.post(`${base}/_oxide/fn/rust-hello`, {
-    headers: { 'content-type': 'application/json' },
+  // The §9.4 route requires the oxide-fn content type (a form POST is
+  // never mistaken for a server-function call); the JSON args body is
+  // what the host converts across the ODF boundary.
+  const r = await request.post(`${base}/_oxide/fn/rust_hello`, {
+    headers: { 'content-type': 'application/oxide-fn' },
     data: { args: ['Ada'] },
   })
   expect(r.status()).toBe(200)

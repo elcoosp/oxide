@@ -649,7 +649,11 @@ mod tests {
         let sources = tailwind_scan_sources(&project);
         let bases: Vec<String> = sources
             .iter()
-            .filter_map(|s| s.get("base").and_then(|b| b.as_str()).map(str::to_string))
+            .filter_map(|s| {
+                s.get("base")
+                    .and_then(|b| b.as_str())
+                    .map(|b| b.replace('\\', "/"))
+            })
             .collect();
         assert_eq!(bases.len(), 3, "scan sources: {bases:?}");
         assert!(
@@ -704,7 +708,9 @@ mod tests {
                         *guard = sources.as_array().map_or_default(|arr| {
                             arr.iter()
                                 .filter_map(|s| {
-                                    s.get("base").and_then(|b| b.as_str()).map(str::to_string)
+                                    s.get("base")
+                                        .and_then(|b| b.as_str())
+                                        .map(|b| b.replace('\\', "/"))
                                 })
                                 .collect()
                         });

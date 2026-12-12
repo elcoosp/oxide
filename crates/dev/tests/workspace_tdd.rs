@@ -131,9 +131,16 @@ fn links_resolve_the_real_package_root_not_the_node_modules_link() {
         !rendered.contains("node_modules"),
         "the real root must not be the node_modules link: {rendered}"
     );
+    // Canonicalize both sides: the watch root may carry the tempdir's
+    // short-name spelling while canonicalize yields the verbatim
+    // long-name form (Windows) — the trees are the same either way.
     assert_eq!(
-        link.watch_root,
-        pkg.canonicalize().expect("fixture exists").join("src"),
+        link.watch_root.canonicalize().expect("watch root exists"),
+        pkg.canonicalize()
+            .expect("fixture exists")
+            .join("src")
+            .canonicalize()
+            .expect("fixture src exists"),
         "the watch root is the package's source tree"
     );
 }
@@ -153,11 +160,21 @@ fn watcher_roots_gain_the_linked_packages_source_dirs() {
         "the app root stays watched: {:?}",
         watcher.roots
     );
+    // Compare canonical forms: a root may carry the tempdir's
+    // short-name spelling while canonicalize yields the verbatim
+    // long-name form (Windows).
+    let want_root = pkg
+        .canonicalize()
+        .expect("fixture exists")
+        .join("src")
+        .canonicalize()
+        .expect("fixture src exists");
     assert!(
         watcher
             .roots
-            .contains(&pkg.canonicalize().expect("fixture exists").join("src")),
-        "the linked package's source dir is watched: {:?}",
+            .iter()
+            .any(|r| r.canonicalize().ok().as_ref() == Some(&want_root)),
+        "the linked package's source dir is watched: {:?} want {want_root:?}",
         watcher.roots
     );
     assert_eq!(

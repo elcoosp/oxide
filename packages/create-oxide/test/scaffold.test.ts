@@ -30,8 +30,10 @@ test('scaffolds every framework × shape combo with required files', async () =>
         const files = await scaffold(shape, fw, dir);
         // SPEC-19.2: shape-specific extras — minimal=8 (the base set +
         // tsconfig.json + .gitignore), blog=10, dashboard=10, storefront=10.
+        // Solid adds a 9th/11th file: the .npmrc carrying
+        // legacy-peer-deps for babel-preset-solid's solid-js ^1 peer.
         const expectedFiles =
-          shape === 'minimal' ? 8 : 10;
+          (shape === 'minimal' ? 8 : 10) + (fw === 'solid' ? 1 : 0);
         assert.equal(
           files.length,
           expectedFiles,

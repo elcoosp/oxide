@@ -17426,8 +17426,9 @@ async fn cmd_rollback_swaps_dist_to_the_previous_retained_generation() {
         "the verdict names both ids, got: {printed}"
     );
     assert!(
-        printed.contains("no serve pid file"),
-        "no serve is running in the pin: the missing receiver is reported, got: {printed}"
+        printed.contains("no serve pid file") || printed.contains("signals are unix-only"),
+        "no serve is running in the pin: the missing receiver is reported \
+         (unix: the pid-file line; windows: the signals-unix-only line), got: {printed}"
     );
     assert_eq!(
         std::fs::read(rootp.join("dist/client/assets/a.js")).expect("bytes"),

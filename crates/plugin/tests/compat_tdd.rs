@@ -166,7 +166,9 @@ fn table_covers_every_kind_cell() {
 
 #[test]
 fn plugin_compat_doc_embeds_the_generated_table() {
-    let doc = include_str!("../../../docs/plugin-compat.md");
+    // CRLF-normalized: a Windows checkout may rewrite the committed
+    // doc to CRLF while the generator emits LF.
+    let doc = include_str!("../../../docs/plugin-compat.md").replace("\r\n", "\n");
     assert!(
         doc.contains(&compat_markdown_table()),
         "docs/plugin-compat.md's hooks table has drifted from \

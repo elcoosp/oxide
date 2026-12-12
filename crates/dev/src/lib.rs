@@ -789,7 +789,10 @@ pub fn classify_event(ev: &FileEvent) -> ChangeKind {
     let path = match ev {
         FileEvent::Modified(p) | FileEvent::Created(p) | FileEvent::Removed(p) => p,
     };
-    let pstr = path.to_string_lossy();
+    // Windows notify paths spelled with `\` must classify identically:
+    // normalize separators once so every `routes/` / rsplit('/') check
+    // below sees the same string on every platform.
+    let pstr = path.to_string_lossy().replace('\\', "/");
     let lower = pstr.to_ascii_lowercase();
 
     // Anything `classify_path` already handles unambiguously — CSS,

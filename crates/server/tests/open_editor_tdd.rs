@@ -307,12 +307,19 @@ fn success_launches_the_resolved_editor_and_answers_200() {
     let argv = opener.argv();
     assert_eq!(argv[0], "code", "the default editor");
     assert_eq!(argv[1], "-g");
+    // The goto arg carries the canonical absolute path: canonicalize
+    // the expectation too (the tempdir spelling may be a short-name
+    // alias on Windows), with any verbatim prefix stripped to the
+    // plain spelling the launcher receives.
+    let want = std::fs::canonicalize(fx.root.join("src").join("a.rs")).expect("fixture file");
+    let want = want
+        .display()
+        .to_string()
+        .replace("\\\\?\\UNC\\", "\\\\")
+        .replace("\\\\?\\", "");
     assert!(
-        argv[2].ends_with(&format!(
-            "{}:42",
-            fx.root.join("src").join("a.rs").display()
-        )),
-        "the goto arg carries the canonical absolute path and the line: {argv:?}"
+        argv[2].ends_with(&format!("{want}:42")),
+        "the goto arg carries the canonical absolute path and the line: {argv:?} want {want}:42"
     );
     let body: serde_json::Value = serde_json::from_slice(&resp.body).expect("the body is JSON");
     assert_eq!(body["ok"], serde_json::Value::Bool(true));

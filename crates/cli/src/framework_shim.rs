@@ -1553,7 +1553,22 @@ fn absolutize_relative_imports(js: &str, source_file: &std::path::Path) -> Strin
 /// Unreserved characters and `/` pass through; everything else is %XX.
 fn path_to_file_url(path: &std::path::Path) -> String {
     use std::fmt::Write as _;
-    let s = path.to_string_lossy();
+    // Windows canonicalize() yields verbatim paths (`\\?\C:\...`); strip
+    // the verbatim prefix and normalize separators so the URL is the
+    // plain `file:///C:/...` Node expects (backslashes would otherwise
+    // percent-encode into every segment).
+    let raw = path.to_string_lossy();
+    let s_owned;
+    let s: &str = if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+        s_owned = format!("\\\\{rest}");
+        &s_owned
+    } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+        s_owned = rest.to_string();
+        &s_owned
+    } else {
+        &raw
+    };
+    let s = s.replace('\\', "/");
     let mut url = String::with_capacity(s.len() + 8);
     url.push_str("file://");
     for b in s.bytes() {
@@ -1899,8 +1914,8 @@ mod tests {
         // source (canonicalized through `..`), the bare one is untouched.
         assert!(
             out.contains(&format!(
-                "\"file://{}\"",
-                comp.canonicalize().unwrap().display()
+                "\"{}\"",
+                path_to_file_url(&comp.canonicalize().unwrap())
             )),
             "relative import re-anchored: {out}"
         );
@@ -1930,15 +1945,15 @@ mod tests {
         let base = dir.path().canonicalize().unwrap();
         assert!(
             out.contains(&format!(
-                "\"file://{}\"",
-                base.join("gone-away.mjs").display()
+                "\"{}\"",
+                path_to_file_url(&base.join("gone-away.mjs"))
             )),
             "missing relative file still lexically anchored: {out}"
         );
         assert!(
             out.contains(&format!(
-                "\"file://{}\"",
-                base.join("side-effect.mjs").display()
+                "\"{}\"",
+                path_to_file_url(&base.join("side-effect.mjs"))
             )),
             "side-effect import anchored: {out}"
         );

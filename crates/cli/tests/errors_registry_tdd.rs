@@ -143,13 +143,20 @@ fn cfg_test_mod_ranges(src: &str) -> Vec<(usize, usize)> {
 /// targets, `src/tests.rs` modules, benches, examples and fuzz.
 fn production_code_literals() -> Vec<(String, String)> {
     fn is_prod(p: &std::path::Path) -> bool {
-        let s = p.to_string_lossy();
-        !(s.contains("/tests/")
-            || s.ends_with("/tests.rs")
-            || s.contains("/benches/")
-            || s.contains("/examples/")
-            || s.contains("/fuzz/")
-            || s.ends_with("_tdd.rs"))
+        // Component-wise, not substring: Windows paths spell the same
+        // segments with `\`, and a `/tests/` substring check misses
+        // every one of them (test/example/bench fixtures then leak
+        // into the production harvest).
+        let comps: Vec<String> = p
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let file = comps.last().cloned().unwrap_or_default();
+        !(comps
+            .iter()
+            .any(|c| matches!(c.as_str(), "tests" | "benches" | "examples" | "fuzz"))
+            || file == "tests.rs"
+            || file.ends_with("_tdd.rs"))
     }
     let pattern = |b: &str| -> bool {
         // `[A-Z]{2,5}(-[A-Z0-9]{2,5}){1,2}` — the code shape every crate

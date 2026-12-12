@@ -56,7 +56,7 @@ fail() { echo "skew e2e FAILED: $1" >&2; exit 1; }
 mkdir -p "$PROJ/src/routes/index"
 cat > "$PROJ/oxide.config.json" <<'JSON'
 {
-  "adapter": "react",
+  "framework": { "adapter": "react" },
   "deploy": { "skewWindow": "2s", "generations": 3 }
 }
 JSON

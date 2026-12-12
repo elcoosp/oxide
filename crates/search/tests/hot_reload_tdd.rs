@@ -122,7 +122,12 @@ fn a_failed_reload_keeps_serving_the_previous_snapshot() {
     // The directory vanishes (a mid-rebuild wipe or a corrupted dist):
     // the reload refuses with the engine's open code — SRC-101 — and
     // the running answers are untouched.
-    std::fs::remove_dir_all(&index_dir).unwrap();
+    // The engine's own wipe, not a bare remove: the serving reader's
+    // reloader re-creates `.tantivy-meta.lock` at the live path every
+    // 500 ms, and a bare `remove_dir_all` loses that race
+    // (DirectoryNotEmpty) — the rename-aside wipe is the mechanism
+    // every production removal of this directory already uses.
+    wipe_dir_for_rebuild(&index_dir).expect("the watched directory wipes");
     let err = hot.try_reload().expect_err("a missing index refuses");
     assert_eq!(err.0.code, "SRC-101");
     assert_eq!(hot.doc_count(), 2);

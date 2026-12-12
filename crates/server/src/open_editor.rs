@@ -257,11 +257,15 @@ impl OpenEditorEndpoint {
             );
         };
         let cmd = editor.build_for(&target, line);
+        // Both sides stripped of any verbatim prefix so the strip
+        // matches on Windows; the reported rel path is `/`-spelled.
+        let plain_root = strip_verbatim_prefix(canon_root.clone());
         let rel = target
-            .strip_prefix(&canon_root)
+            .strip_prefix(&plain_root)
             .unwrap_or(&target)
             .display()
-            .to_string();
+            .to_string()
+            .replace('\\', "/");
         if let Err(e) = self.opener.open(&cmd) {
             tracing::warn!(
                 code = DEV_OPEN_002,
@@ -331,7 +335,24 @@ impl OpenEditorEndpoint {
             );
             return None;
         }
-        Some(canon)
+        // Windows canonicalize yields a verbatim path (`\\?\C:\...`);
+        // editors reject that spelling in a goto argument, so hand the
+        // launcher the plain absolute path instead.
+        Some(strip_verbatim_prefix(canon))
+    }
+}
+
+/// Strip the Windows verbatim prefix (`\\?\C:\...` → `C:\...`,
+/// `\\?\UNC\host\share` → `\\host\share`); a no-op on other platforms
+/// and shapes.
+fn strip_verbatim_prefix(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+        PathBuf::from(format!("\\\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        PathBuf::from(rest)
+    } else {
+        p
     }
 }
 

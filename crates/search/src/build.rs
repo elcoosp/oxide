@@ -155,31 +155,113 @@ const WIPE_RETRY_PARK: std::time::Duration = std::time::Duration::from_millis(5)
 pub fn wipe_dir_for_rebuild(dir: &Path) -> std::io::Result<()> {
     // A leftover from a crashed run must not block this one — cleaned
     // before any early return, so the next wipe always finds the rename
-    // target free.
-    let mut stale = dir.as_os_str().to_owned();
-    stale.push(".wipe-stale");
-    let stale = std::path::PathBuf::from(stale);
-    if stale.exists() {
-        std::fs::remove_dir_all(&stale)?;
+    // target free. A leftover whose files are still mapped by a live
+    // reader (Windows denies deleting mapped files) is DEFERRED, not
+    // fatal: the next wipe picks a fresh stale name and retries the
+    // cleanup then, by when the swap has dropped the old reader.
+    for stale in stale_leftovers(dir) {
+        let _ = std::fs::remove_dir_all(&stale);
     }
     if !dir.exists() {
         return Ok(());
     }
-    std::fs::rename(dir, &stale)?;
+    let stale = fresh_stale_path(dir);
+    // The rename may lose a transient race against the reader's
+    // reloader tick (a lock file being opened/released at the live
+    // path): retry briefly on the transient kinds before surfacing.
     let mut last_err = None;
+    let mut renamed = false;
     for _ in 0..WIPE_RETRY_ROUNDS {
-        match std::fs::remove_dir_all(&stale) {
-            Ok(()) => return Ok(()),
-            // The in-flight reload's lock release lands within a tick;
-            // park and re-read the directory.
-            Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+        match std::fs::rename(dir, &stale) {
+            Ok(()) => {
+                renamed = true;
+                break;
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
                 last_err = Some(e);
                 std::thread::sleep(WIPE_RETRY_PARK);
             }
             Err(e) => return Err(e),
         }
     }
-    Err(last_err.unwrap_or_else(|| std::io::Error::other("stale directory never emptied")))
+    if !renamed {
+        return Err(
+            last_err.unwrap_or_else(|| std::io::Error::other("stale directory never moved"))
+        );
+    }
+    // The live path is gone — the caller's contract is met. Deleting
+    // the stale tree retries on the transient kinds (the in-flight
+    // reload's lock release lands within a tick); on Windows the
+    // serving reader's mmap can hold the stale files past every retry
+    // (mapped files cannot be deleted there), so that residue is
+    // DEFERRED to the next wipe's leftover cleanup instead of failing
+    // the rebuild that could otherwise proceed.
+    let mut last_err = None;
+    for _ in 0..WIPE_RETRY_ROUNDS {
+        match std::fs::remove_dir_all(&stale) {
+            Ok(()) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty
+                        | std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                last_err = Some(e);
+                std::thread::sleep(WIPE_RETRY_PARK);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let _ = last_err;
+    Ok(())
+}
+
+/// The `.wipe-stale*` sibling paths a previous wipe may have deferred
+/// (crashed run, or Windows mapped-file residue): the plain name plus
+/// the numbered fallbacks [`fresh_stale_path`] can mint.
+fn stale_leftovers(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stale = dir.as_os_str().to_owned();
+    stale.push(".wipe-stale");
+    let base = std::path::PathBuf::from(stale);
+    if base.exists() {
+        out.push(base.clone());
+    }
+    for n in 1..=8usize {
+        let p = std::path::PathBuf::from(format!("{}.{n}", base.display()));
+        if p.exists() {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// The first `.wipe-stale*` sibling name that does not currently exist
+/// (the rename target must be free — a deferred leftover keeps its
+/// name until a later wipe can delete it).
+fn fresh_stale_path(dir: &Path) -> std::path::PathBuf {
+    let mut stale = dir.as_os_str().to_owned();
+    stale.push(".wipe-stale");
+    let base = std::path::PathBuf::from(stale);
+    if !base.exists() {
+        return base;
+    }
+    for n in 1..=8usize {
+        let p = std::path::PathBuf::from(format!("{}.{n}", base.display()));
+        if !p.exists() {
+            return p;
+        }
+    }
+    base
 }
 
 impl TantivyIndex {

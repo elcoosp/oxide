@@ -1058,7 +1058,7 @@ impl MigrationPlanner for NuxtPlanner {
                     line: 1,
                     text: format!(
                         "`{}` is not a route component the planner maps — port it by hand",
-                        file.display()
+                        slash_path(file).display()
                     ),
                 });
                 continue;
@@ -1190,7 +1190,7 @@ impl MigrationPlanner for VitePlanner {
                     "create `src/routes/page.tsx` with `export {{ default }} from '{}'` — the \
                      existing entry becomes the `spa` route (the index.html script tag moves to \
                      the built shell)",
-                    entry.display()
+                    slash_path(&entry).display()
                 ),
             });
         }
@@ -1234,9 +1234,31 @@ fn collect_files(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, OxideError> {
     Ok(out)
 }
 
+/// Rebuild a plan-relative path from its `/`-joined spelling: a
+/// `PathBuf` keeps the verbatim string it was built from, so a
+/// forward-slash spelling serializes and displays identically on
+/// Windows (where `join` would otherwise spell `src\routes\...`),
+/// while `root.join(...)` in the apply pass accepts `/` there too.
+fn slash_path(p: &Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().replace('\\', "/"))
+}
+
 /// Sort every plan list so two runs over the same tree serialize
 /// byte-identical (the determinism pin).
 fn sort_plan(plan: &mut MigrationPlan) {
+    // Normalize every plan path to its forward-slash spelling first:
+    // the plan is serialized JSON and printed report lines, both of
+    // which are platform-independent surfaces.
+    for (from, to) in &mut plan.renames {
+        *from = slash_path(from);
+        *to = slash_path(to);
+    }
+    for r in &mut plan.rewrites {
+        r.file = slash_path(&r.file);
+    }
+    for n in &mut plan.manual {
+        n.file = slash_path(&n.file);
+    }
     plan.renames.sort();
     plan.rewrites
         .sort_by(|a, b| (&a.file, &a.from, &a.to).cmp(&(&b.file, &b.from, &b.to)));

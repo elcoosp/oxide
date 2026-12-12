@@ -1,0 +1,5 @@
+# Text files always check out with LF endings, whatever the host's
+# core.autocrlf says: generated-artifact comparisons (docs gates, schema
+# artifact, golden plans) compare committed text byte-for-byte against
+# LF-emitting generators, and a CRLF checkout reads as drift.
+* text=auto eol=lf

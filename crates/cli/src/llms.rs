@@ -295,7 +295,9 @@ pub fn emit_llms(cfg: &OxideConfig, dist: &Path, w: Writer<'_>) -> anyhow::Resul
                 stack.push(p);
             } else if p.extension().is_some_and(|e| e == "html") {
                 let rel = match p.strip_prefix(&prerendered) {
-                    Ok(r) => r.to_string_lossy().into_owned(),
+                    // Route paths are URLs: normalize Windows separators so
+                    // the derived route reads `/docs/intro` everywhere.
+                    Ok(r) => r.to_string_lossy().replace('\\', "/"),
                     Err(_) => continue,
                 };
                 let path = if rel == "index.html" {

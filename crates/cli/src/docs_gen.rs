@@ -149,7 +149,10 @@ pub fn check(dir: &Path) -> Result<Vec<Diagnostic>> {
         let path = dir.join(g.base()).join(g.path());
         let fresh = g.render()?;
         let stale = match std::fs::read_to_string(&path) {
-            Ok(on_disk) => on_disk != fresh,
+            // Line-ending-insensitive: a Windows checkout (autocrlf)
+            // rewrites the committed pages to CRLF while the renderer
+            // emits LF — that is not drift.
+            Ok(on_disk) => on_disk.replace("\r\n", "\n") != fresh.replace("\r\n", "\n"),
             Err(_) => true,
         };
         if stale {

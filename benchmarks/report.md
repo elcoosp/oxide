@@ -28,6 +28,14 @@ the earlier note below measured 30% cold variance *on a single host*, so a
 Gating wall-clock requires a pinned runner class plus repeated runs and
 p50/p99; until that exists those columns stay informational.
 
+**Re-baseline (2026-12-12).** Three deterministic cells drifted
+legitimately since the 2026-10-28 measurement and were re-baselined to
+the CI fresh values (reproduced byte-identically by a local `run.sh`):
+`smoke-app-react` pages 15 → 19 (routes added for the live/replay/
+stream e2e surfaces) and the `server(B)` cells for vue (720 → 1006)
+and solid (576 → 832) (shared SSR runtime growth). All other cells
+unchanged; client-byte cells were within threshold in the same CI run.
+
 **Two changes since the 2026-10-19 report** (HEAD `b55f388`):
 
 1. **ComponentSource migration** (`76bc400..bfff3c6`): route components
@@ -59,10 +67,10 @@ serve.
 
 | fixture          | cold(ms) | warm(ms) | client(B) | server(B) | pages | start(ms) | rss(MB) | ttfb(ms) |
 | ---------------- | -------: | -------: | --------: | --------: | ----: | --------: | ------: | -------: |
-| smoke-app-react  |     3027 |       30 |    282124 |     22750 |    15 |       853 |      40 |      141 |
-| smoke-app-vue    |     2486 |       30 |    324628 |       720 |     2 |      1000 |      40 |      158 |
+| smoke-app-react  |     3027 |       30 |    282124 |     22750 |    19 |       853 |      40 |      141 |
+| smoke-app-vue    |     2486 |       30 |    324628 |     1006 |     2 |      1000 |      40 |      158 |
 | smoke-app-svelte |     1704 |       30 |     96861 |      1633 |     2 |      1100 |      39 |      143 |
-| smoke-app-solid  |     2048 |       31 |    198859 |       576 |     2 |       932 |      40 |      134 |
+| smoke-app-solid  |     2048 |       31 |    198859 |      832 |     2 |       932 |      40 |      134 |
 
 **`ttfb(ms)` = 134-158 ms** (was 522-602 in the pre-warm-up report). The
 first request after readiness is now what a warmed pool costs: one route
@@ -80,7 +88,7 @@ trade.
 between runs; ±30% on this row is host noise on the same day, not a
 regression. The **warm(ms) 30-31 ms** row is the stable comparison.
 
-**`server(B)`**: react 22750, vue 720, svelte 1633, solid 576. These
+**`server(B)`**: react 22750, vue 1006, svelte 1633, solid 832. These
 collapsed from the pre-ComponentSource numbers (react was 51384, vue was
 951082, svelte 1468, solid 12015) because the framework runtimes are
 externals — imported once from `node_modules` at runtime, not inlined

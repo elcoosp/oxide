@@ -53,7 +53,11 @@ fn schema_delegates_to_the_config_crate_source_of_truth() {
 
 #[test]
 fn committed_schema_artifact_matches_the_generated_schema() {
-    let committed = include_str!("../../../schemas/oxide-fw-config.schema.json");
+    // CRLF-normalized: a Windows checkout may rewrite the committed
+    // artifact to CRLF while the generator emits LF.
+    let committed =
+        include_str!("../../../schemas/oxide-fw-config.schema.json").replace("\r\n", "\n");
+    let committed = committed.as_str();
     let generated = schema_pretty().expect("schema_pretty");
     assert_eq!(
         committed.trim_end(),

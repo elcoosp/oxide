@@ -214,7 +214,7 @@ impl IslandBootPlan {
                     out,
                     "  {name:?}: {{ fw: '{}', load: () => import({:?}) }},",
                     island.framework,
-                    abs.to_string_lossy()
+                    abs.to_string_lossy().replace('\\', "/")
                 );
             }
             out.push_str("};\n");
@@ -233,7 +233,11 @@ impl IslandBootPlan {
                         })
                         .collect::<String>()
                 );
-                let _ = writeln!(out, "import {ident} from {:?};", abs.to_string_lossy());
+                let _ = writeln!(
+                    out,
+                    "import {ident} from {:?};",
+                    abs.to_string_lossy().replace('\\', "/")
+                );
                 idents.push((name.clone(), ident));
             }
             out.push_str("\nconst modules = {\n");
@@ -356,7 +360,11 @@ fn push_loading_map(out: &mut String, root: &Path, loading: &BTreeMap<String, st
                 })
                 .collect::<String>()
         );
-        let _ = writeln!(out, "import {ident} from {:?};", abs.to_string_lossy());
+        let _ = writeln!(
+            out,
+            "import {ident} from {:?};",
+            abs.to_string_lossy().replace('\\', "/")
+        );
         loading_idents.push((url_key, ident));
     }
     let _ = writeln!(out, "\nconst __loading_map = {{");

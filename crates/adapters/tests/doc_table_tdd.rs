@@ -14,6 +14,9 @@ use oxide_fw_adapters::{Capability, FeatureSupport, Target, capability_markdown_
 #[test]
 fn doc_table_matches_the_function() {
     let readme = include_str!("../README.md");
+    // Windows checkouts may rewrite the README to CRLF (autocrlf) while
+    // the generator emits LF — compare on normalized line endings.
+    let readme = readme.replace("\r\n", "\n");
     let generated = capability_markdown_table();
     assert!(
         readme.contains(&generated),

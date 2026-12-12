@@ -94,7 +94,7 @@ test('server HTML carries the island markup and boot script', async ({ request }
   // The magic prefix `T0RGMQ` is base64("ODF1"); asserting it pins the
   // wire format so a regression to raw JSON would fail loudly.
   expect(html).toMatch(/data-ox-props="T0RGMQ[A-Za-z0-9+/=]+"/)
-  expect(html).toMatch(/<script type="module" src="\/client\/[^"]+" nonce="[a-f0-9]+"><\/script>/)
+  expect(html).toMatch(/<script type="module" src="\/client\/[^"]+"[^>]*nonce="[a-f0-9]+"[^>]*><\/script>/)
 })
 
 test('browser hydrates the counter island and a click advances it', async ({ page }) => {

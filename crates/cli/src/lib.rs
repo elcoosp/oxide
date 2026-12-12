@@ -319,6 +319,10 @@ mod check_backends_tests {
         assert!(resolve_tool("oxide-not-a-tool", tmp.path()).is_none());
     }
 
+    // The fake tools are `#!/bin/sh` scripts (install_fake) — spawning
+    // them is a unix-only proposition; Windows tool resolution is
+    // pinned by resolve_tool_prefers_node_modules_over_path above.
+    #[cfg(unix)]
     #[test]
     fn run_tool_reports_ok_and_failed_from_exit_codes() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir().unwrap();

@@ -290,6 +290,15 @@ export function tsconfigJson(framework: Framework): string {
   ) + '\n';
 }
 
+/** Generated .npmrc for Solid scaffolds: babel-preset-solid (the pure-JS
+ *  compile fallback) declares an optional peer on solid-js ^1 while the
+ *  scaffold pins solid-js ^2 rc — npm's strict peer resolution refuses
+ *  that combination outright, so the project's first `npm install`
+ *  needs legacy peer semantics (pnpm tolerates it silently). */
+export function npmrc(framework: Framework): string {
+  return framework === 'solid' ? 'legacy-peer-deps=true\n' : '';
+}
+
 /** Generated .gitignore — build output and env files (P0-3). */
 export function gitignore(): string {
   return `node_modules/
@@ -443,6 +452,10 @@ export async function scaffold(template: string, framework: string, dir: string)
   const extras = shapeExtras(framework, template, ext);
   for (const [rel, content] of extras) {
     writes.push([join(dir, rel), content]);
+  }
+  const npmrcContents = npmrc(framework);
+  if (npmrcContents) {
+    writes.push([join(dir, '.npmrc'), npmrcContents]);
   }
   for (const [path, content] of writes) {
     await mkdir(join(path, '..'), { recursive: true });
