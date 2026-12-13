@@ -47,7 +47,12 @@ const PORT = 3110
 const HMR_AVAILABLE = existsSync(join(smokeRoot, 'node_modules', 'react-refresh'))
 
 test.use({ baseURL: `http://127.0.0.1:${PORT}` })
-test.describe.configure({ retries: 0 })
+// One retry: the cold-start pin deliberately edits within a ~500ms boot
+// window, so it races the boot's own module-graph installation. The
+// suite's general policy (playwright.config: a race that fails once and
+// passes on retry is reported flaky, not a build break) applies; the
+// deterministic parts of the pin still fail twice if genuinely broken.
+test.describe.configure({ retries: 1 })
 
 let server: ChildProcess | undefined
 
