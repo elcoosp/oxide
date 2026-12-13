@@ -595,6 +595,30 @@ fn resolve_server_rs(specifier: &str, importer: &str, crate_dir: &Path) -> Optio
     }
 }
 
+/// `path` relative to `base` (both normalized like [`under_tree`]), keeping
+/// the original case of the relative part. `None` when `path` is not under
+/// `base`.
+fn relative_module_path(path: &Path, base: &Path) -> Option<String> {
+    fn strip_verbatim(s: &str) -> String {
+        if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+            format!("\\\\{rest}")
+        } else if let Some(rest) = s.strip_prefix("\\\\?\\") {
+            rest.to_string()
+        } else {
+            s.to_string()
+        }
+    }
+    let p = strip_verbatim(&path.to_string_lossy()).replace('\\', "/");
+    let b = strip_verbatim(&base.to_string_lossy()).replace('\\', "/");
+    let b = b.trim_end_matches('/');
+    let head = p.get(..b.len())?;
+    if head.eq_ignore_ascii_case(b) && p.as_bytes().get(b.len()) == Some(&b'/') {
+        Some(p[b.len() + 1..].to_string())
+    } else {
+        None
+    }
+}
+
 /// Whether `path` lies under `base`, comparing NORMALIZED spellings: on
 /// Windows the two sides can arrive in different forms for the same
 /// location (`\\?\D:\...` from canonicalize vs `D:\...` from a bundler
@@ -665,9 +689,15 @@ pub fn server_rs_load_hook(
         if !under_tree(path, &crate_dir) {
             return Ok(None);
         }
-        let module_path = path
-            .strip_prefix(&crate_dir)
-            .map_or_default(|p| p.to_string_lossy().replace('\\', "/"));
+        // The crate-relative module path the types payload keys on
+        // (`src/routes/index/rust.server.rs`). NOT `Path::strip_prefix`:
+        // the two sides can differ in verbatim prefix, separator style or
+        // case for the same location on Windows, and a failed strip
+        // silently yielded "" → no exports → a stub the bundle rejects
+        // ("is not exported by").
+        let Some(module_path) = relative_module_path(path, &crate_dir) else {
+            return Ok(None);
+        };
         let exports = read_exports(&payload_path, &payload, &module_path);
         let export_refs: Vec<&str> = exports.iter().map(String::as_str).collect();
         let (source, _stubs) = rust_fn_stub_source(&module_path, &export_refs, env, &secret);
@@ -715,7 +745,17 @@ fn read_exports(
     payload
         .fns
         .iter()
-        .filter(|f| f.file.replace('\\', "/") == module_path)
+        .filter(|f| {
+            let file = f.file.replace('\\', "/");
+            // Windows paths are case-insensitive (a short-name temp dir vs
+            // its long spelling); POSIX keeps the exact compare — two files
+            // differing only by case are distinct there.
+            if cfg!(windows) {
+                file.eq_ignore_ascii_case(module_path)
+            } else {
+                file == module_path
+            }
+        })
         .map(|f| f.name.clone())
         .collect()
 }
