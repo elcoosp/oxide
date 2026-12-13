@@ -23,6 +23,7 @@ function writeFixture(rel: string, content: string) {
 }
 
 let server: ChildProcess | undefined
+const serverLog: string[] = []
 
 test.beforeAll(async () => {
   test.setTimeout(120_000)
@@ -87,6 +88,10 @@ export default function Page() {
     )
   }
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3220'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
+  // Keep the serve log so a failed call on one platform names its cause
+  // (the native mount warning, a pool timeout) in the assertion.
+  server.stdout?.on('data', (c: Buffer) => serverLog.push(c.toString('utf8')))
+  server.stderr?.on('data', (c: Buffer) => serverLog.push(c.toString('utf8')))
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
     try { const r = await fetch(`${base}/_oxide/health`); if (r.ok) return } catch { /* not up */ }
@@ -95,10 +100,36 @@ export default function Page() {
   throw new Error('oxide start did not come up within 30s')
 })
 
-test.afterAll(() => { server?.kill('SIGTERM'); rmSync(proj, { recursive: true, force: true }) })
+test.afterAll(async () => {
+  const s = server
+  server = undefined
+  if (s && s.exitCode === null && s.signalCode === null) {
+    await new Promise<void>((resolve) => {
+      s.once('exit', () => resolve())
+      s.kill('SIGTERM')
+      setTimeout(() => { try { s.kill('SIGKILL') } catch { /* gone */ } }, 5000)
+    })
+  }
+  // Windows keeps handles open briefly after exit (dylib, worker pipes) —
+  // a forced recursive remove can still EPERM. Retry, then give up: a
+  // leftover fixture dir is harmless, a failed afterAll is not.
+  for (let i = 0; i < 10; i++) {
+    try { rmSync(proj, { recursive: true, force: true }); return } catch { await sleep(300) }
+  }
+})
 
 test('a Rust server function is callable from the client', async ({ page }) => {
+  const browserErrors: string[] = []
+  page.on('console', (m) => { if (m.type() === 'error') browserErrors.push(m.text()) })
+  page.on('pageerror', (e) => browserErrors.push(e.message))
   await page.goto(base)
   await page.locator('[data-rust-call]').click()
-  await expect(page.locator('[data-rust-call]')).toHaveText('hello from rust, Ada', { timeout: 10_000 })
+  try {
+    await expect(page.locator('[data-rust-call]')).toHaveText('hello from rust, Ada', { timeout: 10_000 })
+  } catch (e) {
+    throw new Error(
+      `${(e as Error).message}\nbrowser errors: ${browserErrors.join(' | ')}\n` +
+        `serve log tail:\n${serverLog.join('').slice(-2500)}`,
+    )
+  }
 })
