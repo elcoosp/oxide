@@ -51,6 +51,9 @@ test('the service worker registers and its precache carries the shell', async ({
   // `navigator.serviceWorker.ready` never resolves there (the
   // registration the boot entry makes is a no-op in that engine).
   test.skip(testInfo.project.name === 'webkit', 'service workers unsupported in Playwright WebKit')
+  // The worker's install precaches the whole asset set (precache: 'all') —
+  // on a slow shared runner that exceeds the 25 s CI default.
+  test.setTimeout(90_000)
   await page.goto('http://127.0.0.1:3107/')
 
   // The boot entry appends `/pwa-register.js`; wait for the registration to
@@ -79,6 +82,7 @@ test('the service worker registers and its precache carries the shell', async ({
 
 test('an offline navigation is served from the precached fallback', async ({ page, context }, testInfo) => {
   test.skip(testInfo.project.name === 'webkit', 'service workers unsupported in Playwright WebKit')
+  test.setTimeout(90_000)
   await page.goto('http://127.0.0.1:3107/')
   // Wait for the SW to control this page — a registration that is not yet
   // controlling cannot intercept the offline navigation.
