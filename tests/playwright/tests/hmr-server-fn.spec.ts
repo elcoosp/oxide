@@ -30,7 +30,9 @@ const HMR_AVAILABLE = existsSync(join(smokeRoot, 'node_modules', 'react-refresh'
 const FIXTURE = join(smokeRoot, 'src', 'greeting.server.ts')
 
 test.use({ baseURL: `http://127.0.0.1:${PORT}` })
-test.describe.configure({ retries: 0, timeout: 60_000 })
+// 120s: the first goto on a loaded runner pays the dev server's cold
+// pool compile for the React + worker graph (60s flaked on Windows CI).
+test.describe.configure({ retries: 0, timeout: 120_000 })
 
 let server: ChildProcess | undefined
 let pristine = ''
@@ -113,10 +115,10 @@ test('HMR: plain .server.ts body edit does NOT reload (Tier 1.5)', async ({ page
     })
   })
 
-  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 90_000 })
   await page.waitForFunction(
     () => typeof (window as { __oxideBoot?: unknown }).__oxideBoot !== 'undefined',
-    { timeout: 20_000 },
+    { timeout: 60_000 },
   )
   // Wait for the HMR socket's connected frame BEFORE the edit: the
   // server publishes no frame for a server-module swap (the v1
