@@ -23,7 +23,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -161,7 +161,14 @@ export function bootOxideDevHmr(opts: HmrHarnessOptions): HmrHarness {
 
   return {
     edit(rel: string, content: string): void {
-      writeFileSync(abs(rel), content, 'utf8')
+      // Atomic write (temp + rename): a plain writeFileSync can be seen
+      // half-written by the watcher's immediate re-import, which then
+      // fails the framework parse ("At least one <template> or <script>
+      // is required") on a file that is fine on disk a millisecond later.
+      const target = abs(rel)
+      const tmp = `${target}.hmr-edit-tmp`
+      writeFileSync(tmp, content, 'utf8')
+      renameSync(tmp, target)
     },
     abs,
     appRoot,
