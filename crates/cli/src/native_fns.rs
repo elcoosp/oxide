@@ -386,7 +386,14 @@ fn mount_one_library(
     match serde_json::from_str::<TypesPayload>(&types) {
         Ok(payload) => {
             for f in &payload.fns {
-                let id = oxide_fw_compiler::server_fn_id(&f.file, &f.name, secret);
+                // `f.file` comes from the macro's `file!()`, which spells
+                // the path with the host separator (`src\routes\...` on
+                // Windows). The client stub id is computed from the
+                // `/`-spelled crate-relative path, so the server must
+                // normalize identically or every Windows call 404s
+                // ("no server function registered under id").
+                let file = f.file.replace('\\', "/");
+                let id = oxide_fw_compiler::server_fn_id(&file, &f.name, secret);
                 host.register(id, index, &f.name);
                 *registered += 1;
             }
