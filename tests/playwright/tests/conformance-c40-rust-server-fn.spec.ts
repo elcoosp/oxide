@@ -75,7 +75,17 @@ export default function Page() {
     // Resolve react/@oxide-fw/* like the workspace fixtures do: link the
   // smoke app's installed node_modules (the temp root has no ancestors
   // with the packages, so SSR imports would fall back to the shell).
-  execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'inherit' })
+  try {
+    execSync(`"${oxideBin}" build --root "${proj}"`, { stdio: 'pipe' })
+  } catch (e) {
+    // Surface the CLI's own diagnostic (cargo error, RFN code) instead of
+    // a bare "Command failed" so a platform-specific build failure is
+    // readable from the CI log.
+    const out = e as { stdout?: Buffer; stderr?: Buffer }
+    throw new Error(
+      `fixture build failed:\n${String(out.stdout ?? '')}\n${String(out.stderr ?? '')}`,
+    )
+  }
   server = spawn(oxideBin, ['start', '--root', proj, '--port', '3220'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env } })
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
