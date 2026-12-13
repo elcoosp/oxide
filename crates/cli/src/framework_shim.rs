@@ -1569,6 +1569,16 @@ fn path_to_file_url(path: &std::path::Path) -> String {
         &raw
     };
     let s = s.replace('\\', "/");
+    // `file://` + the path works on POSIX (the path starts with `/`, giving
+    // the required three slashes) but NOT on Windows: `file://D:/a` parses
+    // `D:` as an authority (host `d`, empty port) and Node refuses it with
+    // `TypeError: Invalid URL` on import. The path form needs `file:///D:/a`
+    // (empty authority), so ensure the leading slash.
+    let s = if s.starts_with('/') {
+        s
+    } else {
+        format!("/{s}")
+    };
     let mut url = String::with_capacity(s.len() + 8);
     url.push_str("file://");
     for b in s.bytes() {
