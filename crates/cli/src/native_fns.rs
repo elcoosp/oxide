@@ -588,11 +588,38 @@ fn resolve_server_rs(specifier: &str, importer: &str, crate_dir: &Path) -> Optio
         .parent()
         .map_or_else(PathBuf::new, Path::to_path_buf);
     let candidate = normalize_path(&importer_dir.join(&target));
-    if candidate.starts_with(crate_dir) && candidate.is_file() {
+    if under_tree(&candidate, crate_dir) && candidate.is_file() {
         Some(candidate)
     } else {
         None
     }
+}
+
+/// Whether `path` lies under `base`, comparing NORMALIZED spellings: on
+/// Windows the two sides can arrive in different forms for the same
+/// location (`\\?\D:\...` from canonicalize vs `D:\...` from a bundler
+/// importer, either separator style, mixed case). A raw
+/// `Path::starts_with` compares components literally, so a verbatim
+/// `base` never matched a plain `path` (or vice versa) and the
+/// `.server.rs` resolve hook silently missed — the bundler then parsed
+/// the Rust file as JS (`CMP-PARSE`).
+fn under_tree(path: &Path, base: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let raw = p.to_string_lossy();
+        let plain = if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+            format!("\\\\{rest}")
+        } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+            rest.to_string()
+        } else {
+            raw.into_owned()
+        };
+        // Windows paths are case-insensitive; `/`-spelling for both sides.
+        plain.replace('\\', "/").to_ascii_lowercase()
+    }
+    let p = norm(path);
+    let b = norm(base);
+    let b = b.trim_end_matches('/');
+    p == b || p.starts_with(&format!("{b}/"))
 }
 
 /// Lexical normalization (no filesystem access): collapse `.` / `..` so a
@@ -635,7 +662,7 @@ pub fn server_rs_load_hook(
             return Ok(None);
         }
         let path = Path::new(id);
-        if !path.starts_with(&crate_dir) {
+        if !under_tree(path, &crate_dir) {
             return Ok(None);
         }
         let module_path = path
@@ -898,4 +925,41 @@ pub(crate) fn dev_native_consult(rootp: &Path, secret: &str) -> Option<Arc<dyn N
     // session's lifetime and dies with the runtime.
     drop(task);
     Some(source)
+}
+
+#[cfg(test)]
+mod under_tree_tests {
+    use super::under_tree;
+    use std::path::Path;
+
+    #[test]
+    fn verbatim_and_plain_spellings_of_one_location_match() {
+        // The Windows mismatch this guards: canonicalize yields the
+        // verbatim form, a bundler importer the plain one.
+        assert!(under_tree(
+            Path::new("D:\\a\\oxide\\examples\\app\\src\\x.server.rs"),
+            Path::new("\\\\?\\D:\\a\\oxide\\examples\\app"),
+        ));
+        assert!(under_tree(
+            Path::new("\\\\?\\D:\\a\\oxide\\examples\\app\\src\\x.server.rs"),
+            Path::new("D:\\a\\oxide\\examples\\app"),
+        ));
+        // Separator and case differences are the same location on Windows.
+        assert!(under_tree(
+            Path::new("d:/A/Oxide/examples/app/src/x.server.rs"),
+            Path::new("D:\\a\\oxide\\examples\\app"),
+        ));
+    }
+
+    #[test]
+    fn a_sibling_or_prefix_sharing_dir_does_not_match() {
+        assert!(!under_tree(
+            Path::new("D:\\a\\oxide\\examples\\app2\\x.server.rs"),
+            Path::new("D:\\a\\oxide\\examples\\app"),
+        ));
+        assert!(!under_tree(
+            Path::new("D:\\a\\oxide\\examples\\app"),
+            Path::new("D:\\a\\oxide\\examples\\app\\src"),
+        ));
+    }
 }
