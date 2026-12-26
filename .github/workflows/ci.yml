@@ -99,6 +99,33 @@ jobs:
       # The `--root` argument rides the `docs` parent command (clap
       # rejects it after the subcommand): `docs --root . generate --check`.
       - run: cargo run -p oxide-fw-cli --quiet -- docs --root . generate --check
+  type-fixture:
+    # V2-E02 tail: the `tsc --noEmit` type fixture (tests/types/). The REAL
+    # typegen runs over the fixture app (two routes declaring
+    # `searchSchema`) and the specs assert the generated `href` overloads
+    # reject wrong params, missing params and wrong search types exactly
+    # where annotated — in all four adapter packages. Exit 0 means every
+    # `@ts-expect-error` carried a real error and every unannotated call
+    # compiled.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install nasm (ravif's rav1e asm, same as the rust job)
+        run: sudo apt-get update && sudo apt-get install -y nasm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Generate the fixture's routes.d.ts with the real typegen
+        run: cargo run -p oxide-fw-cli --quiet -- routes --root tests/types/app
+      - name: Install the fixture's devDependencies
+        run: npm install --no-save --prefix tests/types typescript@5.9.0 @standard-schema/spec@1 react@19.3.1 vue@3.6.0-rc.11 svelte@5.36.0 solid-js@2.0.0-rc.14 @types/react@19.3.0
+      - name: tsc --noEmit over the specs
+        run: npx --prefix tests/types tsc -p tests/types/tsconfig.json --noEmit
   wasm32-edge:
     name: wasm32 edge bundle gate (P0-1c)
     runs-on: ubuntu-latest

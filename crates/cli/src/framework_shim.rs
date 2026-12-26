@@ -922,6 +922,10 @@ pub async fn build_framework_stack(
     // pre-A09 behavior — the wire is unchanged for them).
     module_source: oxide_fw_jshost::ModuleSource,
 ) -> FrameworkStack {
+    // V8Host rides the `v8` feature in jshost (its only consumers below are
+    // the same-gated backend arms) — an ungated import broke the
+    // `--no-default-features` CLI build the lint contract runs.
+    #[cfg(feature = "v8")]
     use oxide_fw_jshost::V8Host;
     use oxide_fw_jshost::{JsHost, NodeHost, PoolConfig};
     // Captured before any local `config_path = ...` shadows the parameter,

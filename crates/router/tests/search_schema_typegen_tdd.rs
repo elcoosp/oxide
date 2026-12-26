@@ -46,6 +46,7 @@ fn entry_with_root(
         // The scan is the source of truth, but `hasServerModule` is what
         // the manifest carries for the entry shape; mirror the fixture.
         has_server_module: server_source.is_some(),
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
         live: None,

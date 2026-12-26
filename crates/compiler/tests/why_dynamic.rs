@@ -226,3 +226,103 @@ fn reason_kind_trigger_names_match_the_scanner_vocabulary() {
     assert_eq!(ReasonKind::SearchParamRead.trigger(), "searchParams");
     assert_eq!(ReasonKind::UncachedFetch.trigger(), "fetch");
 }
+
+// ---------------------------------------------------------------------------
+// V2-E02 tail: the declared `searchSchema` discharges the SearchParamRead.
+//
+// Spec `docs/spec-v0.2-draft.md` §V2-E02: "Declaring `searchSchema` also
+// tells render-mode inference that listed keys are cache key dimensions
+// (not a dynamic read), so F16's `SearchParamRead` is satisfied by
+// declaring the schema." The base spec (§10.1 inference) words the same
+// rule: a route is static unless its load reads request-specific values —
+// "search params **not declared as cache keys**" being the trigger.
+//
+// The discharge-aware variants (`*_with_search_schema`) answer on the
+// declared contract; the frozen `infer_render_mode` / `infer_reasons`
+// contracts keep answering exactly what they answered before (the §10.1
+// and F16 pins above must never move).
+// ---------------------------------------------------------------------------
+
+use oxide_fw_compiler::{infer_reasons_with_search_schema, infer_render_mode_with_search_schema};
+
+#[test]
+fn e02_a_declared_schema_discharges_the_search_read() {
+    let src = fixture("search-declared.server.ts");
+    // The frozen contract first: undeclared, the read is a dynamic read.
+    assert_eq!(infer_render_mode(&src, "search.server.ts").mode, "dynamic");
+    // Declared: the read is a cache-key dimension, not a dynamic read.
+    let m = infer_render_mode_with_search_schema(&src, "search-declared.server.ts");
+    assert_eq!(m.mode, "static", "the declared schema discharges the read");
+    assert!(
+        m.trigger.is_none(),
+        "no dynamic trigger remains: {:?}",
+        m.trigger
+    );
+}
+
+#[test]
+fn e02_the_discharge_keeps_other_request_reads_dynamic() {
+    // The declared schema speaks only for the search params: a cookie read
+    // in the same module still flips the mode, naming the cookie read.
+    let src = "export const searchSchema = { q: null };\n\
+               export async function load({ cookies, searchParams }) {\n\
+               \x20 const sid = cookies.get('session');\n\
+               \x20 return { sid, q: searchParams.get('q') };\n\
+               }\n";
+    let m = infer_render_mode_with_search_schema(src, "mixed.server.ts");
+    assert_eq!(m.mode, "dynamic", "a cookie read is still request-scoped");
+    assert_eq!(m.trigger, Some("cookies"), "the trigger names the live read");
+}
+
+#[test]
+fn e02_reasons_drop_the_search_row_but_keep_the_rest() {
+    let src = fixture("search-declared.server.ts");
+    let discharged = infer_reasons_with_search_schema(&src, "search-declared.server.ts");
+    assert!(
+        discharged.iter().all(|r| r.kind != ReasonKind::SearchParamRead),
+        "the discharged read leaves no OX-DYN row: {discharged:?}"
+    );
+    // The frozen collect-all contract still reports both hits.
+    let frozen = infer_reasons(&src, "search-declared.server.ts");
+    assert!(
+        frozen.iter().any(|r| r.kind == ReasonKind::SearchParamRead),
+        "the frozen walk keeps reporting the read"
+    );
+}
+
+#[test]
+fn e02_a_schema_less_module_answers_identically_on_both_variants() {
+    // The declared-schema variant must be a pure narrowing: with no
+    // declaration in the module, both spellings answer the same mode and
+    // the same reason set (no behavior change sneaks in behind the flag).
+    for name in ["cookie.server.ts", "header.server.ts", "fetch.server.ts"] {
+        let src = fixture(name);
+        let plain_mode = infer_render_mode(&src, name);
+        let declared_mode = infer_render_mode_with_search_schema(&src, name);
+        assert_eq!(plain_mode.mode, declared_mode.mode, "{name} mode drifts");
+        assert_eq!(
+            plain_mode.trigger, declared_mode.trigger,
+            "{name} trigger drifts"
+        );
+        let plain_reasons = infer_reasons(&src, name);
+        let declared_reasons = infer_reasons_with_search_schema(&src, name);
+        assert_eq!(plain_reasons, declared_reasons, "{name} reasons drift");
+    }
+}
+
+#[test]
+fn e02_a_foreign_binding_named_search_schema_v2_is_not_a_declaration() {
+    // The discharge rides the scanner's token-safe predicate contract
+    // (§V2-E02: `searchSchemaV2` or a `function` export never mark the
+    // route) — the compiler side repeats the same token-safety pin so the
+    // two layers cannot drift apart.
+    let src = "export const searchSchemaV2 = { q: null };\n\
+               export async function load({ searchParams }) {\n\
+               \x20 return { q: searchParams.get('q') };\n\
+               }\n";
+    let m = infer_render_mode_with_search_schema(src, "v2.server.ts");
+    assert_eq!(
+        m.mode, "dynamic",
+        "a near-miss binding name is not a declaration"
+    );
+}

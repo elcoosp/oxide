@@ -6852,6 +6852,7 @@ dependencies = [
  "oxc_span 0.155.0",
  "oxc_transformer 0.155.0",
  "oxide-fw-diagnostics",
+ "oxide-fw-router",
  "rsvelte_svelte_compile",
  "serde",
  "serde_json",

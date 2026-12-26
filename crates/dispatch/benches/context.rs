@@ -95,6 +95,7 @@ fn mixed_entries(n: usize) -> Vec<RouteEntry> {
                 render_mode: None,
                 tags: Vec::new(),
                 has_server_module: i % 2 == 0,
+                has_search_schema: false,
                 needs_parent: false,
                 live: None,
                 priority: None,

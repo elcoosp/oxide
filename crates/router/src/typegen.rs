@@ -634,6 +634,7 @@ mod tests {
             render_mode: None,
             tags: Vec::new(),
             has_server_module: false,
+            has_search_schema: false,
             slot: None,
             needs_parent: false,
             live: None,

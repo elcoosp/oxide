@@ -175,6 +175,18 @@ pub struct RouteEntry {
     /// `oxide_fw_server::governor::parse_priority`.
     #[serde(default)]
     pub priority: Option<String>,
+    /// V2-E02 tail: `true` when this page's `page.server.ts` declares
+    /// `export const searchSchema` (the one token-safe scan
+    /// [`crate::declares_search_schema`] answers). The base spec's §10.1
+    /// inference rule ("search params not declared as cache keys" trigger
+    /// the dynamic mode) and the §V2-E02 sentence give the flag two
+    /// consumers: the compiler's discharge-aware inference treats the
+    /// loader's search read as a non-dynamic read, and the dispatch route
+    /// stage folds the request's declared search dimension into the §11 L0
+    /// params spelling. Additive like `live`/`priority`; the scanner's scan
+    /// is the one source of truth (the manifest row reports it).
+    #[serde(default, rename = "hasSearchSchema")]
+    pub has_search_schema: bool,
 }
 
 /// V2-F05: the per-route live configuration read from `page.server.ts`.
@@ -790,6 +802,7 @@ mod dispatch_index_tdd {
             render_mode: None,
             tags: vec![],
             has_server_module: false,
+            has_search_schema: false,
             needs_parent: false,
             slot: None,
             live: None,

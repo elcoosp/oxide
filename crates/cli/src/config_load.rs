@@ -130,15 +130,28 @@ pub(crate) fn refine_render_modes_from_ast(
             continue;
         }
         let route_id = e.id.0.strip_suffix("/page").unwrap_or(&e.id.0).to_string();
+        // V2-E02 tail: the discharge-aware variants — the two inference
+        // calls consult the router's one `declares_search_schema` scan so a
+        // module that DECLARED the schema has its search read discharged
+        // (the base spec's §10.1 "search params not declared as cache
+        // keys" rule): the read stops flipping the mode to `dynamic` and
+        // leaves no OX-DYN row (the route stage keys the declared search
+        // dimension into the L0 params instead). The route tree's scanned
+        // `has_search_schema` flag is the same predicate's answer — the
+        // source is already in hand here, so the variants re-derive it
+        // through the same one definition rather than re-reading.
         let rows: Vec<oxide_fw_compiler::RouteReasonRow> =
-            oxide_fw_compiler::infer_reasons(&source, &server.to_string_lossy())
+            oxide_fw_compiler::infer_reasons_with_search_schema(&source, &server.to_string_lossy())
                 .iter()
                 .map(oxide_fw_compiler::DynamicReason::row)
                 .collect();
         if !rows.is_empty() {
             reasons.insert(route_id, rows);
         }
-        let m = oxide_fw_compiler::infer_render_mode(&source, &server.to_string_lossy());
+        let m = oxide_fw_compiler::infer_render_mode_with_search_schema(
+            &source,
+            &server.to_string_lossy(),
+        );
         e.render_mode = Some(m.mode.to_string());
     }
     write_routes_reasons(root, &reasons);
@@ -211,6 +224,7 @@ pub(crate) async fn scan_routes(
                 render_mode: None,
                 tags: Vec::new(),
                 has_server_module: false,
+                has_search_schema: false,
                 needs_parent: false,
                 slot: None,
             });
@@ -352,6 +366,7 @@ pub(crate) async fn scan_routes(
                     render_mode: None,
                     tags: Vec::new(),
                     has_server_module: false,
+                    has_search_schema: false,
                     needs_parent: false,
                     slot: None,
                 });

@@ -317,6 +317,54 @@ impl L0Cache {
     }
 }
 
+/// V2-E02 tail: fold the declared search dimension into the §11 L0 params
+/// spelling. A route whose `page.server.ts` declares a `searchSchema` reads
+/// its search as cache-key dimensions (§V2-E02; base spec §10.1 "search
+/// params not declared as cache keys"), so the request's query pairs join
+/// the path params in the key — `path&k=v` — and a search-carrying request
+/// keys separately from the canonical (seeded) entry instead of colliding
+/// with it.
+///
+/// `None` (no query) leaves the params spelling byte-identical: the
+/// canonical request's key is exactly the pre-E02 key, so the PERF-04 seed
+/// contract and every existing route's keys are untouched. `Some(dim)`
+/// appends the dimension with the same `k=v` spelling the path pairs use
+/// (`params.join("&")`; an empty params spelling is just the dimension).
+#[must_use]
+pub fn params_with_search_dimension(params: &str, search: Option<&str>) -> String {
+    match search {
+        None => params.to_string(),
+        Some(dim) if dim.is_empty() => params.to_string(),
+        Some(dim) if params.is_empty() => dim.to_string(),
+        Some(dim) => format!("{params}&{dim}"),
+    }
+}
+
+#[cfg(test)]
+mod params_with_search_dimension_tests {
+    use super::params_with_search_dimension;
+
+    #[test]
+    fn the_canonical_request_keeps_the_byte_identical_key() {
+        assert_eq!(params_with_search_dimension("slug=a", None), "slug=a");
+        assert_eq!(
+            params_with_search_dimension("slug=a", Some("")),
+            "slug=a",
+            "an empty dimension is no dimension"
+        );
+    }
+
+    #[test]
+    fn a_search_carrying_request_keys_separately_from_the_canonical_one() {
+        assert_eq!(
+            params_with_search_dimension("slug=a", Some("page=2")),
+            "slug=a&page=2"
+        );
+        // A static route with no path params keys the dimension alone.
+        assert_eq!(params_with_search_dimension("", Some("page=2")), "page=2");
+    }
+}
+
 /// A cached response ready to serve, with the nonce still a sentinel.
 ///
 /// P-03: holds the shared `Arc<Entry>` (no body copy on a hit) and

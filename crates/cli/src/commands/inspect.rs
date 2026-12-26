@@ -638,7 +638,10 @@ pub(crate) async fn cmd_why_route(
         );
         return Ok(0);
     };
-    let mode = oxide_fw_compiler::infer_render_mode(&source, &display_path);
+    // V2-E02 tail: the discharge-aware variant — a declared
+    // `searchSchema` makes the search read a cache-key dimension, not a
+    // dynamic read (§10.1 "search params not declared as cache keys").
+    let mode = oxide_fw_compiler::infer_render_mode_with_search_schema(&source, &display_path);
     outln!(w, "route {route_id} — mode: {}", mode.mode);
     // V2-F04 (§15.4): the L0-key experiment dimension. An experiment
     // evaluated natively becomes a `|exp:` dimension on the L0 key, so a
@@ -683,7 +686,9 @@ pub(crate) async fn cmd_why_route(
             );
         }
     }
-    let reasons = oxide_fw_compiler::infer_reasons(&source, &display_path);
+    // The same discharge: a declared schema's search read leaves no
+    // OX-DYN row — the why report never advises an applied fix.
+    let reasons = oxide_fw_compiler::infer_reasons_with_search_schema(&source, &display_path);
     tracing::debug!(
         route = %route_id,
         reasons = reasons.len(),

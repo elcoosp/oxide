@@ -12,6 +12,11 @@ repository.workspace = true
 
 [dependencies]
 oxide-fw-diagnostics = { workspace = true }
+# V2-E02 tail: the discharge-aware inference consults the router's one
+# token-safe `declares_search_schema` scan — the SAME predicate the typegen
+# walk answers from, so the inference can never disagree with the manifest
+# about what a declared schema is.
+oxide-fw-router = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # V2-F16: spans on the inference seams (the parse-failure fallback path and

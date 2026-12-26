@@ -31,6 +31,7 @@ fn entry(id: &str, kind: RouteKind, segments: &[&str], file: &str) -> RouteEntry
         render_mode: None,
         tags: vec![],
         has_server_module: false,
+        has_search_schema: false,
         needs_parent: false,
         slot: None,
         live: None,

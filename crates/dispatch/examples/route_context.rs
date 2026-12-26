@@ -49,6 +49,7 @@ fn entry(id: &str, kind: RouteKind) -> RouteEntry {
         // The blog layout carries a `layout.server.ts` — the §9.2 load
         // specs only include layouts with a server module.
         has_server_module: id == "routes/blog/layout",
+        has_search_schema: false,
         needs_parent: false,
         live: None,
         priority: None,

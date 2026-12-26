@@ -30,6 +30,7 @@ fn page_entry(id: &str, segments: &[&str]) -> RouteEntry {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         needs_parent: false,
         live: None,
         priority: None,

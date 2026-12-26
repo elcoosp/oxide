@@ -85,6 +85,46 @@ pub fn action_from_query(url: &str) -> Option<String> {
     Some(oxide_fw_server::percent_decode(rest))
 }
 
+/// V2-E02 tail: the canonical **search dimension** of a URL's query — the
+/// sorted `k=v` pairs joined with `&`, `None` when the query is absent or
+/// empty. The route stage folds this into the §11 L0 params spelling for a
+/// page route whose `page.server.ts` declares a `searchSchema`, so a
+/// search-carrying request keys separately from the canonical (seeded)
+/// entry instead of colliding with it (§V2-E02: "listed keys are cache key
+/// dimensions").
+///
+/// Determinism rules (pinned): the sort is by `(key, value)` so the pair
+/// order the client chose never changes the key; repeated keys keep every
+/// occurrence (a schema may surface an array — collapsing one would answer
+/// one request's bytes for the other's); the raw, percent-encoded spelling
+/// is kept verbatim (a key component, never a decoded value — distinct
+/// encoded spellings are distinct keys, and a value embedding `&`/`=` stays
+/// unambiguous inside its own pair); a valueless `?flag` keys as `flag=`;
+/// the fragment never reaches the dimension. Unlisted keys key too —
+/// without a Rust-side view of the schema's listed keys, every pair is a
+/// conservative dimension (a cache miss renders fresh; never wrong bytes).
+#[must_use]
+pub fn search_dimension(url: &str) -> Option<String> {
+    let q = url.split_once('?')?.1;
+    let q = q.split('#').next().unwrap_or(q);
+    if q.is_empty() {
+        return None;
+    }
+    let mut pairs: Vec<(&str, &str)> = q
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split_once('=').unwrap_or((p, "")))
+        .collect();
+    pairs.sort_unstable();
+    Some(
+        pairs
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

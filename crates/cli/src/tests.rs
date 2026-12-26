@@ -365,6 +365,7 @@ fn swappable_route_tree_store_and_load_round_trip() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -381,6 +382,7 @@ fn swappable_route_tree_store_and_load_round_trip() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -633,6 +635,7 @@ fn tree_with_server_route() -> std::sync::Arc<oxide_fw_router::RouteTree> {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -777,6 +780,7 @@ async fn no_server_module_skips_loader() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -4691,6 +4695,7 @@ fn tree_with_page_and_middleware() -> std::sync::Arc<oxide_fw_router::RouteTree>
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -4704,6 +4709,7 @@ fn tree_with_page_and_middleware() -> std::sync::Arc<oxide_fw_router::RouteTree>
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -4842,6 +4848,7 @@ fn tree_with_two_middleware_layers() -> std::sync::Arc<oxide_fw_router::RouteTre
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     };
@@ -4856,6 +4863,7 @@ fn tree_with_two_middleware_layers() -> std::sync::Arc<oxide_fw_router::RouteTre
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     };
@@ -5003,6 +5011,7 @@ fn tree_with_layout_and_parentless_page() -> std::sync::Arc<oxide_fw_router::Rou
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -5016,6 +5025,7 @@ fn tree_with_layout_and_parentless_page() -> std::sync::Arc<oxide_fw_router::Rou
         render_mode: Some("static".into()),
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -5034,6 +5044,7 @@ fn tree_with_page_and_server_module() -> std::sync::Arc<oxide_fw_router::RouteTr
         render_mode: Some("static".into()),
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -5052,6 +5063,7 @@ fn tree_with_static_page_and_middleware() -> std::sync::Arc<oxide_fw_router::Rou
         render_mode: Some("static".into()),
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -5065,6 +5077,7 @@ fn tree_with_static_page_and_middleware() -> std::sync::Arc<oxide_fw_router::Rou
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -8053,6 +8066,7 @@ fn tree_with_page_and_middleware_chain() -> std::sync::Arc<oxide_fw_router::Rout
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -8066,6 +8080,7 @@ fn tree_with_page_and_middleware_chain() -> std::sync::Arc<oxide_fw_router::Rout
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -8079,6 +8094,7 @@ fn tree_with_page_and_middleware_chain() -> std::sync::Arc<oxide_fw_router::Rout
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -10394,6 +10410,7 @@ fn compute_layout_chain_finds_root_and_nested_layouts() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -10408,6 +10425,7 @@ fn compute_layout_chain_finds_root_and_nested_layouts() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -10422,6 +10440,7 @@ fn compute_layout_chain_finds_root_and_nested_layouts() {
         render_mode: Some("static".into()),
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -10447,6 +10466,7 @@ fn compute_layout_chain_finds_root_and_nested_layouts() {
         render_mode: Some("static".into()),
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -11853,6 +11873,7 @@ fn tree_with_layout_and_page_server_modules() -> std::sync::Arc<oxide_fw_router:
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true, // ← layout loader arm must run
+        has_search_schema: false,
         needs_parent: false,
         slot: None,
     });
@@ -11866,6 +11887,7 @@ fn tree_with_layout_and_page_server_modules() -> std::sync::Arc<oxide_fw_router:
         render_mode: Some("dynamic".into()),
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         needs_parent: false, // ← sequential arm, not parallel
         slot: None,
     });
@@ -12403,6 +12425,7 @@ async fn action_set_cookie_survives_200_rerender() {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -13040,6 +13063,7 @@ fn refusal_facts_entry(id: &str, kind: oxide_fw_router::RouteKind) -> oxide_fw_r
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     }
@@ -14839,6 +14863,7 @@ fn tree_with_endpoint_route() -> std::sync::Arc<oxide_fw_router::RouteTree> {
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -18160,6 +18185,7 @@ fn tree_with_page_endpoint_and_middleware() -> std::sync::Arc<oxide_fw_router::R
         render_mode: None,
         tags: Vec::new(),
         has_server_module: true,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -18173,6 +18199,7 @@ fn tree_with_page_endpoint_and_middleware() -> std::sync::Arc<oxide_fw_router::R
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -18186,6 +18213,7 @@ fn tree_with_page_endpoint_and_middleware() -> std::sync::Arc<oxide_fw_router::R
         render_mode: None,
         tags: Vec::new(),
         has_server_module: false,
+        has_search_schema: false,
         slot: None,
         needs_parent: false,
     });
@@ -18601,5 +18629,157 @@ async fn a05_middleware_session_mutation_still_persists() {
         decoded.to_value().get("role"),
         Some(&serde_json::Value::String("editor".into())),
         "the persisted cookie carries the refinement"
+    );
+}
+
+// ------------------------------------------------ V2-E02 tail: the declared search dimension
+//
+// Spec `docs/spec-v0.2-draft.md` §V2-E02: "Declaring `searchSchema` also
+// tells render-mode inference that listed keys are **cache key dimensions**
+// (not a dynamic read)". The inference half is pinned in
+// `oxide-fw-compiler` (`why_dynamic::e02_*`); these pins drive the REAL
+// dispatch pipeline (the `build_dispatch` closure) over the §11 L0 plane:
+// a route whose entry carries `has_search_schema: true` keys its response
+// per the request's query pairs — a search-carrying request never answers
+// the canonical (seeded) entry's bytes — while an undeclared route keeps
+// the pre-E02 byte-identical key (the PERF-04 seed contract).
+
+use oxide_fw_router::RouteEntry as E02Entry;
+
+fn e02_tree(has_search_schema: bool) -> std::sync::Arc<oxide_fw_router::RouteTree> {
+    let mut tree = oxide_fw_router::RouteTree::new();
+    tree.insert(E02Entry {
+        live: None,
+        priority: None,
+        id: oxide_fw_router::RouteId("routes/index".into()),
+        kind: oxide_fw_router::RouteKind::Page,
+        segments: vec![],
+        file: std::path::PathBuf::from("index/page.tsx"),
+        render_mode: Some("static".into()),
+        tags: Vec::new(),
+        has_server_module: false,
+        has_search_schema,
+        slot: None,
+        needs_parent: false,
+    });
+    std::sync::Arc::new(tree)
+}
+
+fn e02_cache_header(resp: &oxide_fw_server::OxideResponse) -> Option<&str> {
+    resp.headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-oxide-fw-cache"))
+        .map(|(_, v)| v.as_str())
+}
+
+#[tokio::test]
+async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_one() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tier: Arc<dyn oxide_fw_cache::CacheHandler> =
+        Arc::new(oxide_fw_cache::TieredCache::new(8 * 1024 * 1024));
+    let l0 = Arc::new(l0_cache::L0Cache::new(
+        tier,
+        "test-build",
+        std::time::Duration::from_secs(300),
+    ));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let renderer: Option<Arc<dyn oxide_fw_server::PageRenderer>> = {
+        let c = Arc::clone(&calls);
+        Some(Arc::new(CountingRenderer { calls: c }))
+    };
+    let dispatch = build_dispatch(
+        e02_tree(true),
+        Arc::new(oxide_fw_server::Metrics::new()),
+        crate::DispatchOpts {
+            page_renderer: renderer,
+            routes_root: routes_root(),
+            l0: Some(Arc::clone(&l0)),
+            ..Default::default()
+        },
+    );
+
+    // The canonical request renders (the seed-shaped miss)…
+    let canonical = dispatch(test_request("GET", "/")).await;
+    assert_eq!(canonical.status, 200);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the canonical miss renders");
+    // …and a search-carrying request renders AGAIN: the declared dimension
+    // keys `page=2` separately from the canonical entry (the pre-E02 key
+    // would have collided both onto one entry).
+    let paged = dispatch(test_request("GET", "/?page=2")).await;
+    assert_eq!(paged.status, 200);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the search-carrying request must not answer the canonical entry"
+    );
+    // The pair order the client chose never changes the key.
+    let reordered = dispatch(test_request("GET", "/?b=2&a=1")).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "a new pair set renders");
+    let _ = reordered;
+    let reordered_again = dispatch(test_request("GET", "/?a=1&b=2")).await;
+    assert!(
+        matches!(e02_cache_header(&reordered_again), Some("L0-hit") | Some("L0-coalesced")),
+        "the sorted dimension keys identically for a reordered query: {:?}",
+        reordered_again.headers
+    );
+    // Repeats of each dimension are hits now.
+    let paged_again = dispatch(test_request("GET", "/?page=2")).await;
+    assert!(
+        matches!(e02_cache_header(&paged_again), Some("L0-hit") | Some("L0-coalesced")),
+        "the paged request hit its own dimension: {:?}",
+        paged_again.headers
+    );
+    let canonical_again = dispatch(test_request("GET", "/")).await;
+    assert!(
+        matches!(e02_cache_header(&canonical_again), Some("L0-hit") | Some("L0-coalesced")),
+        "the canonical request hit the canonical entry: {:?}",
+        canonical_again.headers
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "no extra render after every dimension warmed"
+    );
+}
+
+#[tokio::test]
+async fn e02_an_undeclared_route_keeps_the_pre_e02_query_agnostic_key() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let tier: Arc<dyn oxide_fw_cache::CacheHandler> =
+        Arc::new(oxide_fw_cache::TieredCache::new(8 * 1024 * 1024));
+    let l0 = Arc::new(l0_cache::L0Cache::new(
+        tier,
+        "test-build",
+        std::time::Duration::from_secs(300),
+    ));
+    let renderer: Option<Arc<dyn oxide_fw_server::PageRenderer>> =
+        Some(Arc::new(CountingRenderer {
+            calls: Arc::new(AtomicUsize::new(0)),
+        }));
+    let dispatch = build_dispatch(
+        e02_tree(false),
+        Arc::new(oxide_fw_server::Metrics::new()),
+        crate::DispatchOpts {
+            page_renderer: renderer,
+            routes_root: routes_root(),
+            l0: Some(Arc::clone(&l0)),
+            ..Default::default()
+        },
+    );
+
+    let first = dispatch(test_request("GET", "/")).await;
+    assert_eq!(first.status, 200);
+    // The zero-drift rule: without the declaration the query is NOT a key
+    // dimension — the search-carrying request hits the canonical entry
+    // exactly as every pre-E02 static route did.
+    let second = dispatch(test_request("GET", "/?page=2")).await;
+    assert!(
+        matches!(e02_cache_header(&second), Some("L0-hit") | Some("L0-coalesced")),
+        "the undeclared route keeps the query-agnostic key: {:?}",
+        second.headers
     );
 }

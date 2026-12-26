@@ -341,10 +341,30 @@ pub(crate) fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
     let l0_params = {
         let mut ks: Vec<(&String, &String)> = params.iter().collect();
         ks.sort();
-        ks.iter()
+        let mut spelling = ks
+            .iter()
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
-            .join("&")
+            .join("&");
+        // V2-E02 tail: the declared search dimension. A route whose
+        // `page.server.ts` declares a `searchSchema` reads its search as
+        // cache-key dimensions (the base spec's §10.1 "search params not
+        // declared as cache keys" rule — the inference no longer flips the
+        // route to `dynamic` for the read), so the §11 L0 key must carry
+        // the request's own query pairs or `/?page=2` would answer the
+        // canonical (seeded) `/` entry's bytes. The canonical, query-less
+        // request keys byte-identically to the pre-E02 spelling — the
+        // PERF-04 seed contract and every existing key are untouched.
+        if matched
+            .as_ref()
+            .is_some_and(|m| m.route.has_search_schema)
+        {
+            spelling = l0_cache::params_with_search_dimension(
+                &spelling,
+                oxide_fw_dispatch::url::search_dimension(&req_owned.url).as_deref(),
+            );
+        }
+        spelling
     };
     // §11.2 / §14.1: fingerprint exactly the headers `cache.l0.vary` names.
     let l0_vary = l0_cache::vary_of(&req_owned.headers, vary_headers);

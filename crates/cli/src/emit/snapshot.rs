@@ -1,6 +1,12 @@
 //! Moved verbatim from lib.rs by `scripts/split_cli.py` (V2-A01).
 
+// OxideError is only constructed inside the `v8`-gated `emit_snapshot_blob`
+// arm; the not-v8 arm never names it (the mirror fn at the bottom of the
+// file returns a fixed placeholder).
+#[cfg(feature = "v8")]
 use crate::{OxideError, Path, Writer};
+#[cfg(not(feature = "v8"))]
+use crate::{Path, Writer};
 
 /// §4.4: lint each route's server module for top-level side effects that
 /// break V8 snapshots — a `setTimeout`, `setInterval`, `new WebSocket` or

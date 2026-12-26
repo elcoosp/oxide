@@ -38,6 +38,7 @@ pub fn synthetic_entries(n: usize) -> Vec<RouteEntry> {
                 render_mode: None,
                 tags: vec![],
                 has_server_module: false,
+                has_search_schema: false,
                 needs_parent: false,
                 live: None,
                 priority: None,

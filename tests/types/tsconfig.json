@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": [],
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "@oxide-fw/core/client": ["../../packages/core/src/client/index.ts"],
+      "@oxide-fw/core": ["../../packages/core/src/index.ts"],
+      "@oxide-fw/react": ["../../packages/react/src/index.ts"],
+      "@oxide-fw/vue": ["../../packages/vue/src/index.ts"],
+      "@oxide-fw/svelte": ["../../packages/svelte/src/index.ts"],
+      "@oxide-fw/solid": ["../../packages/solid/src/index.ts"]
+    }
+  },
+  "include": [
+    "app/src/**/*.ts",
+    "app/src/**/*.tsx",
+    "app/.oxide/types/**/*.d.ts",
+    "specs/**/*.ts",
+    "specs/**/*.tsx"
+  ]
+}

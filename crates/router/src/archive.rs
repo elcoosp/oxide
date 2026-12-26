@@ -42,6 +42,9 @@ pub(crate) struct ArchEntry {
     pub live: Option<crate::RouteLive>,
     /// V2-F12: the route's overload priority (additive, like `live`).
     pub priority: Option<String>,
+    /// V2-E02 tail: the page's declared `searchSchema` (additive, like
+    /// `priority`) — the mmap tree answers the dispatch L0 keying from it.
+    pub has_search_schema: bool,
 }
 
 impl From<&RouteEntry> for ArchEntry {
@@ -58,6 +61,7 @@ impl From<&RouteEntry> for ArchEntry {
             slot: e.slot.clone(),
             live: e.live,
             priority: e.priority.clone(),
+            has_search_schema: e.has_search_schema,
         }
     }
 }
@@ -91,6 +95,7 @@ pub(crate) fn entry_from_arch(a: &ArchivedArchEntry) -> RouteEntry {
             .map(std::string::ToString::to_string)
             .collect(),
         has_server_module: a.has_server_module,
+        has_search_schema: a.has_search_schema,
         slot: arch_opt_to_owned(&a.slot),
         needs_parent: a.needs_parent,
         live: a.live.as_ref().map(|l| crate::RouteLive {
@@ -318,6 +323,7 @@ mod tests {
             render_mode: None,
             tags: Vec::new(),
             has_server_module: false,
+            has_search_schema: false,
             slot: None,
             needs_parent: false,
             live: None,

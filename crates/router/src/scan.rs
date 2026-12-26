@@ -198,9 +198,18 @@ fn route_entry_for(
         RouteKind::Layout => modules.layout_server.as_ref(),
         _ => None,
     };
-    let needs_parent = server_module
-        .and_then(|s| fs::read_to_string(dir.join(s)).ok())
-        .is_some_and(|c| calls_parent(&c));
+    // ONE read of the server module feeds both source-derived verdicts:
+    // the §9.2 `parent()` call and — pages only — the V2-E02
+    // `searchSchema` declaration (the flag the typegen manifest row and
+    // the dispatch L0 keying answer from).
+    let server_src = server_module.and_then(|s| fs::read_to_string(dir.join(s)).ok());
+    let needs_parent = server_src.as_deref().is_some_and(calls_parent);
+    let has_search_schema = match kind {
+        RouteKind::Page => server_src
+            .as_deref()
+            .is_some_and(crate::declares_search_schema),
+        _ => false,
+    };
     Some(RouteEntry {
         id: RouteId(id),
         kind,
@@ -213,6 +222,7 @@ fn route_entry_for(
         needs_parent,
         live,
         priority,
+        has_search_schema,
     })
 }
 

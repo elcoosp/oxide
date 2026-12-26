@@ -106,6 +106,22 @@ impl<'a> MatchedView<'a> {
         }
     }
 
+    /// Whether the matched route's `page.server.ts` declares a
+    /// `searchSchema` (the V2-E02 tail) — read in place on both arms, so
+    /// the dispatch route stage's L0 keying materializes nothing. The
+    /// flag's consumers: the compiler's discharge-aware inference (the
+    /// loader's search read is not a dynamic read) and the route stage's
+    /// declared search dimension in the §11 L0 params spelling.
+    #[must_use]
+    pub fn has_search_schema(&self) -> bool {
+        match self {
+            Self::Live { m, .. } => m.route.has_search_schema,
+            Self::Archived { tree, m } => {
+                tree.root().entries.as_slice()[m.route_index].has_search_schema
+            }
+        }
+    }
+
     /// The layout chain, outer to inner — the same chain the owned
     /// `MatchResult` carries (the P-02 cached chain for the owned tree,
     /// the entry-scan chain for the archive).
@@ -165,6 +181,7 @@ mod tests {
             render_mode: None,
             tags: Vec::new(),
             has_server_module: false,
+            has_search_schema: false,
             needs_parent: false,
             live: None,
             priority: None,

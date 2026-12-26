@@ -1,0 +1,18 @@
+{
+  "name": "@oxide/type-fixture",
+  "private": true,
+  "description": "V2-E02 tail: the tsc --noEmit type fixture. The CI typecheck job runs the REAL typegen over app/ (`oxide routes --root tests/types/app`) and then `tsc -p . --noEmit`: every `// @ts-expect-error` line must carry a real error (wrong params, missing params, wrong search types), every unannotated call must compile — the generated `routes.d.ts` overloads are the type check, in all four adapter packages.",
+  "scripts": {
+    "typegen": "oxide routes --root app",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@standard-schema/spec": "^1.0.0",
+    "@types/react": "^19.3.0",
+    "react": "^19.3.1",
+    "solid-js": "^2.0.0-rc.14",
+    "svelte": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vue": "^3.6.0-rc.11"
+  }
+}

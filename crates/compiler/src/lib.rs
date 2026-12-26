@@ -1558,6 +1558,88 @@ pub fn infer_reasons(source: &str, path: &str) -> Vec<DynamicReason> {
     }
 }
 
+/// The §V2-E02 tail of [`infer_render_mode`]: the same first-hit inference
+/// with the declared-`searchSchema` contract applied.
+///
+/// Spec `docs/spec-v0.2-draft.md` §V2-E02: "Declaring `searchSchema` also
+/// tells render-mode inference that listed keys are **cache key
+/// dimensions** (not a dynamic read), so F16's `SearchParamRead` is
+/// satisfied by declaring the schema" — the base spec words the same rule
+/// (§10.1 inference: the dynamic trigger is "search params not declared as
+/// cache keys"). A module whose source declares `export const searchSchema`
+/// (the router's one token-safe scan, the same predicate the typegen walk
+/// and the manifest answer from) has its `searchParams` reads discharged:
+/// they no longer flip the mode to `dynamic`, because the data plane keys
+/// the declared dimensions into the §11 L0 response cache
+/// (`oxide_fw_dispatch::url::search_dimension` folds them into the params
+/// spelling).
+///
+/// Every other request-scoped read (`cookies`, `request.headers`,
+/// `locals`) keeps its frozen §10.1 behavior — a declared schema speaks
+/// only for the search params.
+#[must_use]
+pub fn infer_render_mode_with_search_schema(source: &str, path: &str) -> InferredMode {
+    infer_render_mode_inner(source, path, discharges_search(source))
+}
+
+/// The §V2-E02 tail of [`infer_reasons`]: the same collect-all walk with
+/// the declared-`searchSchema` contract applied.
+///
+/// A read the declared schema discharges ([`ReasonKind::SearchParamRead`] in
+/// a module declaring `export const searchSchema`) leaves no `OX-DYN` row:
+/// the why report never advises a fix the loader has already applied, and
+/// the `.oxide/routes.reasons.json` side-car lists only the reads that
+/// still make the route dynamic. Every other kind is reported exactly as
+/// [`infer_reasons`] reports it.
+#[must_use]
+pub fn infer_reasons_with_search_schema(source: &str, path: &str) -> Vec<DynamicReason> {
+    let _span = tracing::debug_span!("infer_reasons_search_schema", path = %path).entered();
+    match collect_request_hits_discharged(source, path, discharges_search(source)) {
+        Some(hits) => hits.iter().map(|hit| hit.reason(source)).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Whether `source` declares a `searchSchema` under the router's one
+/// token-safe scan (the §V2-E02 contract: `export const searchSchema`
+/// with an initializer or a type annotation; `searchSchemaV2` and a
+/// `function` export are different bindings).
+fn discharges_search(source: &str) -> bool {
+    oxide_fw_router::declares_search_schema(source)
+}
+
+/// The shared first-hit mode core: `discharge` drops the
+/// [`ReasonKind::SearchParamRead`] hits before the scan (the §V2-E02
+/// declared-schema contract); the frozen [`infer_render_mode`] contract is
+/// this function with `discharge = false`.
+fn infer_render_mode_inner(source: &str, path: &str, discharge: bool) -> InferredMode {
+    match collect_request_hits_discharged(source, path, discharge) {
+        None => InferredMode {
+            mode: "dynamic",
+            trigger_span: None,
+            trigger: None,
+        },
+        Some(hits) => match hits
+            .iter()
+            .find(|hit| hit.kind != ReasonKind::UncachedFetch)
+        {
+            // An UncachedFetch never flips the mode (it reads no request
+            // state): the first-hit contract scans past it, exactly what
+            // the pre-F16 visitor answered.
+            Some(hit) => InferredMode {
+                mode: "dynamic",
+                trigger_span: Some(hit.span),
+                trigger: Some(hit.kind.trigger()),
+            },
+            None => InferredMode {
+                mode: "static",
+                trigger_span: None,
+                trigger: None,
+            },
+        },
+    }
+}
+
 /// One request-scoped read found by the AST walk, before line/snippet
 /// enrichment.
 struct Hit {
@@ -1649,31 +1731,19 @@ fn collect_request_hits(source: &str, path: &str) -> Option<Vec<Hit>> {
 /// [`infer_reasons`] instead.
 #[must_use]
 pub fn infer_render_mode(source: &str, path: &str) -> InferredMode {
-    match collect_request_hits(source, path) {
-        None => InferredMode {
-            mode: "dynamic",
-            trigger_span: None,
-            trigger: None,
-        },
-        Some(hits) => match hits
-            .iter()
-            .find(|hit| hit.kind != ReasonKind::UncachedFetch)
-        {
-            // An UncachedFetch never flips the mode (it reads no request
-            // state): the first-hit contract scans past it, exactly what
-            // the pre-F16 visitor answered.
-            Some(hit) => InferredMode {
-                mode: "dynamic",
-                trigger_span: Some(hit.span),
-                trigger: Some(hit.kind.trigger()),
-            },
-            None => InferredMode {
-                mode: "static",
-                trigger_span: None,
-                trigger: None,
-            },
-        },
+    infer_render_mode_inner(source, path, false)
+}
+
+/// The hit walk with the §V2-E02 discharge applied: `discharge` drops the
+/// `searchParams` hits of a module that declared a `searchSchema` (they are
+/// cache-key dimensions, not a dynamic read). `discharge = false` is the
+/// byte-identical frozen walk.
+fn collect_request_hits_discharged(source: &str, path: &str, discharge: bool) -> Option<Vec<Hit>> {
+    let mut hits = collect_request_hits(source, path)?;
+    if discharge {
+        hits.retain(|hit| hit.kind != ReasonKind::SearchParamRead);
     }
+    Some(hits)
 }
 
 fn walk_stmt_for_request_reads(
