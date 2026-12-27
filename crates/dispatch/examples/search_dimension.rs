@@ -8,8 +8,8 @@
 //! canonical request keeps its byte-identical pre-E02 key. Run:
 //! `cargo run -p oxide-fw-dispatch --example search_dimension`.
 
-use oxide_fw_dispatch::url::search_dimension;
 use oxide_fw_cli::l0_cache::params_with_search_dimension;
+use oxide_fw_dispatch::url::search_dimension;
 
 fn main() {
     let urls = [

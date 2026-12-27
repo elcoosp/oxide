@@ -94,7 +94,9 @@ fn e02_the_flag_rides_the_archive_and_the_view_reads_both_trees() {
     let live_view = MatchedView::live(&tree, "/").unwrap();
     assert!(live_view.has_search_schema(), "the live arm reads the flag");
     assert!(
-        !MatchedView::live(&tree, "/blog").unwrap().has_search_schema(),
+        !MatchedView::live(&tree, "/blog")
+            .unwrap()
+            .has_search_schema(),
         "the plain page stays unmarked in the live arm"
     );
 

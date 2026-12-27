@@ -16,6 +16,7 @@ export {
 } from './client/islands.ts'
 export { attachDeferGlue, wireDeferreds, DeferredClient, type SwapDetail } from './client/defer-glue.ts'
 export { enhance, type EnhanceForm, type EnhanceOptions } from './client/enhance.ts'
+export { outbox } from './client/outbox.ts'
 // §V2-F07: the resumable-fetch lifecycle (the router's data fetch rides it;
 // app code calling a streamed, `resumable(...)`-marked endpoint imports it).
 export { resumableFetch, type ResumableFetchOptions } from './client/resume.ts'

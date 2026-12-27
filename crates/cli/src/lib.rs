@@ -126,6 +126,11 @@ mod precompile_cache;
 // (the cmd_doctor wiring + the spec's fake-probe pins live here).
 pub mod doctor_checks;
 mod record_wire;
+// V2-F14: the server idempotency wire's public face — the L1-backed store,
+// the dispatch-closure wrap and the pipeline's fn gate the boot composes.
+// The stage's decision core lives in the dispatch crate; these are the
+// production call sites it waited for.
+pub mod idem_wire;
 
 // ----------------------------------------------------------------- helpers
 

@@ -650,7 +650,7 @@ fn offline_schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "description": "V2-F14: the offline-first knobs. Wired: the CLI emission gate writes dist/sw.js from the produced client manifest and the boot module answers the worker's activate fan-out with a queue flush; the server-side stage the outbox's retries hit is dispatch::idem::stage_idempotency (the x-oxide-idem replay key). A bad precache spelling or a wrong-typed knob fails the load (CFG-OFFLINE).",
+        "description": "V2-F14: the offline-first knobs. Wired: the CLI emission gate writes dist/sw.js from the produced client manifest and the boot module answers the worker's activate fan-out with a queue flush; the server-side stage the outbox's retries hit is dispatch::idem::stage_idempotency over the boot's L1 tier (the x-oxide-idem replay key — a same-key POST replays the first execution's bytes, the handler runs once; cli::idem_wire composes it into the dispatch closure and the server-fn gate). A bad precache spelling or a wrong-typed knob fails the load (CFG-OFFLINE).",
         "properties": {
             "enabled": {
                 "type": "boolean",

@@ -271,7 +271,11 @@ fn e02_the_discharge_keeps_other_request_reads_dynamic() {
                }\n";
     let m = infer_render_mode_with_search_schema(src, "mixed.server.ts");
     assert_eq!(m.mode, "dynamic", "a cookie read is still request-scoped");
-    assert_eq!(m.trigger, Some("cookies"), "the trigger names the live read");
+    assert_eq!(
+        m.trigger,
+        Some("cookies"),
+        "the trigger names the live read"
+    );
 }
 
 #[test]
@@ -279,7 +283,9 @@ fn e02_reasons_drop_the_search_row_but_keep_the_rest() {
     let src = fixture("search-declared.server.ts");
     let discharged = infer_reasons_with_search_schema(&src, "search-declared.server.ts");
     assert!(
-        discharged.iter().all(|r| r.kind != ReasonKind::SearchParamRead),
+        discharged
+            .iter()
+            .all(|r| r.kind != ReasonKind::SearchParamRead),
         "the discharged read leaves no OX-DYN row: {discharged:?}"
     );
     // The frozen collect-all contract still reports both hits.

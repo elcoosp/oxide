@@ -826,7 +826,38 @@ pub(crate) async fn start_server_inner_full(
     // P0-2: the boot's Limits, hoisted so BOTH consumers speak one value —
     // the pipeline's request caps and the dispatch deps' data-envelope
     // bound (the `max_data_envelope` twin) derive from this one literal.
-    let limits = oxide_fw_server::Limits::default();
+    // P1 hardening knob: the per-peer connection cap defaults to 64, which
+    // a benchmark harness or a deployment behind one NAT outgrows. Honours
+    // `OXIDE_MAX_PER_IP` (the same shape as `OXIDE_DRAIN_SECS`) instead of
+    // forcing a recompile.
+    let mut limits = oxide_fw_server::Limits::default();
+    if let Some(n) = std::env::var("OXIDE_MAX_PER_IP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        limits.max_per_ip = n.max(1);
+    }
+    // V2-F14: the server idempotency wire — the L1-backed store the
+    // offline outbox's `x-oxide-idem` retries consult (§V2-F14 "look up
+    // `idem:<key>` in L1"). One store, two surfaces: the dispatch closure
+    // (form actions and route endpoints) and the pipeline's server-fn
+    // gate. The store rides the stack's typed tier whenever the boot
+    // carries one (dev included — the convenience is a fact of the tier,
+    // not of the L0 response plane); a boot without a tier (the test
+    // stack) keeps the pre-F14 shapes, the header ignored.
+    let idem_store: Option<std::sync::Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore>> =
+        stack.cache_tier_typed.clone().map(|tier| {
+            let store: std::sync::Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore> =
+                std::sync::Arc::new(crate::idem_wire::L1IdempotencyStore::new(tier));
+            store
+        });
+    let fn_idempotency: Option<std::sync::Arc<dyn oxide_fw_server::FnIdempotency>> =
+        idem_store.as_ref().map(|store| {
+            let gate: std::sync::Arc<dyn oxide_fw_server::FnIdempotency> = std::sync::Arc::new(
+                crate::idem_wire::L1FnIdempotency::new(std::sync::Arc::clone(store)),
+            );
+            gate
+        });
     let pipeline = std::sync::Arc::new(oxide_fw_server::Pipeline {
         // A3: OG endpoint rate limit. The rasterization is CPU-bound and the
         // endpoint is unauthenticated; 10 renders per peer per minute bounds
@@ -857,6 +888,10 @@ pub(crate) async fn start_server_inner_full(
         image_endpoint,
         og_endpoint,
         server_fns,
+        // V2-F14: the server-fn idempotency gate (the offline outbox's
+        // server half) over the boot's own store — the fn arm replays a
+        // retried submit's envelope instead of re-running the fn.
+        fn_idempotency,
         actions: actions.clone(),
         // Hoisted above so the dispatch deps below thread the SAME limits
         // into the data route's envelope bound (P0-2: one Limits, one
@@ -1522,6 +1557,10 @@ pub(crate) async fn start_server_inner_full(
         // through it (the F33 emitter's live call site). `None` in dev
         // (the `is_dev` arm above); the un-wired boot stays silent.
         l0_tiered,
+        // V2-F14: the boot's idempotency store — the closure half of the
+        // offline outbox's server wire (the A04 wrapper composes
+        // `stage_idempotency` around every POST carrying the header).
+        idem_store: idem_store.clone(),
         actions,
         archived,
         pool: stack.pool.clone(),

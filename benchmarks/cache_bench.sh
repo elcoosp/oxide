@@ -71,7 +71,7 @@ for fx in smoke-app-react smoke-app-vue smoke-app-svelte smoke-app-solid; do
         # spawn + TCP connect (20+ ms per invocation) and hides the real
         # server-side cost.
         line=$(curl -s -o /dev/null -D - "http://127.0.0.1:$port/" 2>/dev/null)
-        state=$(printf '%s\n' "$line" | awk 'tolower($1)=="x-oxide-cache:" { print tolower($2); exit }')
+        state=$(printf '%s\n' "$line" | awk 'tolower($1)=="x-oxide-fw-cache:" { print tolower($2); exit }')
         lat=$(printf '%s\n' "$line" | awk -F'total;dur=' '
             NF>1 { split($2, a, ","); print a[1]; exit }
         ')

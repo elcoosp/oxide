@@ -146,3 +146,6 @@ function swRegistration(): SwRegistration | null {
   const sw = (navigator as { serviceWorker?: SwRegistration }).serviceWorker
   return sw ?? null
 }
+
+/** The default outbox queue the offline wire rides: `enhance(form, { outbox })`. */
+export const outbox: OutboxQueue = { enqueue }

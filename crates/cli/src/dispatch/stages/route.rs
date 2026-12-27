@@ -355,10 +355,7 @@ pub(crate) fn stage_route(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
         // canonical (seeded) `/` entry's bytes. The canonical, query-less
         // request keys byte-identically to the pre-E02 spelling — the
         // PERF-04 seed contract and every existing key are untouched.
-        if matched
-            .as_ref()
-            .is_some_and(|m| m.route.has_search_schema)
-        {
+        if matched.as_ref().is_some_and(|m| m.route.has_search_schema) {
             spelling = l0_cache::params_with_search_dimension(
                 &spelling,
                 oxide_fw_dispatch::url::search_dimension(&req_owned.url).as_deref(),

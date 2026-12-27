@@ -81,6 +81,15 @@ impl oxide_fw_jshost::FetchHandler for CliFetchHandler {
 /// parallelism, floored at 2 so a single-core box still has a spare worker
 /// for a concurrent render + loader.
 fn render_pool_size() -> usize {
+    // Operator knob: `OXIDE_RENDER_WORKERS` overrides the derived size (a
+    // box with spare cores can out-run the render lane's single-threaded
+    // JS workers). Unset keeps the available-parallelism default.
+    if let Some(n) = std::env::var("OXIDE_RENDER_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return n.max(1);
+    }
     std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
         .max(2)
