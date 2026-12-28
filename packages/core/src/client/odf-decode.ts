@@ -559,7 +559,7 @@ function applyOp(v: unknown, op: unknown): unknown {
       if (path.length === 0) throw new OdfError('ODP-PATH', 'del path is empty')
       const parent = slotOf(v, path.slice(0, -1))
       const lastSeg = path[path.length - 1]
-      if (typeof lastSeg === 'number' || !isPlainObject(parent)) {
+      if (typeof lastSeg !== 'string' || !isPlainObject(parent)) {
         throw new OdfError('ODP-DEL', 'del target is not an object key')
       }
       delete parent[lastSeg]
@@ -624,7 +624,7 @@ function slotOf(v: unknown, path: unknown[]): unknown {
         throw new OdfError('ODP-PATH', `missing key "${seg}"`)
       }
       cur = obj[seg]
-    } else {
+    } else if (typeof seg === 'number') {
       if (!Array.isArray(cur)) {
         throw new OdfError('ODP-PATH', `index ${String(seg)} cannot walk this value`)
       }
@@ -632,6 +632,8 @@ function slotOf(v: unknown, path: unknown[]): unknown {
         throw new OdfError('ODP-PATH', `missing index ${String(seg)}`)
       }
       cur = cur[seg]
+    } else {
+      throw new OdfError('ODP-PATH', `path segment ${String(seg)} is not a key or index`)
     }
   }
   return cur
@@ -647,6 +649,9 @@ function assignAt(v: unknown, path: unknown[], value: unknown): unknown {
     }
     ;(parent as Record<string, unknown>)[lastSeg] = value
     return v
+  }
+  if (typeof lastSeg !== 'number') {
+    throw new OdfError('ODP-PATH', `last segment ${String(lastSeg)} is not an index`)
   }
   if (!Array.isArray(parent)) {
     throw new OdfError('ODP-PATH', `index ${String(lastSeg)} cannot walk this value`)

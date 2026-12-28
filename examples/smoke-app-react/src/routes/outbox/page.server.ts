@@ -7,7 +7,7 @@ import { appendFileSync, readFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const log = () => {
-  const dir = join(process.cwd(), '.oxide')
+  const dir = join(process.env.OXIDE_ROOT ?? process.cwd(), '.oxide')
   mkdirSync(dir, { recursive: true })
   return join(dir, 'outbox-inserts.log')
 }

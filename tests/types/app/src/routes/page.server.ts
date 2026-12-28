@@ -8,7 +8,7 @@ export const searchSchema = {
   '~standard': {
     version: 1,
     vendor: 'oxide-type-fixture',
-    validate(value: unknown): import('@standard-schema/spec').Result<{ page: number }> {
+    validate(value: unknown): import('@standard-schema/spec').StandardSchemaV1.Result<{ page: number }> {
       const raw = (value as Record<string, unknown>)?.page
       const page = typeof raw === 'string' ? Number(raw) : raw
       if (typeof page === 'number' && Number.isInteger(page) && page > 0) {

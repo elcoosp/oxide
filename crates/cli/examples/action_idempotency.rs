@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use oxide_fw_cli::idem_wire::{L1FnIdempotency, L1IdempotencyStore, around_dispatch};
 use oxide_fw_dispatch::idem::IdempotencyStore;
+use oxide_fw_server::FnIdempotency;
 
 /// The "action" the pins count: a real server runs the route's insert.
 static ACTION_RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -46,7 +47,11 @@ async fn main() {
         Box::pin(async { action_handler("hello").await })
     })
     .await;
-    println!("  first submit : {} {}", first.status, first.body.clone());
+    println!(
+        "  first submit : {} {}",
+        first.status,
+        String::from_utf8_lossy(&first.body)
+    );
     let replay = around_dispatch(store.as_ref(), "flush-1", || {
         Box::pin(async { action_handler("hello").await })
     })
@@ -54,7 +59,7 @@ async fn main() {
     println!(
         "  retry (same key): {} {}",
         replay.status,
-        replay.body.clone()
+        String::from_utf8_lossy(&replay.body)
     );
     assert_eq!(first.body, replay.body, "the replay is the first bytes");
     assert_eq!(
@@ -76,7 +81,7 @@ async fn main() {
     println!(
         "  first fn call : {} {}",
         fn_first.status,
-        fn_first.body.clone()
+        String::from_utf8_lossy(&fn_first.body)
     );
     let fn_replay = gate
         .around(
@@ -87,7 +92,7 @@ async fn main() {
     println!(
         "  replayed fn call: {} {}",
         fn_replay.status,
-        fn_replay.body.clone()
+        String::from_utf8_lossy(&fn_replay.body)
     );
     assert_eq!(
         fn_first.body, fn_replay.body,

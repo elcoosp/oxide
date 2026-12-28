@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // §V2-F14 acceptance: "Playwright offline mode: submit the form, go
 // online, exactly one server-side insert."
@@ -11,6 +12,8 @@ import { join } from 'node:path'
 // loop: offline submit → outbox enqueue (`ox:form-queued`) → online flush
 // (the SW fan-out or the `online` listener) → the retried POST replays
 // the first execution's bytes with the action run exactly once.
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 const APP_ROOT = process.env.OXIDE_SMOKE_ROOT
   ? join(process.env.OXIDE_SMOKE_ROOT, 'examples', 'smoke-app-react')

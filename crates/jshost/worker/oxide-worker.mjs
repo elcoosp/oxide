@@ -1373,6 +1373,12 @@ async function dispatchFrameworkRender(id, input) {
 // its source, and every relative import specifier inside a compiled file is
 // rewritten to point at the compiled temp file of its target.
 const serverModuleCache = new Map();
+// Single-flight for cold compiles: concurrent requests for the same entry
+// share one compile+write instead of each rewriting the process-shared
+// `.oxide/transform/<hash>.ts` scratch file (a reader could catch a
+// partially written file and fail the import).
+const serverModuleCompiles = new Map();
+let serverModuleWriteSeq = 0;
 
 // B-13: per-module compiled result, keyed by the content+path hash. An
 // unchanged module reuses both the compiled code and its temp path, so a
@@ -1428,6 +1434,18 @@ async function resolveRelative(fromPath, spec, pathMod) {
 }
 
 async function compileServerModule(entryPath) {
+  const inflight = serverModuleCompiles.get(entryPath);
+  if (inflight) return inflight;
+  const run = compileServerModuleInner(entryPath).finally(() => {
+    if (serverModuleCompiles.get(entryPath) === run) {
+      serverModuleCompiles.delete(entryPath);
+    }
+  });
+  serverModuleCompiles.set(entryPath, run);
+  return run;
+}
+
+async function compileServerModuleInner(entryPath) {
   const fs = await import("node:fs/promises");
   const crypto = await import("node:crypto");
 
@@ -1575,7 +1593,14 @@ async function compileServerModule(entryPath) {
         continue;
       } catch { /* temp file was cleaned up; rewrite below */ }
     }
-    await fs.writeFile(info.tmpPath, info.content, "utf8");
+    const scratch = `${info.tmpPath}.${process.pid}.${serverModuleWriteSeq++}.tmp`;
+    try {
+      await fs.writeFile(scratch, info.content, "utf8");
+      await fs.rename(scratch, info.tmpPath);
+    } catch (e) {
+      await fs.rm(scratch, { force: true }).catch(() => {});
+      throw e;
+    }
   }
   if (prev?.tmpPath && prev.tmpPath !== entryInfo.tmpPath) {
     await fs.rm(prev.tmpPath, { force: true }).catch(() => {});

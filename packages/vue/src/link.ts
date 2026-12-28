@@ -78,7 +78,7 @@ export function Link(props: LinkProps, ctx?: { slots?: LinkSlots }): VNode {
       'data-ox-link': true,
       ...anchorProps,
     },
-    label,
+    label ?? undefined,
   )
 }
 
