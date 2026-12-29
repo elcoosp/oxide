@@ -157,7 +157,7 @@ fn route_search_map_names_the_per_route_search_dimension() {
         "the per-route search map is emitted"
     );
     assert!(
-        dts.contains("`/blog/${string}`: S.InferOutput<typeof s_blog_slug>;"),
+        dts.contains("[k: `/blog/${string}`]: S.InferOutput<typeof s_blog_slug>;"),
         "the declaring route maps to the inferred output"
     );
     assert!(

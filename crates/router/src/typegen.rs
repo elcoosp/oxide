@@ -58,6 +58,18 @@ fn ts_lit(pattern: &str) -> String {
     }
 }
 
+/// A map key for the given pattern: a quoted literal for static patterns,
+/// a template-literal *index signature* for parameterised ones — a bare
+/// template literal is not a valid property name in a type literal
+/// (`TS1131`), which is what made the emitted `.d.ts` fail `tsc`.
+fn ts_key(pattern: &str) -> String {
+    if pattern.contains("${string}") {
+        format!("[k: `{pattern}`]")
+    } else {
+        format!("\"{pattern}\"")
+    }
+}
+
 /// One deduped route row for type emission: (ts pattern, encoded pattern,
 /// param names, sibling `page.server.ts` path).
 /// One typegen row: a URL-addressable entry and its resolved server
@@ -205,9 +217,9 @@ fn push_route_type_decls(
     }
     w(dts, format_args!("\nexport type RouteParams = {{\n"));
     for row in rows {
-        let lit = ts_lit(&row.ts);
+        let key = ts_key(&row.ts);
         let val = params_object(&row.params);
-        w(dts, format_args!("  {lit}: {val};\n"));
+        w(dts, format_args!("  {key}: {val};\n"));
     }
     w(dts, format_args!("}};\n"));
     // §8.3: loaders receive the request's parsed search params
@@ -225,8 +237,9 @@ fn push_route_type_decls(
     w(dts, format_args!("\nexport type LoaderEvent = {{\n"));
     for row in rows {
         let lit = ts_lit(&row.ts);
+        let key = ts_key(&row.ts);
         let val = params_object(&row.params);
-        w(dts, format_args!("  {lit}: {{\n"));
+        w(dts, format_args!("  {key}: {{\n"));
         w(dts, format_args!("    route: {lit};\n"));
         w(dts, format_args!("    params: {val};\n"));
         if row.search {
@@ -252,14 +265,14 @@ fn push_route_type_decls(
     if rows.iter().any(|r| r.search) {
         w(dts, format_args!("\nexport type RouteSearch = {{\n"));
         for row in rows {
-            let lit = ts_lit(&row.ts);
+            let key = ts_key(&row.ts);
             if row.search {
                 w(
                     dts,
-                    format_args!("  {lit}: S.InferOutput<typeof {}>;\n", row.import),
+                    format_args!("  {key}: S.InferOutput<typeof {}>;\n", row.import),
                 );
             } else {
-                w(dts, format_args!("  {lit}: LoaderSearchParams;\n"));
+                w(dts, format_args!("  {key}: LoaderSearchParams;\n"));
             }
         }
         w(dts, format_args!("}};\n"));
@@ -384,8 +397,8 @@ fn push_route_data(dts: &mut String, rows: &[RouteRow]) {
                 })
             })
             .unwrap_or_else(|| "unknown".to_string());
-        let lit = ts_lit(&row.ts);
-        w(dts, format_args!("  {lit}: {data_ty};\n"));
+        let key = ts_key(&row.ts);
+        w(dts, format_args!("  {key}: {data_ty};\n"));
     }
     w(dts, format_args!("}};\n"));
 }
@@ -769,7 +782,7 @@ mod tests {
             "  \"/blog\": {\n    route: \"/blog\";\n    params: Record<string, never>;\n    searchParams: LoaderSearchParams;\n    url: string;\n    method: string;\n  };"
         ));
         assert!(dts.contains(
-            "  `/blog/${string}`: {\n    route: `/blog/${string}`;\n    params: { slug: string };\n    searchParams: LoaderSearchParams;\n    url: string;\n    method: string;\n  };"
+            "  [k: `/blog/${string}`]: {\n    route: `/blog/${string}`;\n    params: { slug: string };\n    searchParams: LoaderSearchParams;\n    url: string;\n    method: string;\n  };"
         ));
     }
 
@@ -805,7 +818,7 @@ mod tests {
         let t = tree(vec![annotated, plain]);
         let dts = fs::read_to_string(t.typegen_with_root(tmp.path(), &root).unwrap()).unwrap();
         assert!(
-            dts.contains("`/blog/${string}`: { title: string };"),
+            dts.contains("[k: `/blog/${string}`]: { title: string };"),
             "annotated route contributes its LoaderData type"
         );
         assert!(

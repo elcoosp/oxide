@@ -1532,9 +1532,8 @@ pub fn csp_headers_with_nonce(
     trusted_types: &str,
 ) -> Vec<(String, String)> {
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<
-        Mutex<std::collections::HashMap<(String, String), Vec<(String, String)>>>,
-    > = OnceLock::new();
+    type Templates = std::collections::HashMap<(String, String), Vec<(String, String)>>;
+    static CACHE: OnceLock<Mutex<Templates>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
     let key = (mode.to_string(), trusted_types.to_string());
     {
