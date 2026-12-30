@@ -333,8 +333,7 @@ impl L0Cache {
 #[must_use]
 pub fn params_with_search_dimension(params: &str, search: Option<&str>) -> String {
     match search {
-        None => params.to_string(),
-        Some(dim) if dim.is_empty() => params.to_string(),
+        None | Some("") => params.to_string(),
         Some(dim) if params.is_empty() => dim.to_string(),
         Some(dim) => format!("{params}&{dim}"),
     }

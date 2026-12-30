@@ -261,12 +261,22 @@ async fn the_endpoint_is_rate_limited_per_peer() {
 async fn a_swapped_index_never_serves_stale_l1_hits() {
     let dir = tempfile::tempdir().unwrap();
     let index_dir = dir.path().join("index");
+    let staging = std::cell::Cell::new(0usize);
     let rebuild = |docs: &[SearchDocument]| {
-        if index_dir.exists() {
-            std::fs::remove_dir_all(&index_dir).unwrap();
-        }
-        TantivyIndex::build_in_dir(docs, &SearchEngineOptions::default(), &index_dir)
+        // Build into a fresh sibling and swap it in by rename: an open
+        // `Index` (the swapped-in handle below) keeps mmaps and a
+        // background writer alive in the directory, so a delete-then-
+        // build races it with `DirectoryNotEmpty`.
+        let n = staging.get() + 1;
+        staging.set(n);
+        let next = dir.path().join(format!("index-{n}"));
+        TantivyIndex::build_in_dir(docs, &SearchEngineOptions::default(), &next)
             .expect("the rebuild commits");
+        if index_dir.exists() {
+            let trash = dir.path().join(format!("trash-{n}"));
+            std::fs::rename(&index_dir, &trash).expect("the previous index moves aside");
+        }
+        std::fs::rename(&next, &index_dir).expect("the rebuild swaps in");
     };
     let doc = |body: &str| SearchDocument {
         id: "posts/a".into(),

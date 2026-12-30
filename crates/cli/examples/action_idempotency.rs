@@ -21,7 +21,7 @@ use oxide_fw_server::FnIdempotency;
 /// The "action" the pins count: a real server runs the route's insert.
 static ACTION_RUNS: AtomicUsize = AtomicUsize::new(0);
 
-async fn action_handler(text: &str) -> oxide_fw_server::OxideResponse {
+fn action_handler(text: &str) -> oxide_fw_server::OxideResponse {
     let run = ACTION_RUNS.fetch_add(1, Ordering::SeqCst) + 1;
     println!("  [action] executed (run {run}) for text={text:?} — the insert happens here");
     oxide_fw_server::OxideResponse::new(
@@ -44,7 +44,7 @@ async fn main() {
     // --- Surface 1: the dispatch closure (form actions, route endpoints) ---
     println!("\n-- the dispatch closure: one key, one execution --");
     let first = around_dispatch(store.as_ref(), "flush-1", || {
-        Box::pin(async { action_handler("hello").await })
+        Box::pin(async { action_handler("hello") })
     })
     .await;
     println!(
@@ -53,7 +53,7 @@ async fn main() {
         String::from_utf8_lossy(&first.body)
     );
     let replay = around_dispatch(store.as_ref(), "flush-1", || {
-        Box::pin(async { action_handler("hello").await })
+        Box::pin(async { action_handler("hello") })
     })
     .await;
     println!(
@@ -72,7 +72,7 @@ async fn main() {
     println!("\n-- the server-fn gate: `POST /_oxide/fn/<id>` --");
     let gate = L1FnIdempotency::new(Arc::clone(&store));
     let run_fn = |id: &'static str| {
-        Box::pin(async move { action_handler(id).await })
+        Box::pin(async move { action_handler(id) })
             as std::pin::Pin<
                 Box<dyn std::future::Future<Output = oxide_fw_server::OxideResponse> + Send>,
             >

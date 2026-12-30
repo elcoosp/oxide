@@ -981,7 +981,7 @@ async fn concurrent_cold_middleware_calls_compile_once() {
         wait_ready(&node_pool, 0).await.is_some(),
         "the node worker reports ready"
     );
-    let pool: Arc<dyn Pool> = Arc::new(node_pool);
+    let pool: Arc<dyn Pool> = node_pool;
 
     let dir = tempfile::tempdir().unwrap();
     let mw = dir.path().join("middleware.ts");

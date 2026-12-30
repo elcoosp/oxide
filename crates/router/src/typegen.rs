@@ -567,12 +567,6 @@ pub(crate) fn typegen_impl(
     if rows.iter().any(|r| r.search) {
         dts.push_str("  export type Search<R extends OxideRoutes> = RouteSearch[R];\n");
     }
-    // V2-E02: the per-route search accessor (validated output for
-    // declaring routes, the raw record otherwise) — same any-declared gate
-    // as the map above.
-    if rows.iter().any(|r| r.search) {
-        dts.push_str("  export type Search<R extends OxideRoutes> = RouteSearch[R];\n");
-    }
     dts.push_str("}\n");
 
     let dts_path = types_dir.join("routes.d.ts");

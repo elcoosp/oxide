@@ -8,6 +8,9 @@ export const searchSchema = {
   '~standard': {
     version: 1,
     vendor: 'oxide-type-fixture',
+    // Standard Schema's InferOutput reads this phantom property — a real
+    // schema library publishes it so consumers can infer the output type.
+    types: undefined as unknown as { input: Record<string, string>; output: { tag: string } },
     validate(value: unknown): import('@standard-schema/spec').StandardSchemaV1.Result<{ tag: string }> {
       const raw = (value as Record<string, unknown>)?.tag
       if (typeof raw === 'string' && raw.length > 0) {

@@ -19,6 +19,7 @@ export default function Outbox({ data }: { data?: Record<string, unknown> }) {
     // The outbox arms the offline wire: an offline submit (or a fetch
     // TypeError) enqueues with the `x-oxide-idem` key instead of erroring.
     const dispose = enhance(form, { outbox })
+    form.dataset.outboxReady = 'true'
     return dispose
   }, [])
   const lines = (data?.lines as string[] | undefined) ?? []

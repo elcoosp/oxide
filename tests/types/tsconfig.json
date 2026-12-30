@@ -18,6 +18,9 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
+      "oxide": [
+        "app/.oxide/types/routes.d.ts"
+      ],
       "@oxide-fw/core/client": [
         "../../packages/core/src/client/index.ts"
       ],

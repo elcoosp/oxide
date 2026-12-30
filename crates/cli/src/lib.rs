@@ -188,9 +188,6 @@ struct CliInspector {
     state: oxide_fw_dev::InspectorState,
 }
 
-#[cfg(test)]
-mod tests;
-
 // ─── §15-E: extended plugin hooks (resolveId + load) ─────────────────────────
 //
 // Additive: these use the same `plugin:load` / `plugin:call` worker ops that
@@ -491,3 +488,6 @@ pub use build::ppr_seed::{
     PprSeedSource, PprShellSeed, PprShellSeedRow, l0_params_string, parse_ppr_shell_seed,
     ppr_shell_seed_manifest, ppr_shell_seed_rows,
 };
+
+#[cfg(test)]
+mod tests;

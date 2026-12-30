@@ -18727,7 +18727,7 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
     assert!(
         matches!(
             e02_cache_header(&reordered_again),
-            Some("L0-hit") | Some("L0-coalesced")
+            Some("L0-hit" | "L0-coalesced")
         ),
         "the sorted dimension keys identically for a reordered query: {:?}",
         reordered_again.headers
@@ -18737,7 +18737,7 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
     assert!(
         matches!(
             e02_cache_header(&paged_again),
-            Some("L0-hit") | Some("L0-coalesced")
+            Some("L0-hit" | "L0-coalesced")
         ),
         "the paged request hit its own dimension: {:?}",
         paged_again.headers
@@ -18746,7 +18746,7 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
     assert!(
         matches!(
             e02_cache_header(&canonical_again),
-            Some("L0-hit") | Some("L0-coalesced")
+            Some("L0-hit" | "L0-coalesced")
         ),
         "the canonical request hit the canonical entry: {:?}",
         canonical_again.headers
@@ -18792,10 +18792,7 @@ async fn e02_an_undeclared_route_keeps_the_pre_e02_query_agnostic_key() {
     // exactly as every pre-E02 static route did.
     let second = dispatch(test_request("GET", "/?page=2")).await;
     assert!(
-        matches!(
-            e02_cache_header(&second),
-            Some("L0-hit") | Some("L0-coalesced")
-        ),
+        matches!(e02_cache_header(&second), Some("L0-hit" | "L0-coalesced")),
         "the undeclared route keeps the query-agnostic key: {:?}",
         second.headers
     );
@@ -19139,7 +19136,7 @@ async fn idem_wire_replays_a_redirect_action_verbatim() {
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-        .map(|(_, v)| v.to_string());
+        .map(|(_, v)| v.clone());
     assert_eq!(location.as_deref(), Some("/comment"));
     let second = dispatch(idem_post("flush-redir", "hello")).await;
     assert_eq!(second.status, 303);
@@ -19147,7 +19144,7 @@ async fn idem_wire_replays_a_redirect_action_verbatim() {
         .headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-        .map(|(_, v)| v.to_string());
+        .map(|(_, v)| v.clone());
     assert_eq!(
         location, location_again,
         "the replay answers the same redirect"

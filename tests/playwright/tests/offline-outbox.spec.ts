@@ -75,6 +75,9 @@ test.describe('V2-F14 offline outbox acceptance', () => {
   }) => {
     resetLog()
     await page.goto(`${BASE}/outbox`)
+    // Hydrate before going offline: a Firefox/WebKit page cut off mid-boot
+    // falls into the router's 404 fallback instead of running the form.
+    await page.waitForSelector('form[data-outbox-ready="true"]')
 
     // Offline: the submit enqueues instead of erroring — the form hears
     // `ox:form-queued` with the id that becomes the `x-oxide-idem` key.
