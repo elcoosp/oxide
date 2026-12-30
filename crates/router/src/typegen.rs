@@ -553,7 +553,6 @@ pub(crate) fn typegen_impl(
     // `export type LoaderData = …` contributes that type; a route with no
     // annotation is `unknown` (honest — we do not infer from arbitrary TS).
     push_route_data(&mut dts, &rows);
-    dts.push_str("};\n");
     dts.push_str(
         "\nexport type PageProps<R extends OxideRoutes> = {\n  data: RouteData[R];\n  params: RouteParams[R];\n};\n",
     );

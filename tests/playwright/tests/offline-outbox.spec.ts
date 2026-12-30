@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test'
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { existsSync } from 'node:fs'
 
 // §V2-F14 acceptance: "Playwright offline mode: submit the form, go
 // online, exactly one server-side insert."
@@ -19,6 +22,37 @@ const APP_ROOT = process.env.OXIDE_SMOKE_ROOT
   ? join(process.env.OXIDE_SMOKE_ROOT, 'examples', 'smoke-app-react')
   : join(__dirname, '..', '..', '..', 'examples', 'smoke-app-react')
 const LOG = join(APP_ROOT, '.oxide', 'outbox-inserts.log')
+
+// Every spec file spawns its own `oxide start` (the suite runs serially and
+// shares the smoke fixture's .oxide dir); a dedicated port keeps this spec's
+// outbox state from colliding with another spec's server.
+const PORT = 3110
+const BASE = `http://127.0.0.1:${PORT}`
+const oxideBin = join(__dirname, '..', '..', '..', 'target', 'debug', process.platform === 'win32' ? 'oxide.exe' : 'oxide')
+let server: ChildProcess | undefined
+
+test.beforeAll(async () => {
+  if (!existsSync(oxideBin)) {
+    throw new Error(`oxide binary missing at ${oxideBin}; run \`cargo build -p oxide-fw-cli\` first`)
+  }
+  server = spawn(oxideBin, ['start', '--root', APP_ROOT, '--port', String(PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env },
+  })
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${BASE}/_oxide/health`)
+      if (r.ok) return
+    } catch { /* not up */ }
+    await sleep(250)
+  }
+  throw new Error('oxide start did not come up within 30s')
+})
+
+test.afterAll(() => {
+  server?.kill('SIGTERM')
+})
 
 function resetLog(): void {
   mkdirSync(join(APP_ROOT, '.oxide'), { recursive: true })
@@ -38,10 +72,9 @@ test.describe('V2-F14 offline outbox acceptance', () => {
   test('offline submit flushes once online and a same-key replay never re-inserts', async ({
     page,
     context,
-    baseURL,
   }) => {
     resetLog()
-    await page.goto('/outbox')
+    await page.goto(`${BASE}/outbox`)
 
     // Offline: the submit enqueues instead of erroring — the form hears
     // `ox:form-queued` with the id that becomes the `x-oxide-idem` key.
@@ -95,7 +128,7 @@ test.describe('V2-F14 offline outbox acceptance', () => {
         })
         return { status: res.status, body: await res.text() }
       },
-      { url: `${baseURL}/outbox?/persist`, key: id },
+      { url: `${BASE}/outbox?/persist`, key: id },
     )
     expect(replay.status, 'the replay answers the first execution').toBe(200)
     expect(inserts(), 'the replay never re-inserted').toEqual([first])

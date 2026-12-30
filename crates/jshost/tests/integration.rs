@@ -973,14 +973,15 @@ async fn concurrent_cold_middleware_calls_compile_once() {
     }
 
     let count = Arc::new(Counting(AtomicUsize::new(0)));
-    let pool =
-        Arc::new(NodePool::spawn("node", NodeHost::worker_script_default(), node_cfg(1)).unwrap());
+    let node_pool =
+        NodePool::spawn("node", NodeHost::worker_script_default(), node_cfg(1)).unwrap();
     let handler: Arc<dyn TransformHandler> = Arc::clone(&count) as Arc<dyn TransformHandler>;
-    pool.with_transform_handler(&handler);
+    node_pool.with_transform_handler(&handler);
     assert!(
-        wait_ready(&pool, 0).await.is_some(),
+        wait_ready(&node_pool, 0).await.is_some(),
         "the node worker reports ready"
     );
+    let pool: Arc<dyn Pool> = Arc::new(node_pool);
 
     let dir = tempfile::tempdir().unwrap();
     let mw = dir.path().join("middleware.ts");
@@ -990,7 +991,7 @@ async fn concurrent_cold_middleware_calls_compile_once() {
     )
     .unwrap();
 
-    let host = Arc::new(MiddlewareHost::new(Arc::clone(&pool) as Arc<dyn Pool>));
+    let host = Arc::new(MiddlewareHost::new(Arc::clone(&pool)));
     let mut set = Vec::new();
     for _ in 0..20 {
         let host = Arc::clone(&host);
