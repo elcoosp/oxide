@@ -14,19 +14,19 @@ fn bench_search_dimension(c: &mut Criterion) {
     g.bench_function("no_query", |b| {
         b.iter(|| {
             black_box(search_dimension(black_box("/blog/oxide")));
-        })
+        });
     });
     g.bench_function("two_pairs_sorted", |b| {
         b.iter(|| {
             black_box(search_dimension(black_box("/blog/oxide?b=2&a=1")));
-        })
+        });
     });
     g.bench_function("eight_pairs_repeated_keys", |b| {
         b.iter(|| {
             black_box(search_dimension(black_box(
                 "/blog/oxide?tag=b&tag=a&page=2&q=oxide&x=1&flag&y=9&z=0",
             )));
-        })
+        });
     });
     g.finish();
 }
