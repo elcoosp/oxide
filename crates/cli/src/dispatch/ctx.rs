@@ -112,6 +112,14 @@ pub(crate) struct RequestCtx {
     /// when no `experiments` config row was eligible (the pre-F04 shapes);
     /// the pins read the assigned map and the vary suffix off it.
     pub(crate) exp_resolved: Option<oxide_fw_dispatch::experiments::Resolved>,
+    /// Fused-pipeline prefetch (one worker call ran middleware → loaders →
+    /// render); the stages consume these instead of calling the worker again.
+    pub(crate) pipeline_done: bool,
+    pub(crate) prefetched_load: Option<oxide_fw_dispatch::loads::LoadResult>,
+    pub(crate) prefetched_settles: Option<tokio::sync::mpsc::Receiver<serde_json::Value>>,
+    pub(crate) prefetched_render: Option<oxide_fw_server::RenderStream>,
+    pub(crate) prefetched_load_ms: Option<f64>,
+    pub(crate) prefetched_render_ms: Option<f64>,
 }
 
 impl RequestCtx {
@@ -189,6 +197,12 @@ impl RequestCtx {
             boot_script_url_for_render: None,
             boot_script_integrity_for_render: None,
             exp_resolved: None,
+            pipeline_done: false,
+            prefetched_load: None,
+            prefetched_settles: None,
+            prefetched_render: None,
+            prefetched_load_ms: None,
+            prefetched_render_ms: None,
         }
     }
 }

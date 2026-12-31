@@ -120,6 +120,77 @@ impl PageRenderInput {
 /// A chunked render stream: bytes as they arrive from the renderer.
 pub type RenderStream = BoxStream<'static, Result<Bytes>>;
 
+/// One loader node for a fused pipeline call, in execution order (outer
+/// layouts first, page last when [`PagePipelineInput::loader_page_index`]
+/// is `Some`).
+#[derive(Debug, Clone)]
+pub struct PipelineLoadNode {
+    pub input: crate::LoaderRunInput,
+    pub needs_parent: bool,
+}
+
+/// The middleware chain inputs for a fused middleware → loader → render
+/// call: the ancestor module paths (outermost first) plus the request the
+/// chain sees.
+#[derive(Debug, Clone)]
+pub struct PipelineMiddlewareInput {
+    pub modules: Vec<String>,
+    pub method: String,
+    pub url: String,
+    pub params: serde_json::Map<String, serde_json::Value>,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    pub locals: serde_json::Value,
+    pub resume_after: Option<String>,
+}
+
+/// The middleware phase's verdict from a fused call.
+#[derive(Debug, Clone)]
+pub struct PipelineMiddlewareOutcome {
+    /// The walk failed (mapped to the `MIDDLEWARE` 500 envelope).
+    pub error: Option<MiddlewareRunError>,
+    /// A layer short-circuited or redirected.
+    pub respond: Option<MiddlewareRunResult>,
+    /// A layer rewrote the URL: `(target, issuing module path)`.
+    pub rewrite: Option<(String, String)>,
+    /// Merged locals after a clean walk (or the rewrite's accumulated locals).
+    pub locals: serde_json::Value,
+    /// Accumulated response headers after a clean walk.
+    pub headers: Vec<(String, String)>,
+}
+
+/// The loader phase's terminal answer from a fused call.
+#[derive(Debug)]
+pub enum PipelineLoadResult {
+    Data(Vec<crate::LoaderOutput>),
+    ShortCircuit(Box<crate::LoaderOutput>),
+    Failed {
+        index: usize,
+        code: String,
+        message: String,
+    },
+}
+
+/// Input to a fused middleware → loader → render call.
+#[derive(Debug)]
+pub struct PagePipelineInput {
+    pub render: PageRenderInput,
+    pub middleware: PipelineMiddlewareInput,
+    pub loader_nodes: Vec<PipelineLoadNode>,
+    pub loader_page_index: Option<usize>,
+}
+
+/// Output of a fused middleware → loader → render call. The render stream
+/// is `None` when a middleware or loader short-circuited the request.
+pub struct PagePipelineOutput {
+    pub middleware: PipelineMiddlewareOutcome,
+    pub load_result: PipelineLoadResult,
+    pub render: Option<RenderStream>,
+    pub settles: Option<tokio::sync::mpsc::Receiver<serde_json::Value>>,
+    pub middleware_ms: f64,
+    pub load_ms: f64,
+}
+
 /// Object-safe trait the pipeline holds behind `Arc<dyn PageRenderer>`.
 ///
 /// Implementations live where the framework dependency is available
@@ -160,6 +231,16 @@ pub trait PageRenderer: Send + Sync {
         let html = self.render(input).await?;
         let stream = futures::stream::once(async move { Ok(Bytes::from(html)) });
         Ok(Box::pin(stream))
+    }
+
+    /// Fused middleware → loader → render for one fresh page request.
+    /// Returns `Ok(None)` when this renderer does not support fusion; the
+    /// pipeline then runs the staged path unchanged.
+    async fn render_pipeline(
+        &self,
+        _input: PagePipelineInput,
+    ) -> Result<Option<PagePipelineOutput>> {
+        Ok(None)
     }
 }
 

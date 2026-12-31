@@ -17,6 +17,8 @@ mod route;
 pub(crate) use route::*;
 mod middleware;
 pub(crate) use middleware::*;
+mod pipeline;
+pub(crate) use pipeline::*;
 mod experiments;
 pub(crate) use experiments::*;
 mod data_route;
@@ -47,6 +49,9 @@ pub(crate) async fn run_stages(
         return r;
     }
     if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_route(d, cx) {
+        return r;
+    }
+    if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_pipeline(d, cx).await {
         return r;
     }
     if let oxide_fw_dispatch::flow::Flow::Respond(r) = stage_middleware(d, cx).await {

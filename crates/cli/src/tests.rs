@@ -19155,3 +19155,96 @@ async fn idem_wire_replays_a_redirect_action_verbatim() {
         "the replayed redirect never re-runs the action"
     );
 }
+
+// ---- Fused middleware → loader → render fast path -------------------------
+
+/// A loader that fails the test if the staged loader stage runs — the fused
+/// pipeline answer already carried the loader output.
+struct NeverCalledLoader;
+
+#[async_trait::async_trait]
+impl oxide_fw_server::LoaderRunner for NeverCalledLoader {
+    fn name(&self) -> &'static str {
+        "never-called"
+    }
+    async fn run(
+        &self,
+        _input: oxide_fw_server::LoaderRunInput,
+    ) -> oxide_fw_server::Result<oxide_fw_server::LoaderOutput> {
+        panic!("staged loader ran even though the fused pipeline answered");
+    }
+}
+
+/// A renderer that answers the fused pipeline call in one shot; its staged
+/// render methods panic so the test proves the fast path is the one wired.
+struct FusedRenderer;
+
+#[async_trait::async_trait]
+impl oxide_fw_server::PageRenderer for FusedRenderer {
+    fn name(&self) -> &'static str {
+        "fused"
+    }
+    async fn render(
+        &self,
+        _input: oxide_fw_server::PageRenderInput,
+    ) -> oxide_fw_server::Result<String> {
+        panic!("staged render ran even though the fused pipeline answered");
+    }
+    async fn render_pipeline(
+        &self,
+        input: oxide_fw_server::PagePipelineInput,
+    ) -> oxide_fw_server::Result<Option<oxide_fw_server::PagePipelineOutput>> {
+        assert_eq!(input.render.route, "routes/index");
+        assert_eq!(input.loader_nodes.len(), 1, "page loader node present");
+        let items: Vec<oxide_fw_server::Result<bytes::Bytes>> = vec![Ok(
+            bytes::Bytes::from_static(b"<!doctype html><html><body>FUSED-OK</body></html>"),
+        )];
+        Ok(Some(oxide_fw_server::PagePipelineOutput {
+            middleware: oxide_fw_server::PipelineMiddlewareOutcome {
+                error: None,
+                respond: None,
+                rewrite: None,
+                locals: serde_json::json!({ "from": "fused" }),
+                headers: vec![("x-fused".to_string(), "1".to_string())],
+            },
+            load_result: oxide_fw_server::PipelineLoadResult::Data(vec![
+                oxide_fw_server::LoaderOutput::ok(serde_json::json!({ "title": "Fused" })),
+            ]),
+            render: Some(Box::pin(futures::stream::iter(items))),
+            settles: None,
+            middleware_ms: 0.1,
+            load_ms: 0.2,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn fused_pipeline_answers_in_one_call_and_skips_staged_stages() {
+    use std::sync::Arc;
+
+    let metrics = Arc::new(oxide_fw_server::Metrics::new());
+    let dispatch = build_dispatch(
+        tree_with_server_route(),
+        metrics,
+        DispatchOpts {
+            page_renderer: Some(Arc::new(FusedRenderer)),
+            loader_runner: Some(Arc::new(NeverCalledLoader)),
+            routes_root: routes_root(),
+            ..Default::default()
+        },
+    );
+    let resp = dispatch(test_request("GET", "/")).await;
+    assert_eq!(resp.status, 200);
+    assert!(
+        resp.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("x-fused") && v == "1"),
+        "middleware header from the fused answer lands: {:?}",
+        resp.headers
+    );
+    let body = String::from_utf8(collect_response_body(resp).await).unwrap_or_default();
+    assert!(
+        body.contains("FUSED-OK"),
+        "fused render stream served: {body}"
+    );
+}

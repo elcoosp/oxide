@@ -26,6 +26,9 @@ pub(crate) async fn stage_render(
     let layout_ids = &cx.layout_ids;
     let unmatched_route_id = &cx.unmatched_route_id;
     let unmatched_layout_ids = &cx.unmatched_layout_ids;
+    let prefetched_load_ms = cx.prefetched_load_ms.take();
+    let prefetched_render_ms = cx.prefetched_render_ms.take();
+    let prefetched_render = cx.prefetched_render.take();
     let params = cx.params.take().expect("the stage order sets params");
     let mut data = cx.data.take().expect("the stage order sets data");
     let mut action_form = cx.action_form.take();
@@ -73,7 +76,8 @@ pub(crate) async fn stage_render(
     // <<< stage-wrapper
     // §7: render phase. Attached renderer wins; otherwise IR placeholder.
     // PERF-06: the loader phase is done; record its duration.
-    let load_ms: f64 = stage_load_start.elapsed().as_secs_f64() * 1000.0;
+    let load_ms: f64 =
+        prefetched_load_ms.unwrap_or_else(|| stage_load_start.elapsed().as_secs_f64() * 1000.0);
     let stage_render_start = std::time::Instant::now();
 
     if let Some(renderer) = page_renderer.as_ref() {
@@ -180,7 +184,11 @@ pub(crate) async fn stage_render(
         if let Some(meta) = route_meta.as_ref() {
             input.head = merge_neutral_head(input.head, &normalize_route_meta(meta.clone()));
         }
-        match renderer.render_streaming(input).await {
+        let render_result = match prefetched_render {
+            Some(stream) => Ok(stream),
+            None => renderer.render_streaming(input).await,
+        };
+        match render_result {
             Ok(render_stream) => {
                 // §10.2 step 5 (error-status contract): peek the
                 // FIRST chunk and scan it for an error-status
@@ -490,7 +498,8 @@ pub(crate) async fn stage_render(
                     // flight instead of re-deriving it at store time.
                     let store_key = flight_key.clone();
                     let flight_owner = flight_owner.take();
-                    let render_ms = stage_render_start.elapsed().as_secs_f64() * 1000.0;
+                    let render_ms = prefetched_render_ms
+                        .unwrap_or_else(|| stage_render_start.elapsed().as_secs_f64() * 1000.0);
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<
                         std::result::Result<bytes::Bytes, std::io::Error>,
                     >(8);
@@ -623,7 +632,8 @@ pub(crate) async fn stage_render(
                     .with_header("content-type", "text/html; charset=utf-8")
                     .with_header("x-oxide-fw-cache", "bypass");
                 // PERF-06: real per-stage Server-Timing.
-                let render_ms = stage_render_start.elapsed().as_secs_f64() * 1000.0;
+                let render_ms = prefetched_render_ms
+                    .unwrap_or_else(|| stage_render_start.elapsed().as_secs_f64() * 1000.0);
                 let t = oxide_fw_render::RequestTimings {
                     middleware_ms,
                     cache_ms: 0.0,

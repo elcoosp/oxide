@@ -65,8 +65,9 @@ pub use live::{
 pub use live::{Hub as LiveHub, Runner as LiveRunner};
 pub use page_renderer::{
     EndpointDispatcher, EndpointRunError, EndpointRunResult, MiddlewareDispatcher,
-    MiddlewareRunError, MiddlewareRunResult, PageRenderInput, PageRenderer, RenderStream,
-    SocketDispatcher, SocketRunError, SocketRunResult,
+    MiddlewareRunError, MiddlewareRunResult, PagePipelineInput, PagePipelineOutput,
+    PageRenderInput, PageRenderer, PipelineLoadNode, PipelineLoadResult, PipelineMiddlewareInput,
+    PipelineMiddlewareOutcome, RenderStream, SocketDispatcher, SocketRunError, SocketRunResult,
 };
 pub mod session;
 pub use session::{Session, SessionCodec};
