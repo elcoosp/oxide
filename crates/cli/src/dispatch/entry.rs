@@ -119,6 +119,9 @@ pub(crate) struct DispatchOpts {
     /// V2-F09: the pins' search mode (`Some("server")` exercises the
     /// flag-script arm). `None` keeps the pre-F09 shapes.
     pub(crate) search_flag: Option<&'static str>,
+    /// V2-F14: the pins' idempotency store (`Some` exercises the replay
+    /// wire). `None` keeps the pre-F14 shapes.
+    pub(crate) idem_store: Option<std::sync::Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore>>,
 }
 
 #[cfg(test)]
@@ -149,6 +152,7 @@ impl Default for DispatchOpts {
             max_data_envelope: oxide_fw_server::Limits::default().max_data_envelope,
             experiments: Vec::new(),
             search_flag: None,
+            idem_store: None,
         }
     }
 }
@@ -203,6 +207,9 @@ pub(crate) fn build_dispatch(
         // short-circuits, keys stay the pre-F04 baseline).
         experiments: opts.experiments,
         search_flag: opts.search_flag,
+        // V2-F14: the pins' idempotency store (the replay wire; `None` is
+        // the pre-F14 shape).
+        idem_store: opts.idem_store,
         // V2-F17: the pins' pipeline carries no dev token — the
         // `dev_token_tag` pins drive the tag builder directly, and the
         // dev-boot e2e asserts the wire on the real server.
@@ -268,6 +275,37 @@ pub(crate) fn build_dispatch_swappable(
     // this clone (the same OnceLock).
     let deps_for_publish = std::sync::Arc::clone(&deps);
     // <<< stage-wrapper
+    // V2-F14: the server idempotency wire (the offline outbox's server
+    // half). One layer between the stage runner and the A04 skew wrapper: a
+    // POST carrying `x-oxide-idem` executes under the substrate's
+    // `stage_idempotency` — a store hit replays the first execution's bytes
+    // (the handler never runs), a miss stores the 2xx/4xx outcome for 24 h,
+    // a store failure degrades loud-then-run (`DSP-116`). The header is
+    // resolved BEFORE the request moves (the runner consumes it); a
+    // `None`-store boot (the test helper, a boot without a tier) keeps the
+    // pre-F14 shapes byte-identically — the layer is the identity there.
+    let inner_with_idem: std::sync::Arc<
+        dyn Fn(oxide_fw_server::OxideRequest) -> BoxedResponse + Send + Sync,
+    > = match deps.idem_store.clone() {
+        None => std::sync::Arc::clone(&inner_dispatch),
+        Some(store) => {
+            let inner = std::sync::Arc::clone(&inner_dispatch);
+            std::sync::Arc::new(move |req: oxide_fw_server::OxideRequest| {
+                let is_post = req.method.eq_ignore_ascii_case("POST");
+                let idem = req
+                    .header(crate::idem_wire::IDEM_HEADER)
+                    .map(str::to_string);
+                let fut = inner(req);
+                if let (true, Some(key)) = (is_post, idem) {
+                    let store = std::sync::Arc::clone(&store);
+                    return Box::pin(async move {
+                        crate::idem_wire::around_dispatch(store.as_ref(), &key, || fut).await
+                    });
+                }
+                fut
+            })
+        }
+    };
     // V2-A04 (the wiring): the data-plane stage install. One wrapper around
     // `inner_dispatch` instead of touching its many return points:
     //
@@ -291,7 +329,7 @@ pub(crate) fn build_dispatch_swappable(
         dyn Fn(oxide_fw_server::OxideRequest) -> BoxedResponse + Send + Sync,
     > = std::sync::Arc::new(move |req: oxide_fw_server::OxideRequest| {
         let Some(gens) = deps.generations.as_ref() else {
-            return inner_dispatch(req);
+            return inner_with_idem(req);
         };
         let raw_path = req.url.split(['?', '#']).next().unwrap_or("/").to_string();
         let headers = std::sync::Arc::clone(&req.headers);
@@ -313,13 +351,13 @@ pub(crate) fn build_dispatch_swappable(
             return Box::pin(async move { resp });
         }
         if !oxide_fw_dispatch::build::is_data_plane_path(&raw_path) {
-            return inner_dispatch(req);
+            return inner_with_idem(req);
         }
         let current = match gens.read() {
             Ok(g) => g.current().to_string(),
-            Err(_) => return inner_dispatch(req),
+            Err(_) => return inner_with_idem(req),
         };
-        let fut = inner_dispatch(req);
+        let fut = inner_with_idem(req);
         Box::pin(async move {
             let mut resp = fut.await;
             oxide_fw_dispatch::build::advertise_build(&mut resp, &current);

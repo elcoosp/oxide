@@ -294,50 +294,71 @@ fn finish_capture(
             Some(pool) => drain_pool(pool).await,
             None => Drained::default(),
         };
-        let Ok(mut rec) = recording.lock() else {
-            return;
+        let record = {
+            let Ok(mut rec) = recording.lock() else {
+                return;
+            };
+            for f in &drained.fetches {
+                rec.record_fetch(
+                    &f.method,
+                    &f.url,
+                    &Drained::decode_request_body(f),
+                    f.response.status,
+                    &f.response.headers,
+                    &Drained::decode_response_body(f),
+                );
+            }
+            for c in &drained.cache_ops {
+                rec.record_cache_op(&c.op, &c.key, c.hit);
+            }
+            for ms in &drained.sequences.now_ms {
+                rec.record_now(*ms);
+            }
+            for r in &drained.sequences.randoms {
+                rec.record_random(*r);
+            }
+            for u in &drained.sequences.uuids {
+                rec.record_uuid(u);
+            }
+            rec.finish_shared(
+                &finished.request_id,
+                &capture.build_id,
+                finished.status,
+                &finished.headers,
+                &finished.body,
+            )
         };
-        for f in &drained.fetches {
-            rec.record_fetch(
-                &f.method,
-                &f.url,
-                &Drained::decode_request_body(f),
-                f.response.status,
-                &f.response.headers,
-                &Drained::decode_response_body(f),
-            );
-        }
-        for c in &drained.cache_ops {
-            rec.record_cache_op(&c.op, &c.key, c.hit);
-        }
-        for ms in &drained.sequences.now_ms {
-            rec.record_now(*ms);
-        }
-        for r in &drained.sequences.randoms {
-            rec.record_random(*r);
-        }
-        for u in &drained.sequences.uuids {
-            rec.record_uuid(u);
-        }
-        let record = rec.finish_shared(
-            &finished.request_id,
-            &capture.build_id,
-            finished.status,
-            &finished.headers,
-            &finished.body,
-        );
-        drop(rec);
         // The decision: the status now exists. A declined capture is
         // dropped silently (that IS the sampling decision).
-        if capture.policy.should_record(finished.status, roll)
-            && let Err(e) = capture.sink.write(&record)
-        {
-            tracing::warn!(
-                code = %e.0.code,
-                msg = %e.0.message,
-                request_id = %finished.request_id,
-                "the request record could not be written; the capture is dropped"
-            );
+        if capture.policy.should_record(finished.status, roll) {
+            // The sink does blocking filesystem IO (open + rename + close
+            // per record). Running it inline on a tokio worker thread
+            // starves the request runtime under load — the load sample
+            // showed __open/__rename/__close hot there — so the write is
+            // handed to the blocking pool.
+            let sink = std::sync::Arc::clone(&capture.sink);
+            let request_id = finished.request_id.clone();
+            let joined = tokio::task::spawn_blocking(move || sink.write(&record)).await;
+            let err = match joined {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e),
+                Err(join) => {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        error = %join,
+                        "the record writer task failed; the capture is dropped"
+                    );
+                    None
+                }
+            };
+            if let Some(e) = err {
+                tracing::warn!(
+                    code = %e.0.code,
+                    msg = %e.0.message,
+                    request_id = %request_id,
+                    "the request record could not be written; the capture is dropped"
+                );
+            }
         }
     });
 }

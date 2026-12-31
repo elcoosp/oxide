@@ -81,6 +81,15 @@ impl oxide_fw_jshost::FetchHandler for CliFetchHandler {
 /// parallelism, floored at 2 so a single-core box still has a spare worker
 /// for a concurrent render + loader.
 fn render_pool_size() -> usize {
+    // Operator knob: `OXIDE_RENDER_WORKERS` overrides the derived size (a
+    // box with spare cores can out-run the render lane's single-threaded
+    // JS workers). Unset keeps the available-parallelism default.
+    if let Some(n) = std::env::var("OXIDE_RENDER_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        return n.max(1);
+    }
     std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
         .max(2)
@@ -367,6 +376,253 @@ impl PageRenderer for AdapterPageRenderer {
         self.inject_route_css(&mut input);
         self.inner.render_streaming(to_fw_input(input)).await
     }
+
+    async fn render_pipeline(
+        &self,
+        input: oxide_fw_server::PagePipelineInput,
+    ) -> oxide_fw_server::Result<Option<oxide_fw_server::PagePipelineOutput>> {
+        let mut render_input = input.render.clone();
+        self.inject_route_css(&mut render_input);
+        let fw_input = to_fw_input(render_input);
+        let middleware = pipeline_middleware_payload(&input.middleware);
+        let loader = pipeline_loader_payload(&input.loader_nodes, input.loader_page_index);
+        let Some(rendered) = self
+            .inner
+            .render_pipeline(fw_input, middleware, loader)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let meta = &rendered.meta;
+        let middleware_out = pipeline_middleware_outcome(meta.get("middleware"));
+        let load_result = pipeline_load_result(meta.get("loaders"))?;
+        let has_render = matches!(load_result, oxide_fw_server::PipelineLoadResult::Data(_));
+        Ok(Some(oxide_fw_server::PagePipelineOutput {
+            middleware: middleware_out,
+            load_result,
+            render: has_render.then_some(rendered.stream),
+            settles: rendered.settles,
+            middleware_ms: meta
+                .get("middleware_ms")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0),
+            load_ms: meta
+                .get("load_ms")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0),
+        }))
+    }
+}
+
+/// The fused op's `middleware` payload block.
+fn pipeline_middleware_payload(
+    input: &oxide_fw_server::PipelineMiddlewareInput,
+) -> serde_json::Value {
+    use base64::Engine as _;
+    let body_b64 = if input.body.is_empty() {
+        String::new()
+    } else {
+        base64::engine::general_purpose::STANDARD.encode(&input.body)
+    };
+    serde_json::json!({
+        "layers": input.modules,
+        "method": input.method,
+        "url": input.url,
+        "params": input.params,
+        "headers": input.headers,
+        "body_b64": body_b64,
+        "locals": input.locals,
+        "resume_after": input.resume_after,
+    })
+}
+
+/// The fused op's `loader` payload block (nodes plus the shared request).
+fn pipeline_loader_payload(
+    nodes: &[oxide_fw_server::PipelineLoadNode],
+    page_index: Option<usize>,
+) -> serde_json::Value {
+    let node_values: Vec<serde_json::Value> = nodes
+        .iter()
+        .map(|n| {
+            serde_json::json!({
+                "module_path": n.input.module_path,
+                "route": n.input.route,
+                "needs_parent": n.needs_parent,
+            })
+        })
+        .collect();
+    let first = nodes.first();
+    serde_json::json!({
+        "nodes": node_values,
+        "page_index": page_index,
+        "params": first.map(|n| &n.input.params),
+        "url": first.map_or_default(|n| n.input.url.clone()),
+        "method": first.map_or_default(|n| n.input.method.clone()),
+        "headers": first.map(|n| &n.input.headers),
+        "locale": first.map_or_default(|n| n.input.locale.clone()),
+        "trace": first.and_then(|n| n.input.trace.clone()),
+    })
+}
+
+fn pipeline_header_pairs(v: Option<&serde_json::Value>) -> Vec<(String, String)> {
+    v.and_then(|x| x.as_array()).map_or_else(Vec::new, |arr| {
+        arr.iter()
+            .filter_map(|pair| {
+                let p = pair.as_array()?;
+                let k = p.first()?.as_str()?.to_string();
+                let val = p.get(1)?.as_str()?.to_string();
+                Some((k, val))
+            })
+            .collect()
+    })
+}
+
+fn pipeline_middleware_outcome(
+    m: Option<&serde_json::Value>,
+) -> oxide_fw_server::PipelineMiddlewareOutcome {
+    use base64::Engine as _;
+    let Some(m) = m.filter(|v| !v.is_null()) else {
+        return oxide_fw_server::PipelineMiddlewareOutcome {
+            error: None,
+            respond: None,
+            rewrite: None,
+            locals: serde_json::Value::Object(serde_json::Map::new()),
+            headers: Vec::new(),
+        };
+    };
+    if let Some(err) = m.get("error").filter(|v| !v.is_null()) {
+        let code = err
+            .get("code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("JSH-MIDDLEWARE");
+        return oxide_fw_server::PipelineMiddlewareOutcome {
+            error: Some(oxide_fw_server::MiddlewareRunError {
+                status: 500,
+                code: code.replace("JSH-MIDDLEWARE", "MIDDLEWARE"),
+                message: err
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            }),
+            respond: None,
+            rewrite: None,
+            locals: serde_json::Value::Null,
+            headers: Vec::new(),
+        };
+    }
+    let locals = m.get("locals").cloned().unwrap_or(serde_json::Value::Null);
+    let headers = pipeline_header_pairs(m.get("headers"));
+    let short = m
+        .get("short")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let redirect = m
+        .get("redirect")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    if short || redirect.is_some() {
+        let status = m
+            .get("status")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+            .unwrap_or(200);
+        let body = m
+            .get("body_b64")
+            .and_then(|v| v.as_str())
+            .and_then(|s| {
+                if s.is_empty() {
+                    return Some(Vec::new());
+                }
+                base64::engine::general_purpose::STANDARD.decode(s).ok()
+            })
+            .unwrap_or_default();
+        let respond = oxide_fw_server::MiddlewareRunResult {
+            short,
+            status,
+            headers,
+            body,
+            redirect,
+            rewrite: m
+                .get("rewrite")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            locals: m.get("locals").filter(|v| !v.is_null()).cloned(),
+        };
+        return oxide_fw_server::PipelineMiddlewareOutcome {
+            error: None,
+            respond: Some(respond),
+            rewrite: None,
+            locals: serde_json::Value::Null,
+            headers: Vec::new(),
+        };
+    }
+    let rewrite = m.get("rewrite").and_then(|v| v.as_str()).map(|to| {
+        (
+            to.to_string(),
+            m.get("resume_after")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        )
+    });
+    oxide_fw_server::PipelineMiddlewareOutcome {
+        error: None,
+        respond: None,
+        rewrite,
+        locals,
+        headers,
+    }
+}
+
+fn pipeline_load_result(
+    l: Option<&serde_json::Value>,
+) -> oxide_fw_server::Result<oxide_fw_server::PipelineLoadResult> {
+    let Some(l) = l.filter(|v| !v.is_null()) else {
+        return Ok(oxide_fw_server::PipelineLoadResult::Data(Vec::new()));
+    };
+    if let Some(f) = l.get("failed").filter(|v| !v.is_null()) {
+        return Ok(oxide_fw_server::PipelineLoadResult::Failed {
+            index: f
+                .get("index")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0),
+            code: f
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("JSH-LOADER")
+                .to_string(),
+            message: f
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        });
+    }
+    let raw_outputs = l
+        .get("outputs")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut outputs = Vec::with_capacity(raw_outputs.len());
+    for raw in &raw_outputs {
+        outputs.push(crate::loader_shim::output_from_raw(raw)?);
+    }
+    let short_circuit = l
+        .get("short_circuit")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if short_circuit
+        && let Some(idx) = outputs
+            .iter()
+            .position(oxide_fw_server::LoaderOutput::short_circuits)
+    {
+        return Ok(oxide_fw_server::PipelineLoadResult::ShortCircuit(Box::new(
+            outputs.swap_remove(idx),
+        )));
+    }
+    Ok(oxide_fw_server::PipelineLoadResult::Data(outputs))
 }
 
 /// Bundles the framework renderer and loader runner that a CLI command
@@ -1452,6 +1708,19 @@ impl FrameworkRenderer for LazyFrameworkRenderer {
     ) -> oxide_fw_jshost::Result<oxide_fw_jshost::RenderStream> {
         let input = self.with_module_source(self.with_components(input));
         self.resolve().await?.render_streaming(input).await
+    }
+
+    async fn render_pipeline(
+        &self,
+        input: FrameworkRenderInput,
+        middleware: serde_json::Value,
+        loader: serde_json::Value,
+    ) -> oxide_fw_jshost::Result<Option<oxide_fw_jshost::FrameworkPipelineRender>> {
+        let input = self.with_module_source(self.with_components(input));
+        self.resolve()
+            .await?
+            .render_pipeline(input, middleware, loader)
+            .await
     }
 }
 

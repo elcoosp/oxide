@@ -16763,6 +16763,7 @@ fn prerender_pin_entry(
         render_mode: None,
         tags: Vec::new(),
         has_server_module,
+        has_search_schema: false,
         needs_parent: false,
         live: None,
         priority: None,
@@ -18703,7 +18704,11 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
     // The canonical request renders (the seed-shaped miss)…
     let canonical = dispatch(test_request("GET", "/")).await;
     assert_eq!(canonical.status, 200);
-    assert_eq!(calls.load(Ordering::SeqCst), 1, "the canonical miss renders");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the canonical miss renders"
+    );
     // …and a search-carrying request renders AGAIN: the declared dimension
     // keys `page=2` separately from the canonical entry (the pre-E02 key
     // would have collided both onto one entry).
@@ -18720,20 +18725,29 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
     let _ = reordered;
     let reordered_again = dispatch(test_request("GET", "/?a=1&b=2")).await;
     assert!(
-        matches!(e02_cache_header(&reordered_again), Some("L0-hit") | Some("L0-coalesced")),
+        matches!(
+            e02_cache_header(&reordered_again),
+            Some("L0-hit" | "L0-coalesced")
+        ),
         "the sorted dimension keys identically for a reordered query: {:?}",
         reordered_again.headers
     );
     // Repeats of each dimension are hits now.
     let paged_again = dispatch(test_request("GET", "/?page=2")).await;
     assert!(
-        matches!(e02_cache_header(&paged_again), Some("L0-hit") | Some("L0-coalesced")),
+        matches!(
+            e02_cache_header(&paged_again),
+            Some("L0-hit" | "L0-coalesced")
+        ),
         "the paged request hit its own dimension: {:?}",
         paged_again.headers
     );
     let canonical_again = dispatch(test_request("GET", "/")).await;
     assert!(
-        matches!(e02_cache_header(&canonical_again), Some("L0-hit") | Some("L0-coalesced")),
+        matches!(
+            e02_cache_header(&canonical_again),
+            Some("L0-hit" | "L0-coalesced")
+        ),
         "the canonical request hit the canonical entry: {:?}",
         canonical_again.headers
     );
@@ -18747,7 +18761,7 @@ async fn e02_the_declared_search_dimension_keys_separately_from_the_canonical_on
 #[tokio::test]
 async fn e02_an_undeclared_route_keeps_the_pre_e02_query_agnostic_key() {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     let tier: Arc<dyn oxide_fw_cache::CacheHandler> =
         Arc::new(oxide_fw_cache::TieredCache::new(8 * 1024 * 1024));
@@ -18778,8 +18792,459 @@ async fn e02_an_undeclared_route_keeps_the_pre_e02_query_agnostic_key() {
     // exactly as every pre-E02 static route did.
     let second = dispatch(test_request("GET", "/?page=2")).await;
     assert!(
-        matches!(e02_cache_header(&second), Some("L0-hit") | Some("L0-coalesced")),
+        matches!(e02_cache_header(&second), Some("L0-hit" | "L0-coalesced")),
         "the undeclared route keeps the query-agnostic key: {:?}",
         second.headers
+    );
+}
+
+// ----------------------- V2-F14: the server idempotency wire -----------------------
+//
+// The §V2-F14 "Server idempotency" paragraph, verbatim (the sentence the
+// substrate's `crates/dispatch/src/idem.rs` doc block quotes): "A stage
+// `stage_idempotency` for POST actions and server functions: if
+// `x-oxide-idem` is present, look up `idem:<key>` in L1; a hit returns the
+// stored response (status, headers minus `set-cookie`, body); a miss runs
+// the handler and stores the result for 24 h (only for 2xx and 4xx)."
+//
+// The substrate landed with 12 pins and zero production call sites — these
+// pins are the wire's TDD arc: the REAL dispatch closure (the same
+// `build_dispatch` the boot composes) must consult the store around the
+// whole POST execution, so a replayed outbox flush re-answers the first
+// execution's bytes without running the action again.
+//
+// The acceptance these pins encode (the row's own acceptance, made
+// server-side observable): two POSTs carrying the same `x-oxide-idem`
+// header run the action handler ONCE and answer byte-identical bodies.
+
+/// An action dispatcher that counts invocations and folds the count into
+/// its result data — the "handler ran" probe the replay pins diff against.
+/// A replay must observe `data.run == 1` for every same-key POST, however
+/// many flushes arrive.
+struct CountingIdemActions {
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    status: u16,
+}
+
+#[async_trait::async_trait]
+impl oxide_fw_server::ActionDispatcher for CountingIdemActions {
+    async fn dispatch(
+        &self,
+        _args: ActionDispatchArgs<'_>,
+    ) -> Result<oxide_fw_server::ActionRunResult, oxide_fw_server::DispatchError> {
+        let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        Ok(oxide_fw_server::ActionRunResult {
+            status: self.status,
+            location: None,
+            data: serde_json::json!({ "run": n }),
+            set_cookies: Vec::new(),
+            headers: Vec::new(),
+            revalidate: Vec::new(),
+        })
+    }
+}
+
+/// The F14 pipeline fixture: one `/comment` page route with a server
+/// module (the cookie pin's tree) over a counting action dispatcher, the
+/// closure built through `build_dispatch` with the pin's idem store
+/// attached.
+fn idem_fixture(
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    status: u16,
+    idem_store: Option<std::sync::Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore>>,
+) -> std::sync::Arc<dyn Fn(oxide_fw_server::OxideRequest) -> crate::BoxedResponse + Send + Sync> {
+    let mut tree_inner = oxide_fw_router::RouteTree::new();
+    tree_inner.insert(oxide_fw_router::RouteEntry {
+        live: None,
+        priority: None,
+        id: oxide_fw_router::RouteId("routes/comment".into()),
+        kind: oxide_fw_router::RouteKind::Page,
+        segments: vec!["comment".into()],
+        file: std::path::PathBuf::from("comment/page.tsx"),
+        render_mode: None,
+        tags: Vec::new(),
+        has_server_module: true,
+        has_search_schema: false,
+        slot: None,
+        needs_parent: false,
+    });
+    build_dispatch(
+        std::sync::Arc::new(tree_inner),
+        std::sync::Arc::new(oxide_fw_server::Metrics::new()),
+        crate::DispatchOpts {
+            routes_root: routes_root(),
+            actions: Some(std::sync::Arc::new(CountingIdemActions { calls, status })),
+            idem_store,
+            ..Default::default()
+        },
+    )
+}
+
+fn idem_post(key: &str, text: &str) -> oxide_fw_server::OxideRequest {
+    let mut req = test_request("POST", "/comment?/comment");
+    let headers = vec![
+        (
+            "content-type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        ),
+        ("x-oxide-idem".to_string(), key.to_string()),
+    ];
+    req.headers = std::sync::Arc::new(headers);
+    req.body = bytes::Bytes::from(format!("text={text}"));
+    req
+}
+
+/// The once-pin: two POSTs with the same `x-oxide-idem` run the action
+/// once and answer byte-identical bodies (the replay is the first
+/// execution's response — status, headers and body — with the handler
+/// never re-invoked); a different key runs separately.
+#[tokio::test]
+async fn idem_wire_replays_same_key_post_without_rerunning_the_action() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let store: Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore> =
+        Arc::new(crate::idem_wire::L1IdempotencyStore::new(Arc::new(
+            oxide_fw_cache::TieredCache::new(8 * 1024 * 1024),
+        )));
+    let dispatch = idem_fixture(Arc::clone(&calls), 200, Some(store));
+
+    let first = dispatch(idem_post("flush-1", "hello")).await;
+    assert_eq!(
+        first.status, 200,
+        "the first submit answers the action: {first:?}"
+    );
+    let second = dispatch(idem_post("flush-1", "hello")).await;
+    assert_eq!(
+        second.status, first.status,
+        "the replay answers the first execution's status"
+    );
+    assert_eq!(
+        second.body, first.body,
+        "the replay answers the first execution's bytes"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the same key runs the handler exactly once"
+    );
+    // A different key is a different submission: the handler runs again.
+    // (The neutral renderer's body ignores the action's `data`, so the
+    // re-execution is observable through the invocation counter alone.)
+    let other_key = dispatch(idem_post("flush-2", "hello")).await;
+    assert_eq!(other_key.status, 200, "a distinct key answers the action");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "a distinct key re-executes"
+    );
+}
+
+/// The pass-through pin: no header (or no store) is the pre-F14 shape —
+/// every POST runs, nothing is stored, the responses stay byte-identical
+/// to the un-wired pipeline.
+#[tokio::test]
+async fn idem_wire_without_header_or_store_is_byte_identical_passthrough() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // The store rides but the header does not.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let store: Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore> =
+        Arc::new(crate::idem_wire::L1IdempotencyStore::new(Arc::new(
+            oxide_fw_cache::TieredCache::new(8 * 1024 * 1024),
+        )));
+    let dispatch = idem_fixture(Arc::clone(&calls), 200, Some(store));
+    let mut bare = idem_post("unused", "hello");
+    bare.headers = std::sync::Arc::new(vec![(
+        "content-type".to_string(),
+        "application/x-www-form-urlencoded".to_string(),
+    )]);
+    let first = dispatch(bare).await;
+    let second = dispatch(idem_post("unused", "hello")).await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "no header: every POST runs"
+    );
+    assert_eq!(
+        second.body, first.body,
+        "the un-wired shape is the deterministic no-store shape"
+    );
+
+    // The header rides but the store does not (the test helper's posture).
+    let calls_no_store = Arc::new(AtomicUsize::new(0));
+    let dispatch_no_store = idem_fixture(Arc::clone(&calls_no_store), 200, None);
+    dispatch_no_store(idem_post("flush-1", "hello")).await;
+    dispatch_no_store(idem_post("flush-1", "hello")).await;
+    assert_eq!(
+        calls_no_store.load(Ordering::SeqCst),
+        2,
+        "no store: the stage is inert (the pre-F14 shape)"
+    );
+}
+
+/// The 5xx rule: the server never pins a failure — a same-key replay of a
+/// 500 action re-runs the handler (the outbox keeps the item and retries,
+/// the house §V2-F14 contract the substrate's stage pins already carry;
+/// this pin proves the WIRE preserves it end to end).
+#[tokio::test]
+async fn idem_wire_never_pins_a_5xx_action() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let store: Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore> =
+        Arc::new(crate::idem_wire::L1IdempotencyStore::new(Arc::new(
+            oxide_fw_cache::TieredCache::new(8 * 1024 * 1024),
+        )));
+    let dispatch = idem_fixture(Arc::clone(&calls), 500, Some(store));
+    let first = dispatch(idem_post("flush-err", "hello")).await;
+    assert_eq!(first.status, 500);
+    let second = dispatch(idem_post("flush-err", "hello")).await;
+    assert_eq!(second.status, 500);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "a 5xx is never stored: the retry re-runs the handler"
+    );
+}
+
+/// The degrade pin: a store that refuses every verb must not take the
+/// POST down — the handler runs (the `DSP-116` loud-then-run convention
+/// the substrate pins; the wire composes the same stage, so the warn
+/// rides with it) and both submissions execute.
+#[tokio::test]
+async fn idem_wire_degrades_loud_then_run_on_a_failed_store() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RefusingStore;
+    impl oxide_fw_dispatch::idem::IdempotencyStore for RefusingStore {
+        fn get(
+            &self,
+            _key: &str,
+        ) -> Result<Option<oxide_fw_dispatch::idem::StoredResponse>, oxide_fw_diagnostics::OxideError>
+        {
+            Err(oxide_fw_diagnostics::OxideError::new(
+                oxide_fw_dispatch::idem::IDEM_STORE,
+                "the store is unreachable",
+            ))
+        }
+        fn put(
+            &self,
+            _key: &str,
+            _response: &oxide_fw_dispatch::idem::StoredResponse,
+            _ttl_secs: u64,
+        ) -> Result<(), oxide_fw_diagnostics::OxideError> {
+            Err(oxide_fw_diagnostics::OxideError::new(
+                oxide_fw_dispatch::idem::IDEM_STORE,
+                "the store is unreachable",
+            ))
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let dispatch = idem_fixture(
+        Arc::clone(&calls),
+        200,
+        Some(Arc::new(RefusingStore) as Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore>),
+    );
+    let first = dispatch(idem_post("flush-deg", "hello")).await;
+    assert_eq!(
+        first.status, 200,
+        "the lookup failure degrades, never refuses"
+    );
+    let second = dispatch(idem_post("flush-deg", "hello")).await;
+    assert_eq!(second.status, 200);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "a failed store never pins: the handler runs for every submission"
+    );
+}
+
+/// The redirect shape: a 303 action (the POST/redirect/GET contract)
+/// stores the redirect response — the replay carries the same status and
+/// `location` without re-running the action (a second flush never
+/// re-inserts).
+#[tokio::test]
+async fn idem_wire_replays_a_redirect_action_verbatim() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RedirectingActions {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+    #[async_trait::async_trait]
+    impl oxide_fw_server::ActionDispatcher for RedirectingActions {
+        async fn dispatch(
+            &self,
+            _args: ActionDispatchArgs<'_>,
+        ) -> Result<oxide_fw_server::ActionRunResult, oxide_fw_server::DispatchError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(oxide_fw_server::ActionRunResult {
+                status: 303,
+                location: Some("/comment".into()),
+                data: serde_json::json!({ "ok": true }),
+                set_cookies: Vec::new(),
+                headers: Vec::new(),
+                revalidate: Vec::new(),
+            })
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut tree_inner = oxide_fw_router::RouteTree::new();
+    tree_inner.insert(oxide_fw_router::RouteEntry {
+        live: None,
+        priority: None,
+        id: oxide_fw_router::RouteId("routes/comment".into()),
+        kind: oxide_fw_router::RouteKind::Page,
+        segments: vec!["comment".into()],
+        file: std::path::PathBuf::from("comment/page.tsx"),
+        render_mode: None,
+        tags: Vec::new(),
+        has_server_module: true,
+        has_search_schema: false,
+        slot: None,
+        needs_parent: false,
+    });
+    let store: Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore> =
+        Arc::new(crate::idem_wire::L1IdempotencyStore::new(Arc::new(
+            oxide_fw_cache::TieredCache::new(8 * 1024 * 1024),
+        )));
+    let dispatch = build_dispatch(
+        std::sync::Arc::new(tree_inner),
+        std::sync::Arc::new(oxide_fw_server::Metrics::new()),
+        crate::DispatchOpts {
+            routes_root: routes_root(),
+            actions: Some(std::sync::Arc::new(RedirectingActions {
+                calls: Arc::clone(&calls),
+            })),
+            idem_store: Some(store),
+            ..Default::default()
+        },
+    );
+    let first = dispatch(idem_post("flush-redir", "hello")).await;
+    assert_eq!(
+        first.status, 303,
+        "the redirect answers the action's status"
+    );
+    let location = first
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+        .map(|(_, v)| v.clone());
+    assert_eq!(location.as_deref(), Some("/comment"));
+    let second = dispatch(idem_post("flush-redir", "hello")).await;
+    assert_eq!(second.status, 303);
+    let location_again = second
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        location, location_again,
+        "the replay answers the same redirect"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the replayed redirect never re-runs the action"
+    );
+}
+
+// ---- Fused middleware → loader → render fast path -------------------------
+
+/// A loader that fails the test if the staged loader stage runs — the fused
+/// pipeline answer already carried the loader output.
+struct NeverCalledLoader;
+
+#[async_trait::async_trait]
+impl oxide_fw_server::LoaderRunner for NeverCalledLoader {
+    fn name(&self) -> &'static str {
+        "never-called"
+    }
+    async fn run(
+        &self,
+        _input: oxide_fw_server::LoaderRunInput,
+    ) -> oxide_fw_server::Result<oxide_fw_server::LoaderOutput> {
+        panic!("staged loader ran even though the fused pipeline answered");
+    }
+}
+
+/// A renderer that answers the fused pipeline call in one shot; its staged
+/// render methods panic so the test proves the fast path is the one wired.
+struct FusedRenderer;
+
+#[async_trait::async_trait]
+impl oxide_fw_server::PageRenderer for FusedRenderer {
+    fn name(&self) -> &'static str {
+        "fused"
+    }
+    async fn render(
+        &self,
+        _input: oxide_fw_server::PageRenderInput,
+    ) -> oxide_fw_server::Result<String> {
+        panic!("staged render ran even though the fused pipeline answered");
+    }
+    async fn render_pipeline(
+        &self,
+        input: oxide_fw_server::PagePipelineInput,
+    ) -> oxide_fw_server::Result<Option<oxide_fw_server::PagePipelineOutput>> {
+        assert_eq!(input.render.route, "routes/index");
+        assert_eq!(input.loader_nodes.len(), 1, "page loader node present");
+        let items: Vec<oxide_fw_server::Result<bytes::Bytes>> = vec![Ok(
+            bytes::Bytes::from_static(b"<!doctype html><html><body>FUSED-OK</body></html>"),
+        )];
+        Ok(Some(oxide_fw_server::PagePipelineOutput {
+            middleware: oxide_fw_server::PipelineMiddlewareOutcome {
+                error: None,
+                respond: None,
+                rewrite: None,
+                locals: serde_json::json!({ "from": "fused" }),
+                headers: vec![("x-fused".to_string(), "1".to_string())],
+            },
+            load_result: oxide_fw_server::PipelineLoadResult::Data(vec![
+                oxide_fw_server::LoaderOutput::ok(serde_json::json!({ "title": "Fused" })),
+            ]),
+            render: Some(Box::pin(futures::stream::iter(items))),
+            settles: None,
+            middleware_ms: 0.1,
+            load_ms: 0.2,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn fused_pipeline_answers_in_one_call_and_skips_staged_stages() {
+    use std::sync::Arc;
+
+    let metrics = Arc::new(oxide_fw_server::Metrics::new());
+    let dispatch = build_dispatch(
+        tree_with_server_route(),
+        metrics,
+        DispatchOpts {
+            page_renderer: Some(Arc::new(FusedRenderer)),
+            loader_runner: Some(Arc::new(NeverCalledLoader)),
+            routes_root: routes_root(),
+            ..Default::default()
+        },
+    );
+    let resp = dispatch(test_request("GET", "/")).await;
+    assert_eq!(resp.status, 200);
+    assert!(
+        resp.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("x-fused") && v == "1"),
+        "middleware header from the fused answer lands: {:?}",
+        resp.headers
+    );
+    let body = String::from_utf8(collect_response_body(resp).await).unwrap_or_default();
+    assert!(
+        body.contains("FUSED-OK"),
+        "fused render stream served: {body}"
     );
 }

@@ -1,23 +1,46 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable",
+      "DOM.AsyncIterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": [],
+    "types": [
+      "node"
+    ],
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
-      "@oxide-fw/core/client": ["../../packages/core/src/client/index.ts"],
-      "@oxide-fw/core": ["../../packages/core/src/index.ts"],
-      "@oxide-fw/react": ["../../packages/react/src/index.ts"],
-      "@oxide-fw/vue": ["../../packages/vue/src/index.ts"],
-      "@oxide-fw/svelte": ["../../packages/svelte/src/index.ts"],
-      "@oxide-fw/solid": ["../../packages/solid/src/index.ts"]
-    }
+      "oxide": [
+        "app/.oxide/types/routes.d.ts"
+      ],
+      "@oxide-fw/core/client": [
+        "../../packages/core/src/client/index.ts"
+      ],
+      "@oxide-fw/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@oxide-fw/react": [
+        "../../packages/react/src/index.ts"
+      ],
+      "@oxide-fw/vue": [
+        "../../packages/vue/src/index.ts"
+      ],
+      "@oxide-fw/svelte": [
+        "../../packages/svelte/src/index.ts"
+      ],
+      "@oxide-fw/solid": [
+        "../../packages/solid/src/index.ts"
+      ]
+    },
+    "allowImportingTsExtensions": true
   },
   "include": [
     "app/src/**/*.ts",

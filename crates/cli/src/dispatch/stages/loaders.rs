@@ -73,7 +73,29 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
     // its settle receiver comes back through the outcomes.
     let page_loads =
         has_server_module && loader_runner.is_some() && module_path.is_some() && route_id.is_some();
-    if let Some(runner) = loader_runner.as_ref()
+    let prefetched = cx.prefetched_load.take();
+    let prefetched_settles = cx.prefetched_settles.take();
+    let graph: Option<(
+        oxide_fw_dispatch::loads::LoadResult,
+        oxide_fw_dispatch::loads::GraphOutcomes,
+    )> = if let Some(result) = prefetched {
+        let mut settles: Vec<Option<tokio::sync::mpsc::Receiver<serde_json::Value>>> = (0
+            ..layout_module_paths.len() + usize::from(page_loads))
+            .map(|_| None)
+            .collect();
+        if let Some(rx) = prefetched_settles
+            && page_loads
+        {
+            settles[layout_module_paths.len()] = Some(rx);
+        }
+        Some((
+            result,
+            oxide_fw_dispatch::loads::GraphOutcomes {
+                settles,
+                elapsed_ms: Vec::new(),
+            },
+        ))
+    } else if let Some(runner) = loader_runner.as_ref()
         && (!layout_module_paths.is_empty() || page_loads)
     {
         let mut nodes: Vec<LoadNode> = Vec::new();
@@ -142,7 +164,7 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
             });
         }
         let wall_start = std::time::Instant::now();
-        let (result, mut outcomes) =
+        let (result, outcomes) =
             run_load_graph_outcomes(std::sync::Arc::clone(runner), nodes, &streaming).await;
         // §20 / O3c: the waterfall's `overlap-saved` mark — the
         // counterfactual wall-clock the concurrent nodes would have cost
@@ -164,6 +186,11 @@ pub(crate) async fn stage_loaders(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow
                 req_owned.trace.as_ref().map(|t| t.trace_id.clone()),
             );
         }
+        Some((result, outcomes))
+    } else {
+        None
+    };
+    if let Some((result, mut outcomes)) = graph {
         match result {
             // §9.2: the first short-circuit in input order wins — an
             // outer layout's redirect/error answers before the page's,

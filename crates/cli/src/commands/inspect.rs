@@ -189,7 +189,11 @@ pub(crate) async fn cmd_routes(root: &str, w: Writer<'_>) -> anyhow::Result<i32>
     } else {
         None
     };
-    tree.typegen_with_i18n(&rootp, i18n_for_typegen, default_for_typegen)
+    // Pass the routes root so the same `searchSchema` scan the build's
+    // `phase_typegen` runs also applies here (the generated `.d.ts` then
+    // delegates per-route search typing).
+    let routes_root = rootp.join(&cfg.routes.dir);
+    tree.typegen_with_root_and_i18n(&rootp, &routes_root, i18n_for_typegen, default_for_typegen)
         .map_err(|e| anyhow::anyhow!("{} {}", e.0.code, e.0.message))?;
     // Join render modes from the machine-readable manifest typegen just wrote.
     let mut modes: BTreeMap<String, String> = BTreeMap::new();

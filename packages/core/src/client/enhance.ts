@@ -92,7 +92,7 @@ export function enhance(form: EnhanceForm, opts: EnhanceOptions = {}): () => voi
     })
     try {
       const id = await outbox.enqueue({ url: target, method: 'POST', body: body.toString(), headers: record })
-      form.dispatchEvent?.({ type: 'ox:form-queued', detail: { id, url: target } })
+      emit('ox:form-queued', { id, url: target })
       return true
     } catch (queueErr) {
       surfaceError(queueErr)
@@ -100,9 +100,21 @@ export function enhance(form: EnhanceForm, opts: EnhanceOptions = {}): () => voi
     }
   }
 
+  // A real DOM target only accepts `Event` instances: the plain
+  // `{ type, detail }` shape the structural fakes take is for the Node
+  // tests. The CustomEvent carries `bubbles` so a listener on `window`
+  // (the outbox's acceptance wiring) hears the form's own event.
+  const emit = (type: string, detail: unknown): void => {
+    const ev =
+      typeof CustomEvent === 'function'
+        ? new CustomEvent(type, { detail, bubbles: true })
+        : { type, detail }
+    form.dispatchEvent?.(ev as { type: string; detail?: unknown })
+  }
+
   const surfaceError = (err: unknown): void => {
     if (opts.onError) opts.onError(err, form)
-    else form.dispatchEvent?.({ type: 'ox:form-error', detail: err })
+    else emit('ox:form-error', err)
   }
 
   const onSubmit = async (e: EnhanceSubmitEvent): Promise<void> => {
@@ -132,7 +144,7 @@ export function enhance(form: EnhanceForm, opts: EnhanceOptions = {}): () => voi
       if (!res.ok) throw new Error(`action failed: ${res.status}`)
       const result = await parseResult(res)
       if (opts.applyResult) opts.applyResult(result, form)
-      else form.dispatchEvent?.({ type: 'ox:form-result', detail: result })
+      else emit('ox:form-result', result)
     } catch (err) {
       // The network-failure shape (fetch throws a TypeError when the
       // request cannot leave the page): the action rides the outbox when

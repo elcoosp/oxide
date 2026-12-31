@@ -286,3 +286,23 @@ fn csp_report_is_rate_limited_to_20_per_minute_per_ip() {
     );
     assert_eq!(out.status, 204, "another IP starts with a full bucket");
 }
+
+// ------------------------------------------------------------------ csp_headers_with_nonce
+
+#[test]
+fn cached_template_matches_direct_build_across_the_matrix() {
+    // The memoised template path must emit byte-identical headers to
+    // `csp_headers_for` for every mode / trusted-types cell and for
+    // different nonces across calls (the placeholder splice).
+    for mode in ["strict", "hash", "report-only", "off"] {
+        for tt in ["off", "report", "enforce"] {
+            for nonce in ["NONCE1", "fdb4b1e7d0d0b2a1b749db534681cdbd"] {
+                assert_eq!(
+                    csp_headers_with_nonce(mode, nonce, tt),
+                    csp_headers_for(mode, nonce, tt),
+                    "mode={mode} tt={tt} nonce={nonce}"
+                );
+            }
+        }
+    }
+}

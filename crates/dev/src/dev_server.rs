@@ -175,11 +175,7 @@ pub fn render_qr(data: &str) -> Result<String> {
         }
         for x in 0..width {
             let top = colors[y * width + x] == qrcode::types::Color::Dark;
-            let bottom = if y + 1 < width {
-                colors[(y + 1) * width + x] == qrcode::types::Color::Dark
-            } else {
-                false
-            };
+            let bottom = y + 1 < width && colors[(y + 1) * width + x] == qrcode::types::Color::Dark;
             let ch = match (top, bottom) {
                 (true, true) => '█',
                 (true, false) => '▀',

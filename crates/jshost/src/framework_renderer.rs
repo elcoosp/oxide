@@ -222,6 +222,15 @@ impl FrameworkRenderInput {
 /// can move across task boundaries (worker pool → HTTP response task).
 pub type RenderStream = BoxStream<'static, crate::Result<Bytes>>;
 
+/// Result of a fused `framework:pipeline` call: the worker's metadata
+/// envelope, the render HTML stream, and the page loader's deferred-settle
+/// receiver when the load declared `defer()`s.
+pub struct FrameworkPipelineRender {
+    pub meta: Value,
+    pub stream: RenderStream,
+    pub settles: Option<tokio::sync::mpsc::Receiver<Value>>,
+}
+
 #[async_trait]
 pub trait FrameworkRenderer: Send + Sync {
     /// Adapter name (`react` / `vue` / `svelte` / `solid`); surfaced for
@@ -242,6 +251,17 @@ pub trait FrameworkRenderer: Send + Sync {
         let html = self.render(input).await?;
         let stream = futures::stream::once(async move { Ok(Bytes::from(html)) });
         Ok(Box::pin(stream))
+    }
+
+    /// Fused middleware → loader → render in one worker call. Returns
+    /// `Ok(None)` when the backend does not implement the fused op.
+    async fn render_pipeline(
+        &self,
+        _input: FrameworkRenderInput,
+        _middleware: Value,
+        _loader: Value,
+    ) -> Result<Option<FrameworkPipelineRender>> {
+        Ok(None)
     }
 }
 
@@ -322,6 +342,25 @@ impl FrameworkRenderer for FrameworkHostRenderer {
         // Bytes item and closes.
         let out = async_stream_via_channel(stream);
         Ok(out)
+    }
+
+    async fn render_pipeline(
+        &self,
+        input: FrameworkRenderInput,
+        middleware: Value,
+        loader: Value,
+    ) -> Result<Option<FrameworkPipelineRender>> {
+        match self
+            .host
+            .render_pipeline(&self.config_path, input.to_payload(), middleware, loader)
+            .await
+        {
+            Ok(render) => Ok(Some(render)),
+            // The V8 backend has no fused op; the pipeline falls back to the
+            // staged path on it.
+            Err(e) if e.0.code == "JSH-V8" => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 

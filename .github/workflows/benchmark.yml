@@ -39,6 +39,19 @@ jobs:
         with:
           node-version: 24
 
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: 12.16.1
+
+      # The fixture builds and the oha load test need the workspace TS
+      # packages (`@oxide-fw/react` etc.) installed and built — without
+      # this step `oxide build` in examples/smoke-app-react failed with
+      # "Cannot find package '@oxide-fw/react'".
+      - name: Install workspace dependencies and build the TS packages
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r --filter '!./packages/oxide-website' run build
+
       - name: Build the CLI in RELEASE mode
         run: cargo build --release -p oxide-fw-cli
 

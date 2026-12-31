@@ -36,7 +36,7 @@ export interface IslandsOptions {
   /** Load a chunk reference (dynamic import in the browser). */
   loadChunk?: (chunk: string) => Promise<unknown>
   requestIdleCallback?: (cb: () => void) => unknown
-  matchMedia?: (query: string) => { matches: boolean; addEventListener?(type: string, cb: () => void): void; removeEventListener?(type: string, cb: () => void): void }
+  matchMedia?: (query: string) => { matches: boolean; addEventListener?(type: string, cb: (e: { matches: boolean }) => void): void; removeEventListener?(type: string, cb: (e: { matches: boolean }) => void): void }
   IntersectionObserver?: new (cb: (entries: Array<{ target: unknown; isIntersecting: boolean }>) => void) => {
     observe(el: unknown): void
     unobserve(el: unknown): void
@@ -364,7 +364,7 @@ export function hydrateMixedIslands(
   }
   const disposers: Array<() => void> = []
   const hosts = doc.querySelectorAll('ox-island[data-ox-chunk]')
-  for (const host of hosts) schedule(host)
+  for (let i = 0; i < hosts.length; i++) schedule(hosts[i])
   return () => {
     cancelled.value = true
     for (const d of disposers) d()

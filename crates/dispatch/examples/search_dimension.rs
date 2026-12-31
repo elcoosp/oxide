@@ -9,7 +9,16 @@
 //! `cargo run -p oxide-fw-dispatch --example search_dimension`.
 
 use oxide_fw_dispatch::url::search_dimension;
-use oxide_fw_cli::l0_cache::params_with_search_dimension;
+
+/// Mirrors the CLI's `l0_cache::params_with_search_dimension` (dispatch cannot
+/// depend on the CLI — that would be a cycle).
+fn params_with_search_dimension(params: &str, search: Option<&str>) -> String {
+    match search {
+        None | Some("") => params.to_string(),
+        Some(dim) if params.is_empty() => dim.to_string(),
+        Some(dim) => format!("{params}&{dim}"),
+    }
+}
 
 fn main() {
     let urls = [

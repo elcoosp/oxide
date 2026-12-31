@@ -126,6 +126,11 @@ mod precompile_cache;
 // (the cmd_doctor wiring + the spec's fake-probe pins live here).
 pub mod doctor_checks;
 mod record_wire;
+// V2-F14: the server idempotency wire's public face — the L1-backed store,
+// the dispatch-closure wrap and the pipeline's fn gate the boot composes.
+// The stage's decision core lives in the dispatch crate; these are the
+// production call sites it waited for.
+pub mod idem_wire;
 
 // ----------------------------------------------------------------- helpers
 
@@ -182,9 +187,6 @@ type BoxedResponse =
 struct CliInspector {
     state: oxide_fw_dev::InspectorState,
 }
-
-#[cfg(test)]
-mod tests;
 
 // ─── §15-E: extended plugin hooks (resolveId + load) ─────────────────────────
 //
@@ -486,3 +488,6 @@ pub use build::ppr_seed::{
     PprSeedSource, PprShellSeed, PprShellSeedRow, l0_params_string, parse_ppr_shell_seed,
     ppr_shell_seed_manifest, ppr_shell_seed_rows,
 };
+
+#[cfg(test)]
+mod tests;

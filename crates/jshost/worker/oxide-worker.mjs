@@ -1263,23 +1263,21 @@ async function dispatchIslandRender(id, input) {
   }
 }
 
-async function dispatchFrameworkRender(id, input) {
-  const { path, input: renderInput } = input.payload ?? {};
-  // §6.4 / WP-B3: accept `components` at the payload level (the current
-  // wire shape) OR nested inside `input` (backward compatibility for any
-  // older client); the Rust side hoists it to the payload level.
-  const components = input.payload?.components ?? renderInput?.components;
+// §6.4 / WP-B3: accept `components` at the payload level (the current
+// wire shape) OR nested inside `input` (backward compatibility for any
+// older client); the Rust side hoists it to the payload level.
+// Opens the adapter render stream; throws an OxideOpError with the exact
+// diagnostic `framework:render` reports.
+async function openFrameworkRender(path, components, renderInput) {
   if (typeof path !== "string" || path.length === 0) {
-    callErr(id, "JSH-FRAMEWORK", "framework:render requires a `path` string");
-    return;
+    throw new OxideOpError("JSH-FRAMEWORK", "framework:render requires a `path` string");
   }
   try {
     const mod = await loadFrameworkConfig(path);
     const cfg = mod.default ?? mod;
     const framework = cfg?.framework;
     if (!framework || typeof framework.render !== "function") {
-      callErr(id, "JSH-FRAMEWORK", `config at ${path} has no framework.render`);
-      return;
+      throw new OxideOpError("JSH-FRAMEWORK", `config at ${path} has no framework.render`);
     }
     // §6.4: build the resolver BEFORE render. Production imports the build
     // entry once per generation; dev imports the CLI's source map (the
@@ -1312,35 +1310,55 @@ async function dispatchFrameworkRender(id, input) {
         try {
           routes[rid] = await import(versioned(fileUrlHref(src)));
         } catch (e) {
-          callErr(
-            id,
+          throw new OxideOpError(
             "JSH-COMPONENTS",
             `dev component import failed for ${rid} (${src}): ${String(e?.stack ?? e).slice(0, 600)}`,
           );
-          return;
         }
       }
       resolver = resolverFor(routes);
     }
     const rinput = renderInput ?? {};
     if (resolver) rinput.resolve = resolver;
-    const stream = framework.render(rinput, resolver ?? undefined);
-    // Emit the adapter's ReadableStream<Uint8Array> as chunked frames of
-    // RAW HTML bytes — no JSON envelope. Rust consumers (render for the
-    // collected shape and the per-settle streaming shape (WP-B1)) both
-    // get the same HTML; the difference is only whether they buffer.
-    //
-    // Chunk size: 8 KB. Small enough for reasonable TTFB once we wire a
-    // truly streaming adapter (React 19, Solid resources), large enough
-    // that per-frame base64 + JSON framing overhead stays negligible.
-    // Send each adapter chunk as its own `call_chunk` frame. The adapter's
-    // `ReadableStream<Uint8Array>` is already progressive — a React
-    // `renderToPipeableStream` yields the shell before boundaries, our IR
-    // adapter yields head, body, then one frame per deferred resolution.
-    // Preserving those boundaries on the wire means a caller that consumes
-    // `render_streaming` sees the head before the boundary resolutions —
-    // the TTFB property streaming exists for. A caller that collects
-    // (FrameworkHost::render) still gets identical bytes after concatenation.
+    return framework.render(rinput, resolver ?? undefined);
+  } catch (e) {
+    if (e instanceof OxideOpError) throw e;
+    throw new OxideOpError("JSH-FRAMEWORK", `framework:render failed: ${e?.message ?? e}`);
+  }
+}
+
+async function dispatchFrameworkRender(id, input) {
+  const payload = input.payload ?? {};
+  const { path, input: renderInput } = payload;
+  const components = payload.components ?? renderInput?.components;
+  let stream;
+  try {
+    stream = await openFrameworkRender(path, components, renderInput);
+  } catch (e) {
+    if (e instanceof OxideOpError) {
+      callErr(id, e.code, e.message);
+    } else {
+      callErr(id, "JSH-FRAMEWORK", `framework:render failed: ${e?.message ?? e}`);
+    }
+    return;
+  }
+  // Emit the adapter's ReadableStream<Uint8Array> as chunked frames of
+  // RAW HTML bytes — no JSON envelope. Rust consumers (render for the
+  // collected shape and the per-settle streaming shape (WP-B1)) both
+  // get the same HTML; the difference is only whether they buffer.
+  //
+  // Chunk size: 8 KB. Small enough for reasonable TTFB once we wire a
+  // truly streaming adapter (React 19, Solid resources), large enough
+  // that per-frame base64 + JSON framing overhead stays negligible.
+  // Send each adapter chunk as its own `call_chunk` frame. The adapter's
+  // `ReadableStream<Uint8Array>` is already progressive — a React
+  // `renderToPipeableStream` yields the shell before boundaries, our IR
+  // adapter yields head, body, then one frame per deferred resolution.
+  // Preserving those boundaries on the wire means a caller that consumes
+  // `render_streaming` sees the head before the boundary resolutions —
+  // the TTFB property streaming exists for. A caller that collects
+  // (FrameworkHost::render) still gets identical bytes after concatenation.
+  try {
     for await (const chunk of stream) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       // PERF-12: raw bytes ride a binary frame (no base64 overhead).
@@ -1373,6 +1391,12 @@ async function dispatchFrameworkRender(id, input) {
 // its source, and every relative import specifier inside a compiled file is
 // rewritten to point at the compiled temp file of its target.
 const serverModuleCache = new Map();
+// Single-flight for cold compiles: concurrent requests for the same entry
+// share one compile+write instead of each rewriting the process-shared
+// `.oxide/transform/<hash>.ts` scratch file (a reader could catch a
+// partially written file and fail the import).
+const serverModuleCompiles = new Map();
+let serverModuleWriteSeq = 0;
 
 // B-13: per-module compiled result, keyed by the content+path hash. An
 // unchanged module reuses both the compiled code and its temp path, so a
@@ -1428,6 +1452,18 @@ async function resolveRelative(fromPath, spec, pathMod) {
 }
 
 async function compileServerModule(entryPath) {
+  const inflight = serverModuleCompiles.get(entryPath);
+  if (inflight) return inflight;
+  const run = compileServerModuleInner(entryPath).finally(() => {
+    if (serverModuleCompiles.get(entryPath) === run) {
+      serverModuleCompiles.delete(entryPath);
+    }
+  });
+  serverModuleCompiles.set(entryPath, run);
+  return run;
+}
+
+async function compileServerModuleInner(entryPath) {
   const fs = await import("node:fs/promises");
   const crypto = await import("node:crypto");
 
@@ -1575,7 +1611,14 @@ async function compileServerModule(entryPath) {
         continue;
       } catch { /* temp file was cleaned up; rewrite below */ }
     }
-    await fs.writeFile(info.tmpPath, info.content, "utf8");
+    const scratch = `${info.tmpPath}.${process.pid}.${serverModuleWriteSeq++}.tmp`;
+    try {
+      await fs.writeFile(scratch, info.content, "utf8");
+      await fs.rename(scratch, info.tmpPath);
+    } catch (e) {
+      await fs.rm(scratch, { force: true }).catch(() => {});
+      throw e;
+    }
   }
   if (prev?.tmpPath && prev.tmpPath !== entryInfo.tmpPath) {
     await fs.rm(prev.tmpPath, { force: true }).catch(() => {});
@@ -1630,15 +1673,11 @@ function decodeURIComponentSafe(s) {
   }
 }
 
-async function dispatchLoaderRun(id, input) {
-  // §20: stash this op's traceparent for the fetch shim.
-  currentTraceparent = traceparentFromPayload(input && input.payload);
-
-  const { module_path, route, params, url, method, headers, locals: inputLocals, locale: payloadLocale } =
-    input.payload ?? {};
+async function runLoaderCore(module_path, inputPayload) {
+  const { route, params, url, method, headers, locals: inputLocals, locale: payloadLocale } =
+    inputPayload ?? {};
   if (typeof module_path !== "string" || module_path.length === 0) {
-    callErr(id, "JSH-LOADER", "loader:run requires a `module_path` string");
-    return;
+    throw new OxideOpError("JSH-LOADER", "loader:run requires a `module_path` string");
   }
   try {
     // §9.3: run the compiler passes before the module is evaluated, so a
@@ -1655,21 +1694,22 @@ async function dispatchLoaderRun(id, input) {
       const hasActions = mod.actions && typeof mod.actions === "object";
       const hasConfig = mod.config && typeof mod.config === "object";
       if (hasActions || hasConfig) {
-        callOk(id, {
-          ok: true,
-          status: 200,
-          location: null,
-          data: {},
-          session: null,
-          setCookies: [],
-          headers: [],
-          deferred: {},
-          deferredPending: [],
-        });
-        return;
+        return {
+          initial: {
+            ok: true,
+            status: 200,
+            location: null,
+            data: {},
+            session: null,
+            setCookies: [],
+            headers: [],
+            deferred: {},
+            deferredPending: [],
+          },
+          settlePromises: [],
+        };
       }
-      callErr(id, "JSH-LOADER", `module at ${module_path} has no \`load\` export`);
-      return;
+      throw new OxideOpError("JSH-LOADER", `module at ${module_path} has no \`load\` export`);
     }
     // Build a minimal LoadEvent. `defineLoad`'s wrapper uses
     // `event.defer` and `event.__oxideDeferredRegistry` to assign deferred
@@ -1753,7 +1793,7 @@ async function dispatchLoaderRun(id, input) {
     // §9.2: `parent()` awaits the parent layout's data. The CLI pre-resolves
     // the layout chain and passes it in as `parentData`; a load with no parent
     // resolves to an empty object.
-    const parentData = (input.payload && input.payload.parent_data) || {};
+    const parentData = (inputPayload && inputPayload.parent_data) || {};
     const parent = async () => parentData;
 
     const event = {
@@ -1796,7 +1836,8 @@ async function dispatchLoaderRun(id, input) {
       // OxideHttpError: has `status` (number). OxideRedirect: has
       // `status` AND `location`. Both become {status, location?} responses.
       if (err && typeof err.status === "number") {
-        callOk(id, {
+        return {
+          initial: {
           ok: true,
           status: err.status,
           location: err.location ?? null,
@@ -1810,8 +1851,9 @@ async function dispatchLoaderRun(id, input) {
           session: event.session,
           setCookies: [...pendingCookies.values()],
           headers: extraHeaders,
-        });
-        return;
+          },
+          settlePromises: [],
+        };
       }
       throw err;
     }
@@ -1875,33 +1917,47 @@ async function dispatchLoaderRun(id, input) {
       setCookies: [...pendingCookies.values()],
       headers: extraHeaders,
     };
+    return { initial, settlePromises };
+  } catch (e) {
+    if (e instanceof OxideOpError) throw e;
+    throw new OxideOpError("JSH-LOADER", `loader:run failed: ${e?.message ?? e}`);
+  }
+}
+
+async function dispatchLoaderRun(id, input) {
+  // §20: stash this op's traceparent for the fetch shim.
+  currentTraceparent = traceparentFromPayload(input && input.payload);
+  const { module_path } = input.payload ?? {};
+  try {
+    const { initial, settlePromises } = await runLoaderCore(module_path, input.payload ?? {});
     if (settlePromises.length === 0) {
       // Nothing deferred: the plain complete response is byte-identical to
       // what this op sent before, so a route with no defer() is untouched.
       callOk(id, initial);
-    } else {
-      // Initial chunk, not complete.
-      // NDJSON: each streamed payload is one JSON line. The host splits on
-      // `\n` and folds the `{deferredSettle}` lines into the initial
-      // payload's `deferred` map.
-      out({
-        t: "call_ok",
-        id,
-        chunks: [b64(Buffer.from(JSON.stringify(initial) + "\n", "utf8"))],
-        complete: false,
-      });
-      for (const p of settlePromises) {
-        const payload = await p;
-        out({
-          t: "call_chunk",
-          id,
-          data_b64: b64(Buffer.from(JSON.stringify(payload) + "\n", "utf8")),
-        });
-      }
-      out({ t: "call_end", id });
+      return;
     }
+    // Initial chunk, not complete.
+    // NDJSON: each streamed payload is one JSON line. The host splits on
+    // `\n` and folds the `{deferredSettle}` lines into the initial
+    // payload's `deferred` map.
+    out({
+      t: "call_ok",
+      id,
+      chunks: [b64(Buffer.from(JSON.stringify(initial) + "\n", "utf8"))],
+      complete: false,
+    });
+    for (const p of settlePromises) {
+      const payload = await p;
+      out({
+        t: "call_chunk",
+        id,
+        data_b64: b64(Buffer.from(JSON.stringify(payload) + "\n", "utf8")),
+      });
+    }
+    out({ t: "call_end", id });
   } catch (e) {
-    callErr(id, "JSH-LOADER", `loader:run failed: ${e?.message ?? e}`);
+    if (e instanceof OxideOpError) callErr(id, e.code, e.message);
+    else callErr(id, "JSH-LOADER", `loader:run failed: ${e?.message ?? e}`);
   }
 }
 
@@ -2232,14 +2288,20 @@ async function dispatchEndpointRun(id, input) {
 // Returning anything else is a diagnostic (`JSH-MIDDLEWARE`) — a middleware
 // that forgot to return is a bug we surface rather than silently letting a
 // request proceed.
-async function dispatchMiddlewareRun(id, input) {
-  // §20: stash this op's traceparent for the fetch shim.
-  currentTraceparent = traceparentFromPayload(input && input.payload);
+class OxideOpError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
 
-  const { module_path, method, url, params, headers, body_b64, locals } = input.payload ?? {};
+// Runs one middleware layer and returns its directive envelope. Throws an
+// OxideOpError with the exact diagnostic the `middleware:run` op reports so
+// the fused pipeline correlates with the staged path.
+async function runMiddlewareCore(module_path, payload) {
+  const { method, url, params, headers, body_b64, locals } = payload ?? {};
   if (typeof module_path !== "string" || module_path.length === 0) {
-    callErr(id, "JSH-MIDDLEWARE", "middleware:run requires a `module_path` string");
-    return;
+    throw new OxideOpError("JSH-MIDDLEWARE", "middleware:run requires a `module_path` string");
   }
   const methodUpper = String(method ?? "GET").toUpperCase();
   try {
@@ -2247,12 +2309,10 @@ async function dispatchMiddlewareRun(id, input) {
     const mod = await import(versioned(compiled.url));
     const handler = mod.middleware ?? mod.default;
     if (typeof handler !== "function") {
-      callErr(
-        id,
+      throw new OxideOpError(
         "JSH-MIDDLEWARE",
         `module at ${module_path} has no \`middleware\` export and no default export`,
       );
-      return;
     }
 
     const headerList = Array.isArray(headers) ? headers : [];
@@ -2277,21 +2337,19 @@ async function dispatchMiddlewareRun(id, input) {
       result = await handler(request, ctx);
     } catch (err) {
       if (err && typeof err.status === "number") {
-        callOk(id, {
+        return {
           short: true,
           status: err.status,
           headers: err.location ? [["location", String(err.location)]] : [],
           body_b64: "",
           redirect: err.location ?? null,
-        });
-        return;
+        };
       }
       throw err;
     }
 
     if (result === undefined || result === null) {
-      callOk(id, { short: false, status: 200, headers: [], body_b64: "" });
-      return;
+      return { short: false, status: 200, headers: [], body_b64: "" };
     }
 
     // A Web Response short-circuits entirely.
@@ -2300,46 +2358,422 @@ async function dispatchMiddlewareRun(id, input) {
       result.headers.forEach((v, k) => respHeaders.push([k, v]));
       const respBody = new Uint8Array(await result.arrayBuffer());
       const bodyOut = respBody.length > 0 ? Buffer.from(respBody).toString("base64") : "";
-      callOk(id, {
+      return {
         short: true,
         status: result.status,
         headers: respHeaders,
         body_b64: bodyOut,
-      });
-      return;
+      };
     }
 
     // A plain object is a directive.
     if (typeof result === "object") {
       if (typeof result.redirect === "string") {
-        callOk(id, {
+        return {
           short: true,
           status: typeof result.status === "number" ? result.status : 307,
           headers: [["location", result.redirect]],
           body_b64: "",
           redirect: result.redirect,
-        });
-        return;
+        };
       }
-      callOk(id, {
+      return {
         short: false,
         status: 200,
         headers: Array.isArray(result.headers) ? result.headers : [],
         body_b64: "",
         rewrite: typeof result.rewrite === "string" ? result.rewrite : null,
         locals: result.locals ?? null,
-      });
-      return;
+      };
     }
 
-    callErr(
-      id,
+    throw new OxideOpError(
       "JSH-MIDDLEWARE",
       `middleware returned ${typeof result}; expected undefined, an object directive, or a Response`,
     );
   } catch (e) {
-    callErr(id, "JSH-MIDDLEWARE", `middleware:run failed: ${e?.message ?? e}`);
+    if (e instanceof OxideOpError) throw e;
+    throw new OxideOpError("JSH-MIDDLEWARE", `middleware:run failed: ${e?.message ?? e}`);
   }
+}
+
+async function dispatchMiddlewareRun(id, input) {
+  // §20: stash this op's traceparent for the fetch shim.
+  currentTraceparent = traceparentFromPayload(input && input.payload);
+
+  const { module_path } = input.payload ?? {};
+  try {
+    const value = await runMiddlewareCore(module_path, input.payload ?? {});
+    callOk(id, value);
+  } catch (e) {
+    if (e instanceof OxideOpError) {
+      callErr(id, e.code, e.message);
+    } else {
+      callErr(id, "JSH-MIDDLEWARE", `middleware:run failed: ${e?.message ?? e}`);
+    }
+  }
+}
+
+// --- Fused SSR pipeline op ------------------------------------------------
+//
+//   framework:pipeline
+//     { path, components?, input, middleware?, loader? }
+//   → metadata frame, then render HTML + deferred-settle frames.
+//
+// One host round-trip replaces the three the staged request path pays
+// (middleware:run → loader:run → framework:render), returning the same
+// envelopes the staged ops return. Frame format on the call stream:
+//   tag 0: metadata JSON (the initial `call_ok` chunk)
+//   tag 1: raw render HTML bytes
+//   tag 2: render error JSON `{ code, message }`
+//   tag 3: loader deferred-settle JSON `{ deferredSettle: {...} }`
+const PIPELINE_META = 0;
+const PIPELINE_HTML = 1;
+const PIPELINE_ERROR = 2;
+const PIPELINE_SETTLE = 3;
+
+function pipelineFrame(id, tag, bytes) {
+  const head = Buffer.alloc(1);
+  head[0] = tag;
+  outBinChunk(id, Buffer.concat([head, bytes]));
+}
+
+// B-06 semantics: accumulate response headers last-writer-wins per
+// case-insensitive name across the middleware chain.
+function mergePipelineHeaders(into, add) {
+  for (const pair of Array.isArray(add) ? add : []) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const name = String(pair[0]);
+    const value = String(pair[1]);
+    const lower = name.toLowerCase();
+    const existing = into.find((p) => String(p[0]).toLowerCase() === lower);
+    if (existing) existing[1] = value;
+    else into.push([name, value]);
+  }
+}
+
+// 16-G: mirror the CLI's `normalize_route_meta` + `merge_neutral_head`
+// so the render input the fused op builds is byte-identical to the one
+// the staged render stage builds when a route exports `meta`.
+function normalizeRouteMeta(meta) {
+  const NEUTRAL = ["meta", "link", "style", "script", "jsonLd"];
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return meta;
+  if (NEUTRAL.some((k) => Object.prototype.hasOwnProperty.call(meta, k))) return meta;
+  const out = {};
+  const metas = [];
+  const links = [];
+  const jsonLd = [];
+  const stringify = (v) => (typeof v === "string" ? v : JSON.stringify(v));
+  for (const [k, v] of Object.entries(meta)) {
+    if (k === "title" || k === "titleTemplate" || k === "base") {
+      out[k] = v;
+    } else if (k === "canonical" || k === "canonicalUrl") {
+      links.push({ rel: "canonical", href: stringify(v) });
+    } else if (k === "openGraph" || k === "og") {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        for (const [ok, ov] of Object.entries(v)) {
+          metas.push({ property: `og:${ok}`, content: stringify(ov) });
+        }
+      }
+    } else if (k === "twitter") {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        for (const [tk, tv] of Object.entries(v)) {
+          metas.push({ name: `twitter:${tk}`, content: stringify(tv) });
+        }
+      }
+    } else if (k === "jsonLd" || k === "json_ld") {
+      if (Array.isArray(v)) jsonLd.push(...v);
+      else jsonLd.push(v);
+    } else {
+      metas.push({ name: k, content: stringify(v) });
+    }
+  }
+  out.meta = metas;
+  if (links.length > 0) out.link = links;
+  if (jsonLd.length > 0) out.jsonLd = jsonLd;
+  return out;
+}
+
+function mergeNeutralHead(outer, inner) {
+  const out = outer && typeof outer === "object" && !Array.isArray(outer) ? outer : {};
+  if (!inner || typeof inner !== "object" || Array.isArray(inner)) return out;
+  for (const field of ["meta", "link", "style", "script", "jsonLd"]) {
+    if (Array.isArray(out[field]) && Array.isArray(inner[field])) {
+      out[field] = out[field].concat(inner[field]);
+    } else if (out[field] === undefined && inner[field] !== undefined) {
+      out[field] = inner[field];
+    }
+  }
+  for (const scalar of ["title", "titleTemplate", "base"]) {
+    if (inner[scalar] !== undefined) out[scalar] = inner[scalar];
+  }
+  return out;
+}
+
+async function dispatchFrameworkPipelineRun(id, input) {
+  const payload = input.payload ?? {};
+  // §20: stash this op's traceparent for the fetch shim.
+  currentTraceparent = traceparentFromPayload(payload);
+  const now = () => Number(process.hrtime.bigint() / 1000n) / 1000;
+  const meta = {
+    middleware: null,
+    loaders: null,
+    middleware_ms: 0,
+    load_ms: 0,
+  };
+  const finish = () => {
+    const bytes = Buffer.from(JSON.stringify(meta), "utf8");
+    const frame = Buffer.concat([Buffer.from([PIPELINE_META]), bytes]);
+    out({ t: "call_ok", id, chunks: [b64(frame)], complete: false });
+  };
+
+  // 1) middleware chain (outermost first, same merge rules as the staged
+  //    `oxide_fw_dispatch::chain::run_chain` walk).
+  let mwLocals = payload.middleware && payload.middleware.locals &&
+    typeof payload.middleware.locals === "object" && !Array.isArray(payload.middleware.locals)
+    ? payload.middleware.locals
+    : {};
+  const mwStarted = now();
+  const layers = payload.middleware && Array.isArray(payload.middleware.layers)
+    ? payload.middleware.layers
+    : [];
+  if (layers.length > 0) {
+    const mwHeaders = [];
+    const resumeAfter = payload.middleware.resume_after ?? null;
+    let pendingResume = resumeAfter && layers.includes(resumeAfter) ? resumeAfter : null;
+    for (const layer of layers) {
+      if (pendingResume !== null) {
+        if (pendingResume !== layer) continue;
+        pendingResume = null;
+        continue;
+      }
+      let res;
+      try {
+        res = await runMiddlewareCore(layer, {
+          method: payload.middleware.method,
+          url: payload.middleware.url,
+          params: payload.middleware.params,
+          headers: payload.middleware.headers,
+          body_b64: payload.middleware.body_b64,
+          locals: { ...mwLocals },
+        });
+      } catch (e) {
+        const error = e instanceof OxideOpError
+          ? { code: e.code, message: e.message }
+          : { code: "JSH-MIDDLEWARE", message: `middleware:run failed: ${e?.message ?? e}` };
+        meta.middleware = { error };
+        meta.middleware_ms = now() - mwStarted;
+        finish();
+        out({ t: "call_end", id });
+        return;
+      }
+      if (res.short || res.redirect != null) {
+        meta.middleware = { ...res, error: null };
+        meta.middleware_ms = now() - mwStarted;
+        finish();
+        out({ t: "call_end", id });
+        return;
+      }
+      mergePipelineHeaders(mwHeaders, res.headers);
+      if (res.locals && typeof res.locals === "object" && !Array.isArray(res.locals)) {
+        for (const [k, v] of Object.entries(res.locals)) mwLocals[k] = v;
+      }
+      if (typeof res.rewrite === "string") {
+        meta.middleware = {
+          error: null,
+          short: false,
+          status: 200,
+          headers: mwHeaders,
+          body_b64: "",
+          redirect: null,
+          rewrite: res.rewrite,
+          resume_after: layer,
+          locals: mwLocals,
+        };
+        meta.middleware_ms = now() - mwStarted;
+        finish();
+        out({ t: "call_end", id });
+        return;
+      }
+    }
+    meta.middleware = {
+      error: null,
+      short: false,
+      status: 200,
+      headers: mwHeaders,
+      body_b64: "",
+      redirect: null,
+      rewrite: null,
+      locals: mwLocals,
+    };
+  } else {
+    meta.middleware = {
+      error: null,
+      short: false,
+      status: 200,
+      headers: [],
+      body_b64: "",
+      redirect: null,
+      rewrite: null,
+      locals: mwLocals,
+    };
+  }
+  meta.middleware_ms = now() - mwStarted;
+
+  // 2) load graph: layout nodes then the page, input order; nodes that do
+  //    not call `parent()` run concurrently, dependent ones await their
+  //    predecessor (the same shape as `run_load_graph_outcomes`).
+  const loaderBlock = payload.loader && typeof payload.loader === "object" ? payload.loader : {};
+  const nodes = Array.isArray(loaderBlock.nodes) ? loaderBlock.nodes : [];
+  const pageIndex = typeof loaderBlock.page_index === "number" ? loaderBlock.page_index : -1;
+  const loadStarted = now();
+  let pageSettles = [];
+  let pageOutput = null;
+  const outputs = [];
+  if (nodes.length > 0) {
+    const slots = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      const prev = node.needs_parent && i > 0 ? slots[i - 1] : null;
+      slots.push((async () => {
+        let parentData = null;
+        if (prev) {
+          const p = await prev;
+          if (!p.ok) return p;
+          parentData = p.output && typeof p.output === "object" ? p.output.data ?? null : null;
+        }
+        try {
+          const core = await runLoaderCore(node.module_path, {
+            route: node.route,
+            params: loaderBlock.params,
+            url: loaderBlock.url,
+            method: loaderBlock.method,
+            headers: loaderBlock.headers,
+            locals: mwLocals,
+            locale: loaderBlock.locale,
+            parent_data: parentData,
+            trace: loaderBlock.trace,
+          });
+          return { ok: true, core, output: core.initial };
+        } catch (e) {
+          return {
+            ok: false,
+            error: e instanceof OxideOpError
+              ? { code: e.code, message: e.message }
+              : { code: "JSH-LOADER", message: `loader:run failed: ${e?.message ?? e}` },
+          };
+        }
+      })());
+    }
+    const settled = await Promise.all(slots);
+    let failed = null;
+    for (let i = 0; i < settled.length; i++) {
+      if (!settled[i].ok) {
+        failed = { index: i, ...settled[i].error };
+        break;
+      }
+      const core = settled[i].core;
+      if (i === pageIndex) {
+        pageSettles = core.settlePromises;
+        pageOutput = core.initial;
+        outputs.push(core.initial);
+      } else if (core.settlePromises.length > 0) {
+        // Non-streaming nodes fold their deferred settles into the payload
+        // (what the staged LoaderHost::run does for cache layouts).
+        const initial = { ...core.initial, deferred: { ...(core.initial.deferred ?? {}) } };
+        for (const p of core.settlePromises) {
+          const line = await p;
+          const settle = line && line.deferredSettle;
+          if (!settle || typeof settle.id !== "string") continue;
+          initial.deferred[settle.id] = settle.value !== undefined
+            ? settle.value
+            : { __oxide_deferred_error: settle.error ?? "deferred rejected" };
+        }
+        outputs.push(initial);
+      } else {
+        outputs.push(core.initial);
+      }
+    }
+    meta.load_ms = now() - loadStarted;
+    if (failed) {
+      meta.loaders = { outputs: null, failed, short_circuit: false, has_settles: false };
+      finish();
+      out({ t: "call_end", id });
+      return;
+    }
+    const shortIndex = outputs.findIndex(
+      (o) => typeof o.status === "number" && (o.status < 200 || o.status >= 300),
+    );
+    meta.loaders = {
+      outputs,
+      failed: null,
+      short_circuit: shortIndex >= 0,
+      has_settles: pageSettles.length > 0,
+    };
+    if (shortIndex >= 0) {
+      finish();
+      out({ t: "call_end", id });
+      return;
+    }
+  } else {
+    meta.load_ms = now() - loadStarted;
+    meta.loaders = { outputs: [], failed: null, short_circuit: false, has_settles: false };
+  }
+
+  // 3) render with the page loader's data and meta merged into the input.
+  const renderInput = { ...(payload.input ?? {}) };
+  if (pageOutput) {
+    renderInput.data = pageOutput.data ?? {};
+    if (pageOutput.meta && typeof pageOutput.meta === "object") {
+      renderInput.head = mergeNeutralHead(renderInput.head, normalizeRouteMeta(pageOutput.meta));
+    }
+    if (pageOutput.deferred && typeof pageOutput.deferred === "object" &&
+      Object.keys(pageOutput.deferred).length > 0) {
+      renderInput.deferred = pageOutput.deferred;
+    }
+  } else if (renderInput.data === undefined) {
+    renderInput.data = {};
+  }
+
+  // Resolve the host call with the metadata before rendering starts so the
+  // consumer can begin consuming frames.
+  finish();
+
+  let renderStream;
+  try {
+    renderStream = await openFrameworkRender(payload.path, payload.components, renderInput);
+  } catch (e) {
+    const code = e instanceof OxideOpError ? e.code : "JSH-FRAMEWORK";
+    const message = e instanceof OxideOpError
+      ? e.message
+      : `framework:render failed: ${e?.message ?? e}`;
+    pipelineFrame(id, PIPELINE_ERROR, Buffer.from(JSON.stringify({ code, message }), "utf8"));
+    out({ t: "call_end", id });
+    return;
+  }
+
+  // Forward the page loader's deferred settles as they land; they
+  // interleave with the HTML frames and the host splits them back out.
+  let settlesDone = Promise.resolve();
+  if (pageSettles.length > 0) {
+    settlesDone = Promise.all(pageSettles.map((p) => p.then((line) => {
+      pipelineFrame(id, PIPELINE_SETTLE, Buffer.from(JSON.stringify(line), "utf8"));
+    }))).then(() => {});
+  }
+
+  try {
+    for await (const chunk of renderStream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      pipelineFrame(id, PIPELINE_HTML, buf);
+    }
+  } catch (e) {
+    pipelineFrame(id, PIPELINE_ERROR, Buffer.from(JSON.stringify({
+      code: "JSH-FRAMEWORK",
+      message: `framework:render failed: ${e?.message ?? e}`,
+    }), "utf8"));
+  }
+  await settlesDone;
+  out({ t: "call_end", id });
 }
 
 // --- Socket op (spec §9.6) -----------------------------------------------
@@ -2636,6 +3070,7 @@ async function handleCallInner(msg) {
   if (entry.kind === "endpoint:run") { await dispatchEndpointRun(id, input); return; }
   if (entry.kind === "socket:run") { await dispatchSocketRun(id, input); return; }
   if (entry.kind === "middleware:run") { await dispatchMiddlewareRun(id, input); return; }
+  if (entry.kind === "framework:pipeline") { await dispatchFrameworkPipelineRun(id, input); return; }
   if (entry.kind === "stream-die") {
     // P0-2(b): emit one chunk so the host builds a `CallStream::Chunked`,
     // give the host a tick to observe it, then die mid-stream. The host

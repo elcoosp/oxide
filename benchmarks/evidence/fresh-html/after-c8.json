@@ -1,0 +1,91 @@
+{
+  "url": "http://127.0.0.1:3456/greeting",
+  "concurrency": 8,
+  "durationMs": 1500,
+  "trials": 3,
+  "requestsPerTrial": [
+    1871,
+    2316,
+    1604
+  ],
+  "median": {
+    "rps": 1164.4,
+    "p50": 4.647,
+    "p95": 12.173,
+    "p99": 35.078,
+    "ttfbP50": 4.279,
+    "ttfbP95": 11.303,
+    "ttfbP99": 34.627
+  },
+  "perTrial": [
+    {
+      "elapsedMs": 1607,
+      "phaseP50": {
+        "match": 1.01,
+        "load": 0.96,
+        "render": 1.25
+      },
+      "requests": 1871,
+      "rps": 1164.4,
+      "p50": 4.647,
+      "p95": 12.173,
+      "p99": 35.078,
+      "ttfbP50": 4.279,
+      "ttfbP95": 11.303,
+      "ttfbP99": 34.627,
+      "statuses": {
+        "200": 1871
+      },
+      "caches": {
+        "bypass": 1871
+      },
+      "bytes": 1130
+    },
+    {
+      "elapsedMs": 1505,
+      "phaseP50": {
+        "match": 0.96,
+        "load": 1,
+        "render": 1.24
+      },
+      "requests": 2316,
+      "rps": 1539.3,
+      "p50": 4.304,
+      "p95": 9.767,
+      "p99": 18.218,
+      "ttfbP50": 4.086,
+      "ttfbP95": 9.406,
+      "ttfbP99": 17.202,
+      "statuses": {
+        "200": 2316
+      },
+      "caches": {
+        "bypass": 2316
+      },
+      "bytes": 1130
+    },
+    {
+      "elapsedMs": 1648,
+      "phaseP50": {
+        "match": 0.94,
+        "load": 1,
+        "render": 1.31
+      },
+      "requests": 1604,
+      "rps": 973.1,
+      "p50": 4.707,
+      "p95": 16.054,
+      "p99": 41.147,
+      "ttfbP50": 4.473,
+      "ttfbP95": 15.665,
+      "ttfbP99": 37.214,
+      "statuses": {
+        "200": 1604
+      },
+      "caches": {
+        "bypass": 1604
+      },
+      "bytes": 1130
+    }
+  ]
+}

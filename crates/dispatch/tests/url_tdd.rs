@@ -117,7 +117,10 @@ fn e02_raw_spellings_are_preserved_verbatim() {
 #[test]
 fn e02_pairs_without_a_value_key_as_empty_values() {
     // `?flag` (no `=`) is a real query spelling; it keys as `flag=`.
-    assert_eq!(search_dimension("/blog?flag&a=1"), Some("a=1&flag=".to_string()));
+    assert_eq!(
+        search_dimension("/blog?flag&a=1"),
+        Some("a=1&flag=".to_string())
+    );
 }
 
 #[test]

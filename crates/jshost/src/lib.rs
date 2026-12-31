@@ -70,8 +70,8 @@ pub mod loader_host;
 pub mod tooling_pool;
 pub use framework_host::{FrameworkDescriptor, FrameworkHost};
 pub use framework_renderer::{
-    ComponentSource, FrameworkHostRenderer, FrameworkRenderInput, FrameworkRenderer, ModuleSource,
-    RenderStream,
+    ComponentSource, FrameworkHostRenderer, FrameworkPipelineRender, FrameworkRenderInput,
+    FrameworkRenderer, ModuleSource, RenderStream,
 };
 pub use loader_host::{
     ActionHost, ActionOutcome, EndpointHost, EndpointOutcome, LoaderHost, MiddlewareHost,

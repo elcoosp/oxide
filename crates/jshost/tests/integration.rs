@@ -951,3 +951,77 @@ async fn offline_plugins_disabled_leaves_fetch_gate_open() {
         "gate is open when offline_plugins=false: {v}"
     );
 }
+
+// --------------------- concurrent cold middleware (50-way storm) ----------
+
+/// Regression: N concurrent cold `middleware:run` calls for the same module
+/// must share ONE compile+write. Simultaneous cold requests used to each
+/// rewrite the process-shared `.oxide/transform/<hash>.ts` scratch file,
+/// so a concurrent `import()` could read a partially written module and the
+/// middleware stage answered 500 (the CI `/` benchmark's 1149/5000 500s).
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_cold_middleware_calls_compile_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting(AtomicUsize);
+    #[async_trait::async_trait]
+    impl TransformHandler for Counting {
+        async fn transform(&self, _id: &str, source: &str) -> Result<String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(source.to_string())
+        }
+    }
+
+    let count = Arc::new(Counting(AtomicUsize::new(0)));
+    let node_pool =
+        NodePool::spawn("node", NodeHost::worker_script_default(), node_cfg(1)).unwrap();
+    let handler: Arc<dyn TransformHandler> = Arc::clone(&count) as Arc<dyn TransformHandler>;
+    node_pool.with_transform_handler(&handler);
+    assert!(
+        wait_ready(&node_pool, 0).await.is_some(),
+        "the node worker reports ready"
+    );
+    let pool: Arc<dyn Pool> = node_pool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mw = dir.path().join("middleware.ts");
+    std::fs::write(
+        &mw,
+        "export function middleware(request: Request, ctx: { locals: Record<string, unknown> }) {\n  return { locals: { ...ctx.locals, path: new URL(request.url).pathname } }\n}\n",
+    )
+    .unwrap();
+
+    let host = Arc::new(MiddlewareHost::new(Arc::clone(&pool)));
+    let mut set = Vec::new();
+    for _ in 0..20 {
+        let host = Arc::clone(&host);
+        let module_path = mw.to_str().unwrap().to_string();
+        set.push(tokio::spawn(async move {
+            let params = serde_json::Map::new();
+            let headers: Vec<(String, String)> = Vec::new();
+            let body: Vec<u8> = Vec::new();
+            host.run(oxide_fw_jshost::loader_host::EndpointRunArgs {
+                module_path: &module_path,
+                method: "GET",
+                url: "http://localhost/",
+                params: &params,
+                headers: &headers,
+                body: &body,
+                locals: None,
+            })
+            .await
+        }));
+    }
+    for (i, h) in set.into_iter().enumerate() {
+        let out = h
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("call {i} failed: {} {}", e.0.code, e.0.message));
+        assert_eq!(out.status, 200, "call {i}");
+    }
+    assert_eq!(
+        count.0.load(Ordering::SeqCst),
+        1,
+        "concurrent cold middleware calls share one compile_module"
+    );
+}

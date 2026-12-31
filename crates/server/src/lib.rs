@@ -65,8 +65,9 @@ pub use live::{
 pub use live::{Hub as LiveHub, Runner as LiveRunner};
 pub use page_renderer::{
     EndpointDispatcher, EndpointRunError, EndpointRunResult, MiddlewareDispatcher,
-    MiddlewareRunError, MiddlewareRunResult, PageRenderInput, PageRenderer, RenderStream,
-    SocketDispatcher, SocketRunError, SocketRunResult,
+    MiddlewareRunError, MiddlewareRunResult, PagePipelineInput, PagePipelineOutput,
+    PageRenderInput, PageRenderer, PipelineLoadNode, PipelineLoadResult, PipelineMiddlewareInput,
+    PipelineMiddlewareOutcome, RenderStream, SocketDispatcher, SocketRunError, SocketRunResult,
 };
 pub mod session;
 pub use session::{Session, SessionCodec};
@@ -320,9 +321,12 @@ impl std::fmt::Debug for RedactedHeaders<'_> {
 /// redacted. Emitted by the response finisher; under `OXIDE_LOG=json` the
 /// formatter renders it as a JSON object.
 fn log_request(request_id: &str, method: &str, status: u16, headers: &[(String, String)]) {
-    // P-13: gate before doing any formatting. With no INFO subscriber (the
-    // common production case) this is a single relaxed check.
-    if !tracing::enabled!(target: "oxide::request", tracing::Level::INFO) {
+    // P-13: gate before doing any formatting. The access line rides DEBUG:
+    // at INFO it cost ~1.5 ms per request at c=1 on the fresh-HTML path
+    // (measured 2.56 ms p50 with the line vs 0.90 ms without) — the
+    // formatter's per-event write dominates a sub-millisecond render.
+    // `RUST_LOG=oxide::request=debug` (or `RUST_LOG=debug`) restores it.
+    if !tracing::enabled!(target: "oxide::request", tracing::Level::DEBUG) {
         return;
     }
     let mut redacted = String::with_capacity(headers.len() * 24);
@@ -337,7 +341,7 @@ fn log_request(request_id: &str, method: &str, status: u16, headers: &[(String, 
         redacted.push_str(val);
         redacted.push(' ');
     }
-    tracing::info!(
+    tracing::debug!(
         target: "oxide::request",
         request_id = request_id,
         method = method,
@@ -1514,6 +1518,56 @@ pub fn csp_headers_for(mode: &str, nonce: &str, trusted_types: &str) -> Vec<(Str
     out
 }
 
+/// The nonce placeholder the cached CSP templates carry. `nonce_for`
+/// returns lowercase hex, so a NUL byte can never collide with a real nonce.
+const CSP_NONCE_PLACEHOLDER: &str = "\u{0}";
+
+/// Per-request CSP headers from a memoised template: the policy strings are
+/// formatted once per `(mode, trusted_types)` pair with a placeholder nonce,
+/// and each response splices its own nonce in — the same bytes as
+/// [`csp_headers_for`], without re-formatting the policy on every request.
+#[must_use]
+pub fn csp_headers_with_nonce(
+    mode: &str,
+    nonce: &str,
+    trusted_types: &str,
+) -> Vec<(String, String)> {
+    use std::sync::{Mutex, OnceLock};
+    type Templates = std::collections::HashMap<(String, String), Vec<(String, String)>>;
+    static CACHE: OnceLock<Mutex<Templates>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let key = (mode.to_string(), trusted_types.to_string());
+    {
+        let guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(template) = guard.get(&key) {
+            return splice_csp_template(template, nonce);
+        }
+    }
+    let template = csp_headers_for(mode, CSP_NONCE_PLACEHOLDER, trusted_types);
+    let out = splice_csp_template(&template, nonce);
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.insert(key, template);
+    out
+}
+
+fn splice_csp_template(template: &[(String, String)], nonce: &str) -> Vec<(String, String)> {
+    template
+        .iter()
+        .map(|(k, v)| {
+            let value = if v.contains(CSP_NONCE_PLACEHOLDER) {
+                v.replace(CSP_NONCE_PLACEHOLDER, nonce)
+            } else {
+                v.clone()
+            };
+            (k.clone(), value)
+        })
+        .collect()
+}
+
 /// The outcome of one `POST /_oxide/csp-report` request: the response
 /// status and, on a parsed report, the violation's `effectiveDirective`
 /// (normalized across both browser formats) for the structured log/metrics
@@ -2157,6 +2211,34 @@ pub trait CachePosture: Send + Sync {
     fn posture_json(&self) -> String;
 }
 
+/// V2-F14: the offline outbox's server half — the idempotency stage the
+/// server-fn arm composes around the function's execution. The contract is
+/// the spec's, verbatim: a store hit for the request's `x-oxide-idem` key
+/// replays the stored response (the handler never runs); a miss runs the
+/// handler and stores the outcome for 24 h (only 2xx and 4xx — a 5xx stays
+/// unpinned so the outbox's retry re-executes). A store failure degrades
+/// loud-then-run (`DSP-116`): the offline convenience never takes online
+/// traffic down.
+///
+/// The server crate stays substrate-agnostic (the F39 doctrine): the trait
+/// rides `Pipeline` exactly like [`CachePosture`] — the CLI, which depends
+/// on both crates, implements it over `oxide_fw_dispatch::idem::
+/// stage_idempotency` (the tested decision core) and the boot's L1 tier.
+/// `None` (the test helper and every boot without a tier) keeps the pre-F14
+/// byte shapes.
+#[async_trait::async_trait]
+pub trait FnIdempotency: Send + Sync {
+    /// Run `run` under the stage's contract. `idem` is the request's
+    /// `x-oxide-idem` value (the arm resolves it before calling); the
+    /// future is the function's envelope execution (`run_server_fn`), so a
+    /// replay answers the stored envelope without re-running the fn.
+    async fn around(
+        &self,
+        idem: &str,
+        run: std::pin::Pin<Box<dyn std::future::Future<Output = OxideResponse> + Send>>,
+    ) -> OxideResponse;
+}
+
 /// Forward a request to `url` and convert the upstream response into an
 /// `OxideResponse` (§13.5 dev proxy; also usable as a generic reverse-proxy
 /// helper). Uses `hyper-util`'s pooled client so repeated hits to the same
@@ -2389,6 +2471,14 @@ pub struct Pipeline {
     /// a boot that never opted in leaks nothing. Attached via
     /// [`Pipeline::with_cache_posture`].
     pub cache_posture: Option<Arc<dyn CachePosture>>,
+    /// V2-F14: the server-fn idempotency gate (the offline outbox's server
+    /// half). When `Some`, the `POST /_oxide/fn/<id>` arm composes the
+    /// request's `x-oxide-idem` through [`FnIdempotency::around`]: a store
+    /// hit replays the stored envelope, a miss stores the 2xx/4xx outcome
+    /// for 24 h. `None` (the test helper's default) keeps the pre-F14
+    /// shapes — the header is ignored, every POST executes. Attached via
+    /// [`Pipeline::with_fn_idempotency`].
+    pub fn_idempotency: Option<Arc<dyn FnIdempotency>>,
     /// V2-F57: the mounted cache plane (§11.2). F53 minted the plane's HTTP
     /// service — the `HttpCacheHandler` client's own server half — and
     /// nothing hosted it; the mount IS the host: when `Some`, the three
@@ -3137,6 +3227,7 @@ impl Default for Pipeline {
             metrics: None,
             posture_path: String::new(),
             cache_posture: None,
+            fn_idempotency: None,
             cache_plane: None,
             inspector: None,
             open_editor: None,
@@ -4490,6 +4581,15 @@ impl Pipeline {
         self
     }
 
+    /// V2-F14: attach the server-fn idempotency gate (the offline outbox's
+    /// server half — see [`FnIdempotency`]). Chainable; `None`-defaulted
+    /// constructors (the test helper) keep the pre-F14 byte shapes.
+    #[must_use]
+    pub fn with_fn_idempotency(mut self, gate: Arc<dyn FnIdempotency>) -> Self {
+        self.fn_idempotency = Some(gate);
+        self
+    }
+
     /// V2-F49: register the posture probe's path (the boots set
     /// `/-/health`). The empty string disables the surface entirely —
     /// the ready-path shape; a non-empty path without a provider 404s
@@ -4787,12 +4887,36 @@ impl Pipeline {
                 let request_id = req.request_id.clone();
                 let method = req.method.clone();
                 let cookie = req.header("cookie").map(str::to_string);
+                // V2-F14: the offline outbox's replay key. Resolved BEFORE
+                // `req` moves — the gate composes the whole envelope
+                // execution, so a store hit answers the first execution's
+                // bytes and the fn never re-runs; a missing header or a
+                // `None` gate (the test helper) is the pre-F14 shape.
+                let idem = req.header("x-oxide-idem").map(str::to_string);
+                let idem_gate = self.fn_idempotency.clone();
                 let trace = req.trace.clone();
                 let url_path = path_of(&req.url);
                 let dispatch = self.server_fns.clone();
                 Box::pin(
                     async move {
-                        let resp = run_server_fn(dispatch.as_deref(), &id, &args).await;
+                        let resp = match (idem_gate.as_ref(), idem.as_deref()) {
+                            (Some(gate), Some(key)) => {
+                                // The boxed run owns its inputs (the gate's
+                                // future must be `'static`), so the replayed
+                                // envelope is the fn's own execution.
+                                let owned_dispatch = dispatch.clone();
+                                let owned_id = id.clone();
+                                let owned_args = args.clone();
+                                let run: std::pin::Pin<
+                                    Box<dyn std::future::Future<Output = OxideResponse> + Send>,
+                                > = Box::pin(async move {
+                                    run_server_fn(owned_dispatch.as_deref(), &owned_id, &owned_args)
+                                        .await
+                                });
+                                gate.around(key, run).await
+                            }
+                            _ => run_server_fn(dispatch.as_deref(), &id, &args).await,
+                        };
                         let finished = self.finish_response_with_request(
                             resp,
                             &rule_headers,
@@ -5782,7 +5906,9 @@ impl Pipeline {
         // `report-only` emits the Report-Only header + the
         // `Reporting-Endpoints` group the `/_oxide/csp-report` sink backs,
         // `off` emits nothing unless Trusted Types is on.
-        for (k, v) in csp_headers_for(&self.security.csp, &nonce, &self.security.trusted_types) {
+        for (k, v) in
+            csp_headers_with_nonce(&self.security.csp, &nonce, &self.security.trusted_types)
+        {
             r = r.with_header(k.as_str(), v);
         }
         for (k, v) in rule_headers {

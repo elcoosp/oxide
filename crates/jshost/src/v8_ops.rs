@@ -302,7 +302,7 @@ thread_local! {
     /// [`STREAM_SINK`]. The endpoint bootstrap streams a header frame before
     /// any body chunk, but an early `{__oxide_error}` resolution (a missing
     /// export, a handler throw) writes nothing — the finish path then pushes
-    /// the resolved text as the first (header) chunk so the LoaderHost's
+    /// the resolved text as the first (header) chunk so the `LoaderHost`'s
     /// header parse surfaces the coded error instead of an empty 200.
     static STREAM_EMITTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

@@ -137,7 +137,7 @@ function pathOf(root: ReplayElement, el: ReplayElement): number[] | null {
   const path: number[] = []
   let node: ReplayElement | null | undefined = el
   while (node && node !== root) {
-    const parent = node.parentElement
+    const parent: ReplayElement | null | undefined = node.parentElement
     if (!parent) return null
     const index = childIndex(parent, node)
     if (index < 0) return null
@@ -181,7 +181,7 @@ function captureFor(kind: ReplayKind): (event: ReplayDomEvent) => void {
 function resolve(root: ReplayElement, path: number[]): ReplayElement | null {
   let node: ReplayElement | null = root
   for (const index of path) {
-    const next = node.children?.[index]
+    const next: ReplayElement | null | undefined = node?.children?.[index]
     if (!next) return null
     node = next
   }

@@ -93,6 +93,14 @@ pub(crate) struct DispatchDeps {
     /// endpoints report the level); `None` for the test helper and every
     /// `enabled: false` boot (the stage is inert, the pre-F12 shapes).
     pub brownout: Option<std::sync::Arc<crate::serve::brownout::BrownoutWiring>>,
+    /// V2-F14: the server idempotency store (the offline outbox's server
+    /// half — the L1-backed [`crate::idem_wire::L1IdempotencyStore`]). The
+    /// A04 wrapper composes `stage_idempotency` around every POST carrying
+    /// `x-oxide-idem` when this is `Some`: a store hit replays the stored
+    /// response, a miss stores the 2xx/4xx outcome for 24 h. `None` (the
+    /// test helper's default and every boot without a tier) keeps the
+    /// pre-F14 shapes — the header is ignored, every POST executes.
+    pub idem_store: Option<std::sync::Arc<dyn oxide_fw_dispatch::idem::IdempotencyStore>>,
     /// P0-2 (the response-envelope side): the largest `/__data` envelope
     /// the pipeline answers (`Limits::max_data_envelope`, the request
     /// `max_body` twin). The data-route stage threads it into

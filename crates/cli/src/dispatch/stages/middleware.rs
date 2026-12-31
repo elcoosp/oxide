@@ -21,6 +21,9 @@ use oxide_fw_dispatch::flow::Flow;
 
 // >>> stage-wrapper (not part of the moved body; split_selfcheck --stages strips this block)
 pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> Flow {
+    if cx.pipeline_done {
+        return Flow::Continue;
+    }
     let req_owned = &cx.req;
     let metrics = std::sync::Arc::clone(&d.metrics);
     let label = cx.label.clone();
@@ -74,7 +77,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
             serde_json::Value::Object(serde_json::Map::new()),
             Vec::new(),
             stage_middleware_start,
-            session_codec.as_ref(),
+            session_codec.as_deref(),
             session_before.as_ref(),
         );
     };
@@ -121,52 +124,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
         // here exactly like the page one).
         Ok(ChainOutcome::Respond(out)) => {
             metrics.observe(&label, started.elapsed(), out.status);
-            let mut resp =
-                oxide_fw_server::OxideResponse::new(out.status, bytes::Bytes::from(out.body));
-            for (k, v) in &out.headers {
-                resp = resp.with_header(k, v.clone());
-            }
-            // §8.5: the worker returns a middleware redirect as a
-            // sibling `redirect` field (`{ short: true, status,
-            // redirect }`), not as a `location` header. Without this
-            // the browser got a 302 with no destination.
-            if let Some(loc) = out.redirect.as_deref()
-                && !resp
-                    .headers
-                    .iter()
-                    .any(|(k, _)| k.eq_ignore_ascii_case("location"))
-            {
-                resp = resp.with_header("location", loc);
-            }
-            // §16.6 / WP-r10-1 / B-05: a middleware that mutates
-            // `locals.session` AND answers must persist the mutation.
-            // The post-chain write-back (below) never runs for an
-            // answer, so this return path is the only place the cookie
-            // can ride.
-            if let Some(codec) = session_codec.as_deref() {
-                let after = out.locals.as_ref().and_then(|l| l.get("session")).cloned();
-                if after.is_some() && after != session_before {
-                    let mut sess = oxide_fw_server::Session::new();
-                    if let Some(obj) = after.as_ref().and_then(|v| v.as_object()) {
-                        for (k, v) in obj {
-                            sess.insert(k.clone(), v.clone());
-                        }
-                    }
-                    if let Ok(token) = sess.encode(codec) {
-                        // Micro-debt (the V2-A05 fold's file): the
-                        // line-continuation whitespace + `.replace("  ", " ")`
-                        // bandage is gone — the format spells one clean line,
-                        // byte-identical output.
-                        resp = resp.with_header(
-                            "set-cookie",
-                            format!(
-                                "oxide_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={ttl}",
-                                ttl = session_ttl_secs()
-                            ),
-                        );
-                    }
-                }
-            }
+            let resp = middleware_respond(out, session_codec.as_deref(), session_before.as_ref());
             Flow::Respond(resp)
         }
         // §8.5: honour the rewrite by re-dispatching the request to
@@ -207,7 +165,7 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
                 locals,
                 headers,
                 stage_middleware_start,
-                session_codec.as_ref(),
+                session_codec.as_deref(),
                 session_before.as_ref(),
             )
         }
@@ -216,10 +174,61 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
             locals,
             headers,
             stage_middleware_start,
-            session_codec.as_ref(),
+            session_codec.as_deref(),
             session_before.as_ref(),
         ),
     }
+}
+
+/// Build the response a short-circuiting or redirecting middleware layer
+/// answers with (location header, §16.6 session write-back). Shared by the
+/// staged middleware stage and the fused pipeline stage.
+pub(crate) fn middleware_respond(
+    out: oxide_fw_server::MiddlewareRunResult,
+    session_codec: Option<&oxide_fw_server::SessionCodec>,
+    session_before: Option<&serde_json::Value>,
+) -> oxide_fw_server::OxideResponse {
+    let mut resp = oxide_fw_server::OxideResponse::new(out.status, bytes::Bytes::from(out.body));
+    for (k, v) in &out.headers {
+        resp = resp.with_header(k, v.clone());
+    }
+    // §8.5: the worker returns a middleware redirect as a sibling
+    // `redirect` field (`{ short: true, status, redirect }`), not as a
+    // `location` header. Without this the browser got a 302 with no
+    // destination.
+    if let Some(loc) = out.redirect.as_deref()
+        && !resp
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("location"))
+    {
+        resp = resp.with_header("location", loc);
+    }
+    // §16.6 / WP-r10-1 / B-05: a middleware that mutates `locals.session`
+    // AND answers must persist the mutation. The post-chain write-back
+    // never runs for an answer, so this path is the only place the cookie
+    // can ride.
+    if let Some(codec) = session_codec {
+        let after = out.locals.as_ref().and_then(|l| l.get("session")).cloned();
+        if after.is_some() && after.as_ref() != session_before {
+            let mut sess = oxide_fw_server::Session::new();
+            if let Some(obj) = after.as_ref().and_then(|v| v.as_object()) {
+                for (k, v) in obj {
+                    sess.insert(k.clone(), v.clone());
+                }
+            }
+            if let Ok(token) = sess.encode(codec) {
+                resp = resp.with_header(
+                    "set-cookie",
+                    format!(
+                        "oxide_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={ttl}",
+                        ttl = session_ttl_secs()
+                    ),
+                );
+            }
+        }
+    }
+    resp
 }
 
 /// The Continue-path postlude: the V2-A05 fold into the pipeline-owned
@@ -230,9 +239,31 @@ pub(crate) async fn stage_middleware(d: &DispatchDeps, cx: &mut RequestCtx) -> F
 fn finish_middleware_stage(
     cx: &mut RequestCtx,
     returned_locals: serde_json::Value,
-    mut middleware_headers: Vec<(String, String)>,
+    middleware_headers: Vec<(String, String)>,
     stage_middleware_start: std::time::Instant,
-    session_codec: Option<&std::sync::Arc<oxide_fw_server::SessionCodec>>,
+    session_codec: Option<&oxide_fw_server::SessionCodec>,
+    session_before: Option<&serde_json::Value>,
+) -> Flow {
+    let middleware_ms = stage_middleware_start.elapsed().as_secs_f64() * 1000.0;
+    finish_middleware_stage_with_ms(
+        cx,
+        returned_locals,
+        middleware_headers,
+        middleware_ms,
+        session_codec,
+        session_before,
+    )
+}
+
+/// The same postlude with an explicit middleware duration — the fused
+/// pipeline stage reports the worker-measured middleware window rather than
+/// a wall clock around the whole fused call.
+pub(crate) fn finish_middleware_stage_with_ms(
+    cx: &mut RequestCtx,
+    returned_locals: serde_json::Value,
+    mut middleware_headers: Vec<(String, String)>,
+    middleware_ms: f64,
+    session_codec: Option<&oxide_fw_server::SessionCodec>,
     session_before: Option<&serde_json::Value>,
 ) -> Flow {
     // V2-A05 step 4: the chain's merged answer folds into the ONE
@@ -286,9 +317,6 @@ fn finish_middleware_stage(
             }
         }
     }
-    // PERF-06: the middleware phase is done — record its duration
-    // so `Server-Timing` reports the real cost (§12.1 step 8).
-    let middleware_ms = stage_middleware_start.elapsed().as_secs_f64() * 1000.0;
     // V2-A05 step 4: refresh the `to_value()` snapshot every consumer
     // reads (one merge point; the consumers clone, never re-merge) —
     // BEFORE the F15 record capture, which reads the final locals.

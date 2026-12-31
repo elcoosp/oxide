@@ -80,13 +80,27 @@ export function getLastLoadError(): string | undefined {
   return lastLoadError
 }
 
+/** Prefer the edge build of `react-dom/server` for the buffered
+ * `renderToString` path: it carries no Node stream machinery. Falls back to
+ * the node build when the edge entry is absent (older React) or lacks a
+ * usable `renderToString`. */
+async function importServer(): Promise<unknown> {
+  try {
+    const edge = pickInteropDefault(await import('react-dom/server.edge'))
+    if (isReactDomServerLike(edge)) return edge
+  } catch {
+    // older react-dom without the server.edge export
+  }
+  return pickInteropDefault(await import('react-dom/server'))
+}
+
 async function load(): Promise<{ react: ReactLike; server: ReactDomServerLike } | undefined> {
   if (cached) return cached
   if (attempted) return undefined
   attempted = true
   try {
     const reactMod: unknown = await import('react')
-    const serverMod: unknown = await import('react-dom/server')
+    const serverMod: unknown = await importServer()
     const reactCandidate = pickInteropDefault(reactMod)
     const serverCandidate = pickInteropDefault(serverMod)
     if (!isReactLike(reactCandidate)) {
