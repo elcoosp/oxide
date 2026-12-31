@@ -120,12 +120,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: 12.16.1
       - name: Generate the fixture's routes.d.ts with the real typegen
         run: cargo run -p oxide-fw-cli --quiet -- routes --root tests/types/app
-      - name: Install the fixture's devDependencies
-        run: npm install --no-save --prefix tests/types typescript@5.9.3 @standard-schema/spec@1 react@19.3.1 vue@3.6.0-rc.11 svelte@5.36.0 solid-js@2.0.0-rc.14 @types/react@19.3.0 @types/node@24
+      - name: Install workspace deps
+        # The adapter specs resolve through the workspace's own node_modules
+        # (`@oxide-fw/core/types`, `react`, …): the fixture cannot be checked
+        # against a bare `tests/types` install.
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        # The adapter sources import sibling packages through their export
+        # maps (`@oxide-fw/core/types`, …) — those point at the built dist.
+        run: pnpm -r --filter '!./packages/oxide-website' run build
       - name: tsc --noEmit over the specs
-        run: npx --prefix tests/types tsc -p tests/types/tsconfig.json --noEmit
+        run: pnpm -C tests/types exec tsc -p tsconfig.json --noEmit
   wasm32-edge:
     name: wasm32 edge bundle gate (P0-1c)
     runs-on: ubuntu-latest

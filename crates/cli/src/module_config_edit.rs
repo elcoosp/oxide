@@ -408,6 +408,42 @@ pub fn default_alias_for(module: &str) -> &str {
     if last.is_empty() { DEFAULT_ALIAS } else { last }
 }
 
+/// §V2-E06: the package manager detected from the project's lockfile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PmKind {
+    Pnpm,
+    Npm,
+    Yarn,
+    Bun,
+}
+
+/// The install command for a detected PM (the args the `add` command runs).
+#[must_use]
+pub fn pm_install_command(pm: PmKind, module: &str) -> (&'static str, Vec<String>) {
+    match pm {
+        PmKind::Pnpm => ("pnpm", vec!["add".to_string(), module.to_string()]),
+        PmKind::Npm => ("npm", vec!["install".to_string(), module.to_string()]),
+        PmKind::Yarn => ("yarn", vec!["add".to_string(), module.to_string()]),
+        PmKind::Bun => ("bun", vec!["add".to_string(), module.to_string()]),
+    }
+}
+
+/// Detect the project's package manager from its lockfile. Precedence:
+/// pnpm > yarn > bun > npm (npm is the fallback, including a project
+/// with no lockfile).
+#[must_use]
+pub fn detect_pm_from_root(root: &std::path::Path) -> PmKind {
+    if root.join("pnpm-lock.yaml").is_file() {
+        PmKind::Pnpm
+    } else if root.join("yarn.lock").is_file() {
+        PmKind::Yarn
+    } else if root.join("bun.lockb").is_file() {
+        PmKind::Bun
+    } else {
+        PmKind::Npm
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,41 +545,5 @@ export default defineConfig({\n  modules: ['@oxide/tailwind'],\n})\n";
         std::fs::remove_file(tmp.path().join("yarn.lock")).unwrap();
         std::fs::write(tmp.path().join("bun.lockb"), "").unwrap();
         assert_eq!(detect_pm_from_root(tmp.path()), PmKind::Bun);
-    }
-}
-
-/// §V2-E06: the package manager detected from the project's lockfile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PmKind {
-    Pnpm,
-    Npm,
-    Yarn,
-    Bun,
-}
-
-/// The install command for a detected PM (the args the `add` command runs).
-#[must_use]
-pub fn pm_install_command(pm: PmKind, module: &str) -> (&'static str, Vec<String>) {
-    match pm {
-        PmKind::Pnpm => ("pnpm", vec!["add".to_string(), module.to_string()]),
-        PmKind::Npm => ("npm", vec!["install".to_string(), module.to_string()]),
-        PmKind::Yarn => ("yarn", vec!["add".to_string(), module.to_string()]),
-        PmKind::Bun => ("bun", vec!["add".to_string(), module.to_string()]),
-    }
-}
-
-/// Detect the project's package manager from its lockfile. Precedence:
-/// pnpm > yarn > bun > npm (npm is the fallback, including a project
-/// with no lockfile).
-#[must_use]
-pub fn detect_pm_from_root(root: &std::path::Path) -> PmKind {
-    if root.join("pnpm-lock.yaml").is_file() {
-        PmKind::Pnpm
-    } else if root.join("yarn.lock").is_file() {
-        PmKind::Yarn
-    } else if root.join("bun.lockb").is_file() {
-        PmKind::Bun
-    } else {
-        PmKind::Npm
     }
 }
