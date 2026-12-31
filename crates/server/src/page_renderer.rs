@@ -244,114 +244,6 @@ pub trait PageRenderer: Send + Sync {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    /// A trivial renderer that echoes the route back. No Node, no framework.
-    struct EchoRenderer;
-
-    #[async_trait]
-    impl PageRenderer for EchoRenderer {
-        fn name(&self) -> &str {
-            "echo"
-        }
-        async fn render(&self, input: PageRenderInput) -> Result<String> {
-            Ok(format!(
-                "<!doctype html><html><body><h1>route={}</h1></body></html>",
-                input.route
-            ))
-        }
-    }
-
-    #[tokio::test]
-
-    async fn render_streaming_default_collects() {
-        let r: Arc<dyn PageRenderer> = Arc::new(EchoRenderer);
-
-        let mut stream = r
-            .render_streaming(PageRenderInput::new("routes/a", "/a"))
-            .await
-            .unwrap();
-
-        use futures::StreamExt;
-
-        let mut chunks: Vec<bytes::Bytes> = Vec::new();
-
-        while let Some(item) = stream.next().await {
-            chunks.push(item.unwrap());
-        }
-
-        assert_eq!(chunks.len(), 1, "default yields one chunk");
-
-        let joined = String::from_utf8_lossy(&chunks[0]);
-
-        assert!(joined.contains("route=routes/a"), "{joined}");
-    }
-
-    #[tokio::test]
-    async fn input_new_defaults_shape() {
-        let i = PageRenderInput::new("routes/index", "/");
-        assert_eq!(i.route, "routes/index");
-        assert_eq!(i.url, "/");
-        assert!(i.params.is_empty());
-        assert_eq!(i.data, serde_json::json!({}));
-        assert_eq!(i.head["meta"], serde_json::json!([]));
-    }
-
-    #[tokio::test]
-    async fn trait_is_object_safe() {
-        let r: Arc<dyn PageRenderer> = Arc::new(EchoRenderer);
-        assert_eq!(r.name(), "echo");
-        let html = r
-            .render(PageRenderInput::new("routes/a", "/a"))
-            .await
-            .unwrap();
-        assert!(html.contains("route=routes/a"), "{html}");
-    }
-
-    #[tokio::test]
-    async fn input_round_trips_through_serde() {
-        let mut i = PageRenderInput::new("routes/blog/[slug]", "/blog/hi");
-        i.params.insert("slug".into(), "hi".into());
-        i.data = serde_json::json!({ "author": "Ada" });
-        let s = serde_json::to_string(&i).unwrap();
-        let back: PageRenderInput = serde_json::from_str(&s).unwrap();
-        assert_eq!(back, i);
-    }
-
-    #[test]
-    fn input_serializes_to_js_shaped_json() {
-        let i = PageRenderInput::new("routes/index", "/");
-        let v = serde_json::to_value(&i).unwrap();
-        // The JS-side RenderInput expects these keys at the top level.
-        assert!(v.get("route").is_some());
-        assert!(v.get("url").is_some());
-        assert!(v.get("params").is_some());
-        assert!(v.get("data").is_some());
-        assert!(v.get("head").is_some());
-    }
-
-    #[test]
-    fn pipeline_accepts_page_renderer_builder() {
-        use crate::Pipeline;
-        let pipeline = Pipeline::default().with_page_renderer(Arc::new(EchoRenderer));
-        let r = pipeline.page_renderer().expect("renderer attached");
-        assert_eq!(r.name(), "echo");
-    }
-
-    #[test]
-    fn pipeline_defaults_to_no_page_renderer() {
-        use crate::Pipeline;
-        let pipeline = Pipeline::default();
-        assert!(
-            pipeline.page_renderer().is_none(),
-            "default pipeline has no renderer"
-        );
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Endpoint dispatch (§8.1 route.ts, §10.2 step 7)
 // ---------------------------------------------------------------------------
@@ -497,4 +389,112 @@ pub struct SocketRunError {
     pub status: u16,
     pub code: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// A trivial renderer that echoes the route back. No Node, no framework.
+    struct EchoRenderer;
+
+    #[async_trait]
+    impl PageRenderer for EchoRenderer {
+        fn name(&self) -> &str {
+            "echo"
+        }
+        async fn render(&self, input: PageRenderInput) -> Result<String> {
+            Ok(format!(
+                "<!doctype html><html><body><h1>route={}</h1></body></html>",
+                input.route
+            ))
+        }
+    }
+
+    #[tokio::test]
+
+    async fn render_streaming_default_collects() {
+        let r: Arc<dyn PageRenderer> = Arc::new(EchoRenderer);
+
+        let mut stream = r
+            .render_streaming(PageRenderInput::new("routes/a", "/a"))
+            .await
+            .unwrap();
+
+        use futures::StreamExt;
+
+        let mut chunks: Vec<bytes::Bytes> = Vec::new();
+
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+
+        assert_eq!(chunks.len(), 1, "default yields one chunk");
+
+        let joined = String::from_utf8_lossy(&chunks[0]);
+
+        assert!(joined.contains("route=routes/a"), "{joined}");
+    }
+
+    #[tokio::test]
+    async fn input_new_defaults_shape() {
+        let i = PageRenderInput::new("routes/index", "/");
+        assert_eq!(i.route, "routes/index");
+        assert_eq!(i.url, "/");
+        assert!(i.params.is_empty());
+        assert_eq!(i.data, serde_json::json!({}));
+        assert_eq!(i.head["meta"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn trait_is_object_safe() {
+        let r: Arc<dyn PageRenderer> = Arc::new(EchoRenderer);
+        assert_eq!(r.name(), "echo");
+        let html = r
+            .render(PageRenderInput::new("routes/a", "/a"))
+            .await
+            .unwrap();
+        assert!(html.contains("route=routes/a"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn input_round_trips_through_serde() {
+        let mut i = PageRenderInput::new("routes/blog/[slug]", "/blog/hi");
+        i.params.insert("slug".into(), "hi".into());
+        i.data = serde_json::json!({ "author": "Ada" });
+        let s = serde_json::to_string(&i).unwrap();
+        let back: PageRenderInput = serde_json::from_str(&s).unwrap();
+        assert_eq!(back, i);
+    }
+
+    #[test]
+    fn input_serializes_to_js_shaped_json() {
+        let i = PageRenderInput::new("routes/index", "/");
+        let v = serde_json::to_value(&i).unwrap();
+        // The JS-side RenderInput expects these keys at the top level.
+        assert!(v.get("route").is_some());
+        assert!(v.get("url").is_some());
+        assert!(v.get("params").is_some());
+        assert!(v.get("data").is_some());
+        assert!(v.get("head").is_some());
+    }
+
+    #[test]
+    fn pipeline_accepts_page_renderer_builder() {
+        use crate::Pipeline;
+        let pipeline = Pipeline::default().with_page_renderer(Arc::new(EchoRenderer));
+        let r = pipeline.page_renderer().expect("renderer attached");
+        assert_eq!(r.name(), "echo");
+    }
+
+    #[test]
+    fn pipeline_defaults_to_no_page_renderer() {
+        use crate::Pipeline;
+        let pipeline = Pipeline::default();
+        assert!(
+            pipeline.page_renderer().is_none(),
+            "default pipeline has no renderer"
+        );
+    }
 }
